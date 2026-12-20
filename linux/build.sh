@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the dongle's Linux in the folder it's given, as zImage with the hardware description behind it
+# Builds the dongle's Linux in the folder it's given: start.S, then zImage, then the hardware description
 set -eu
 
 # From kernel.org's signed list, https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc
@@ -36,4 +36,7 @@ if grep "^CONFIG" "$OURS/config" | grep -vxFf .config; then
 fi
 
 make -j4 -s zImage $DESCRIPTION
-cat arch/arm/boot/zImage arch/arm/boot/dts/$DESCRIPTION > ../linux.bin
+
+${CROSS_COMPILE}gcc -c -o start.o "$OURS/start.S"
+${CROSS_COMPILE}objcopy -O binary start.o start.bin
+cat start.bin arch/arm/boot/zImage arch/arm/boot/dts/$DESCRIPTION > ../linux.bin

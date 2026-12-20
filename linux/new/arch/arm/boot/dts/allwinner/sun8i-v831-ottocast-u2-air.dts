@@ -23,6 +23,8 @@
 	};
 
 	chosen {
+		/* A hang while Linux restarts has to end too */
+		bootargs = "watchdog.stop_on_reboot=0";
 		stdout-path = "serial0:115200n8";
 	};
 
@@ -39,6 +41,14 @@
 		/* Ottocast's bootloader leaves OP-TEE running here */
 		optee@41980000 {
 			reg = <0x41980000 0x18000>;
+			no-map;
+		};
+
+		/* Keeps Linux's log through a restart, for USB recovery to read */
+		ramoops@41998000 {
+			compatible = "ramoops";
+			reg = <0x41998000 0x10000>;
+			console-size = <0x10000>;
 			no-map;
 		};
 	};
