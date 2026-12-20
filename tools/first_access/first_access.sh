@@ -57,9 +57,7 @@ answer_pc() {
             grep . /sys/class/mtd/mtd*[0-9]/name /sys/class/mtd/mtd*[0-9]/offset /sys/class/mtd/mtd*[0-9]/size
             ;;
         recovery_mark)
-            # The first startup stage starts USB recovery when this clock register holds this value
-            echo "0x07000108 0x5AA5A55A" > /sys/class/sunxi_dump/write
-            cat /sys/class/sunxi_dump/write
+            insmod "$WORK/recovery_mark.ko" 2>&1 && echo marked
             ;;
         restart)
             (sleep 1; reboot -f) > /dev/null 2>&1 &
@@ -80,6 +78,8 @@ case "$1" in
     postinst)
         mkdir -p "$WORK/cgi-bin"
         cp "$0" "$WORK/cgi-bin/pc"
+        # The updater deletes its own when it's done
+        cp /tmp/recovery_mark.ko "$WORK"
 
         serve_pc &
         ;;

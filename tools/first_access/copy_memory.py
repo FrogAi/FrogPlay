@@ -8,9 +8,8 @@ from pathlib import Path
 BOUNDARY = "carplay-dongle"
 # Seconds each step may take. The rehearsal needs under 10, and the dongle is slower than the PC
 PATIENCE = 60
-# The port and the mark are first_access.sh's
+# first_access.sh's
 PORT = 8000
-RECOVERY_MARK = 0x5AA5A55A
 
 
 def ask(address, question):
@@ -27,8 +26,9 @@ def copy_slot(address, number):
 
 
 def mark_recovery(address):
-    if int(ask(address, "recovery_mark").split()[-1], 16) != RECOVERY_MARK:
-        raise ValueError("The dongle didn't keep the recovery mark")
+    answer = ask(address, "recovery_mark").decode().strip()
+    if answer != "marked":
+        raise ValueError(f"The dongle couldn't set the recovery mark: {answer}")
 
 
 def slots(layout):

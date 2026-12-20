@@ -51,7 +51,13 @@ for slot in "$BASE"/flash/*; do
     stat -c %s "$slot" > "$ROOT/sys/class/mtd/mtd$number/size"
 done
 
-mkdir -p "$ROOT/sys/class/sunxi_dump" "$ROOT/sys/devices/virtual/misc/ly_misc_dev/ly" "$ROOT/tmp/lock"
+# It can't load drivers into the PC's own Linux, so this only keeps what it was asked to load
+mkdir "$ROOT/loaded"
+rm "$ROOT/sbin/insmod"
+printf '#!/bin/sh\ncp "$1" /loaded\n' > "$ROOT/sbin/insmod"
+chmod +x "$ROOT/sbin/insmod"
+
+mkdir -p "$ROOT/sys/devices/virtual/misc/ly_misc_dev/ly" "$ROOT/tmp/lock"
 echo 0 > "$ROOT/sys/devices/virtual/misc/ly_misc_dev/ly/update"
 echo pairing > "$ROOT/mnt/UDISK/bt_conf.ini"
 
@@ -59,7 +65,6 @@ while sleep 0.2; do
     rm -rf "$BASE/storage.new"
     cp -r "$ROOT/mnt/UDISK" "$BASE/storage.new"
     grep /mnt/UDISK "$ROOT/proc/mounts" > "$BASE/storage.mount" || true
-    cp -r "$ROOT/sys/class/sunxi_dump" "$BASE/storage.new/registers"
 
     rm -rf "$BASE/storage"
     mv "$BASE/storage.new" "$BASE/storage"
@@ -78,6 +83,9 @@ case "$CASE" in
             printf "ly_boot_mode update\nswu_mode upgrade_recovery\nswu_param -i /tmp/update.swu\nswu_software stable\nswu_version 25060512.1501.2\n" > /tmp/cut
             fw_setenv -s /tmp/cut
             touch /mnt/UDISK/update_flag'
+        ;;
+    refused_driver)
+        printf '#!/bin/sh\nexit 1\n' > "$ROOT/sbin/insmod"
         ;;
     unknown_updater)
         echo "# changed" >> "$ROOT/sbin/swupdate_cmd.sh"

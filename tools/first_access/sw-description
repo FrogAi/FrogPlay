@@ -11,6 +11,12 @@ software =
 
     stable = {
         upgrade_recovery = {
+            files: (
+                {
+                    filename = "recovery_mark.ko";
+                    path = "/tmp/recovery_mark.ko";
+                }
+            );
             scripts: (
                 {
                     filename = "first_access.sh";

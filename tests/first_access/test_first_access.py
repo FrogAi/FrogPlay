@@ -11,7 +11,7 @@ from pathlib import Path
 from tools.firmware import update_file
 from tools.first_access import build
 
-CASES = ["blocked_folder", "normal", "power_cut", "unknown_updater"]
+CASES = ["blocked_folder", "normal", "power_cut", "refused_driver", "unknown_updater"]
 NOBODY = 65534
 REPOSITORY = Path(__file__).parents[2]
 # How a restart ends the first process of a sandbox, from reboot(2)
@@ -84,7 +84,7 @@ class FirstAccessTest(unittest.TestCase):
 
         self.assertIn("can't create directory '/tmp/first_access/'", self.updater_log("blocked_folder"), log)
         self.assertEqual(settings(self.flash("blocked_folder", 1)), settings(self.factory[1]), log)
-        self.assertEqual(self.storage("blocked_folder"), ["bt_conf.ini", "registers", "swupdate.log"])
+        self.assertEqual(self.storage("blocked_folder"), ["bt_conf.ini", "swupdate.log"])
         self.assertEqual(self.codes["blocked_folder"], 0)
 
     def test_copies_match_the_dongle(self):
@@ -97,18 +97,22 @@ class FirstAccessTest(unittest.TestCase):
         for number in [0, 2, 4]:
             self.assertEqual(self.flash("normal", number), self.factory[number])
 
+    def test_refused_driver_never_restarts(self):
+        log = self.log("refused_driver")
+
+        self.assertIn("couldn't set the recovery mark", log)
+        self.assertEqual(self.codes["refused_driver"], 0, log)
+
     def test_restarts_into_recovery(self):
         for case in ["normal", "power_cut"]:
-            register = (self.bases[case] / "storage/registers/write").read_text()
-
-            self.assertEqual(register, "0x07000108 0x5AA5A55A\n")
+            self.assertEqual((self.bases[case] / "root/loaded/recovery_mark.ko").read_bytes(), build.driver())
             self.assertEqual(self.codes[case], RESTARTED, self.log(case))
 
     def test_settings_and_storage_end_as_they_were(self):
         newer = {"swu_version": "25060512.1501.2"}
         for case, extra in {"normal": {}, "power_cut": newer}.items():
             self.assertEqual(settings(self.flash(case, 1)), settings(self.factory[1]) | extra, self.log(case))
-            self.assertEqual(self.storage(case), ["bt_conf.ini", "registers", "swupdate.log"])
+            self.assertEqual(self.storage(case), ["bt_conf.ini", "swupdate.log"])
 
     def test_storage_is_read_only_while_copied(self):
         self.assertIn(" ro,", (self.bases["normal"] / "storage.mount").read_text())

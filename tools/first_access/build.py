@@ -1,14 +1,29 @@
+import subprocess
 import sys
+import tempfile
 
 from pathlib import Path
 
 from tools.firmware import update_file
 
-NAMES = ["sw-description", "first_access.sh"]
+FOLDER = Path(__file__).parent
+
+
+def driver(*options):
+    with tempfile.TemporaryDirectory() as folder:
+        output = Path(folder) / "recovery_mark.ko"
+        # Ubuntu's compiler writes code for shared libraries by default, and Linux can't load that as a driver
+        subprocess.run([
+            "arm-linux-gnueabihf-gcc", "-O2", "-Wall", "-Werror", "-Wextra", "-c", "-fno-pic", *options, "-o", output,
+            FOLDER / "recovery_mark.c"], check=True)
+
+        return output.read_bytes()
 
 
 def files():
-    return {name: (Path(__file__).parent / name).read_bytes() for name in NAMES}
+    # Ottocast's updater only looks at the first file for its instructions
+    texts = {name: (FOLDER / name).read_bytes() for name in ["sw-description", "first_access.sh"]}
+    return texts | {"recovery_mark.ko": driver()}
 
 
 if __name__ == "__main__":
