@@ -10,8 +10,9 @@ from pathlib import Path
 
 from tools.firmware import update_file
 from tools.first_access import build
+from tools.recovery import helper
 
-CASES = ["blocked_folder", "normal", "power_cut", "refused_driver", "unknown_updater"]
+CASES = ["blocked_folder", "helper", "normal", "power_cut", "refused_driver", "unknown_updater"]
 NOBODY = 65534
 REPOSITORY = Path(__file__).parents[2]
 # How a restart ends the first process of a sandbox, from reboot(2)
@@ -35,6 +36,8 @@ def rehearse(case, base, firmware):
     for number, (name, file) in SLOTS.items():
         shutil.copy(firmware / "factory" / file, base / "flash" / f"{number}-{name}")
     update_file.write(base / "update.img", build.files())
+    if case == "helper":
+        helper.install(base / "customer")
 
     run("chown", "-R", f"{NOBODY}:{NOBODY}", str(base))
     with open(base / "log", "wb") as log:
@@ -92,6 +95,10 @@ class FirstAccessTest(unittest.TestCase):
             for number, (name, _) in SLOTS.items():
                 copied = (self.bases["normal"] / "copy" / copy / f"{number}-{name}.bin").read_bytes()
                 self.assertEqual(copied, self.flash("normal", number), self.log("normal"))
+
+    def test_helper_restarts_into_recovery(self):
+        self.assertEqual((self.bases["helper"] / "root/loaded/recovery_mark.ko").read_bytes(), build.driver())
+        self.assertEqual(self.codes["helper"], RESTARTED, self.log("helper"))
 
     def test_only_the_settings_slot_is_written(self):
         for number in [0, 2, 4]:

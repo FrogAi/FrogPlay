@@ -103,10 +103,15 @@ until (echo > /dev/tcp/127.0.0.1/80); do
     sleep 0.2
 done
 
-cd "$REPOSITORY"
-mkdir "$BASE/copy"
-# The rehearsal copies in under 10 seconds
-timeout 30 python3 -B -m tools.first_access.copy_memory 127.0.0.1 "$BASE/update.img" "$BASE/copy" || true
+if [ "$CASE" = helper ]; then
+    # Ottocast's app replaces the first web server with its own
+    timeout 30 sh -c "until curl --fail --silent http://127.0.0.1/cgi-bin/recovery; do sleep 0.2; done" || true
+else
+    cd "$REPOSITORY"
+    mkdir "$BASE/copy"
+    # The rehearsal copies in under 10 seconds
+    timeout 30 python3 -B -m tools.first_access.copy_memory 127.0.0.1 "$BASE/update.img" "$BASE/copy" || true
+fi
 
 # Long enough for the update service, which looks once a second, to wipe the storage and restart
 sleep 10

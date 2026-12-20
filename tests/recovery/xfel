@@ -1,0 +1,25 @@
+#!/usr/bin/python3
+# Stands in for xfel, with a file as the dongle's flash
+import os
+import sys
+
+from pathlib import Path
+
+# The smallest piece the real one erases
+SECTOR = 4096
+
+action, start, *rest = sys.argv[2:]
+start = int(start, 16)
+
+with open(os.environ["FLASH"], "r+b") as flash:
+    flash.seek(start)
+    if action == "read":
+        Path(rest[1]).write_bytes(flash.read(int(rest[0], 16)))
+    else:
+        data = Path(rest[0]).read_bytes()
+        flash.write(b"\xff" * -(-len(data) // SECTOR * SECTOR))
+
+        flash.seek(start)
+        if "WORN_OUT" in os.environ:
+            data = data[:-1] + b"\xff"
+        flash.write(data)
