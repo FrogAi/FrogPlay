@@ -54,16 +54,21 @@ def upload(address, image):
         print("Upload:", answer.read().decode())
 
 
-def wait_for_script(address):
-    deadline = time.monotonic() + PATIENCE
-    while True:
-        try:
-            return ask(address, "unknown_programs").decode()
-        except OSError:
-            if time.monotonic() > deadline:
-                raise
+def storage_is_read_only(address):
+    try:
+        return " ro," in ask(address, "storage").decode()
+    except OSError:
+        # The script hasn't opened its page yet
+        return False
 
-            time.sleep(1)
+
+def wait_for_read_only_storage(address):
+    deadline = time.monotonic() + PATIENCE
+    while not storage_is_read_only(address):
+        if time.monotonic() > deadline:
+            raise TimeoutError("The dongle's storage never became read-only")
+
+        time.sleep(1)
 
 
 def copy_memory(address, image, folder):
@@ -71,7 +76,9 @@ def copy_memory(address, image, folder):
         (folder / copy).mkdir()
 
     upload(address, image)
-    unknown_programs = wait_for_script(address)
+    wait_for_read_only_storage(address)
+
+    unknown_programs = ask(address, "unknown_programs").decode()
 
     layout = ask(address, "layout").decode()
     (folder / "layout.txt").write_text(layout)

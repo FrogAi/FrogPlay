@@ -69,6 +69,10 @@ case "$CASE" in
     blocked_folder)
         touch "$ROOT/tmp/first_access"
         ;;
+    normal)
+        # Keeps storage busy for a while after the update is done
+        sleep 8 >> "$ROOT/mnt/UDISK/bt_conf.ini" &
+        ;;
     power_cut)
         chroot "$ROOT" /bin/sh -c '
             printf "ly_boot_mode update\nswu_mode upgrade_recovery\nswu_param -i /tmp/update.swu\nswu_software stable\nswu_version 25060512.1501.2\n" > /tmp/cut
