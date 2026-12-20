@@ -1,0 +1,97 @@
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+from pathlib import Path
+
+from tools.recovery import flash
+
+# Where Ottocast's U-Boot puts Linux, behind the header it reads
+LINUX = 0x4007F840
+# Where the hardware description has Linux keep its log, and how that starts, from Linux's fs/pstore/ram_core.c
+LOG = 0x41998000
+LOG_HEADER = struct.Struct("<4sII")
+LOG_MARK = b"DBGC"
+LOG_SIZE = 0x10000
+# Where the first startup stage keeps the settings of the dongle's own memory: 24 numbers, in the order xfel has them
+SETTINGS = (0x38, 96)
+# Where xfel 1.4.0's chips/v831.c puts the program that sets the memory up, and its settings. clocks.S takes its place
+SETUP = 0x22000
+SETUP_SETTINGS = 0x27400
+# What that program leaves behind when the memory works, and where
+SETUP_WORKED = (0x27200, b"DRAM")
+
+
+def build_clocks(folder):
+    for command in [
+        ["arm-linux-gnueabihf-gcc", "-c", f"-DLINUX={LINUX:#x}", "-o", "clocks.o", Path(__file__).parent / "clocks.S"],
+        ["arm-linux-gnueabihf-objcopy", "-O", "binary", "clocks.o", "clocks.bin"]]:
+        subprocess.run(command, check=True, cwd=folder)
+
+    return (folder / "clocks.bin").read_bytes()
+
+
+def in_order(kept):
+    mark, start, size = LOG_HEADER.unpack_from(kept)
+    if mark != LOG_MARK:
+        raise ValueError("The memory holds no log")
+
+    log = kept[LOG_HEADER.size:][:size]
+
+    # Once it's full, Linux goes on at its beginning
+    return log[start:] + log[:start]
+
+
+def read(start, size):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "memory.bin"
+        subprocess.run(["xfel", "read", hex(start), hex(size), path], check=True)
+
+        return path.read_bytes()
+
+
+def run(start, program):
+    write(start, program)
+    # Makes the processor let go of the program that ran there before, which exec doesn't
+    subprocess.run(["xfel", "read32", hex(start)], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["xfel", "exec", hex(start)], check=True)
+
+
+def set_up(source):
+    program = re.search(r"dram_bin\[\] = \{(.*?)\};", source.read_text(), re.DOTALL)[1]
+
+    write(SETUP_SETTINGS, flash.read(*SETTINGS))
+    run(SETUP, bytes(int(value, 16) for value in re.findall(r"0x\w\w", program)))
+
+    place, worked = SETUP_WORKED
+    if read(place, len(worked)) != worked:
+        raise ValueError("The dongle's memory didn't come up")
+
+
+def start(linux):
+    # Takes the last one's log away, so it can't be taken for this one's
+    write(LOG, bytes(LOG_HEADER.size))
+    write(LINUX, linux)
+
+    with tempfile.TemporaryDirectory() as folder:
+        run(SETUP, build_clocks(Path(folder)))
+
+
+def write(start, data):
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "memory.bin"
+        path.write_bytes(data)
+        subprocess.run(["xfel", "write", hex(start), path], check=True)
+
+
+if __name__ == "__main__":
+    # xfel's own chips/v831.c, then the linux.bin to start, or nothing to read the last one's log
+    source, *linux = map(Path, sys.argv[1:])
+
+    set_up(source)
+    if linux:
+        start(linux[0].read_bytes())
+    else:
+        sys.stdout.buffer.write(in_order(read(LOG, LOG_SIZE)))

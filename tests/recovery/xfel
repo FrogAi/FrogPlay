@@ -1,25 +1,37 @@
 #!/usr/bin/python3
-# Stands in for xfel, with a file as the dongle's flash
+# Stands in for xfel, with one file as the dongle's flash and one as its memory. It runs no program
 import os
 import sys
 
 from pathlib import Path
 
-# The smallest piece the real one erases
+# The smallest piece of flash the real one erases
 SECTOR = 4096
 
-action, start, *rest = sys.argv[2:]
-start = int(start, 16)
 
-with open(os.environ["FLASH"], "r+b") as flash:
-    flash.seek(start)
-    if action == "read":
-        Path(rest[1]).write_bytes(flash.read(int(rest[0], 16)))
-    else:
-        data = Path(rest[0]).read_bytes()
-        flash.write(b"\xff" * -(-len(data) // SECTOR * SECTOR))
+def read(path, start, size, target):
+    with open(path, "rb") as file:
+        file.seek(int(start, 16))
+        Path(target).write_bytes(file.read(int(size, 16)))
 
-        flash.seek(start)
+
+def write(path, start, data):
+    with open(path, "r+b") as file:
+        file.seek(int(start, 16))
+        file.write(data)
+
+
+match sys.argv[1:]:
+    case ["read", *rest]:
+        read(os.environ["MEMORY"], *rest)
+    case ["spinor", "read", *rest]:
+        read(os.environ["FLASH"], *rest)
+    case ["spinor", "write", start, source]:
+        data = Path(source).read_bytes()
+        write(os.environ["FLASH"], start, b"\xff" * -(-len(data) // SECTOR * SECTOR))
+
         if "WORN_OUT" in os.environ:
             data = data[:-1] + b"\xff"
-        flash.write(data)
+        write(os.environ["FLASH"], start, data)
+    case ["write", start, source]:
+        write(os.environ["MEMORY"], start, Path(source).read_bytes())
