@@ -96,6 +96,9 @@
 
 	wifi_pwrseq: pwrseq {
 		compatible = "mmc-pwrseq-simple";
+		/* The radio takes its clock from the V831's 24 MHz output */
+		clocks = <&rtc CLK_DCXO_FANOUT>;
+		clock-names = "ext_clock";
 		reset-gpios = <&pio 7 7 GPIO_ACTIVE_LOW>; /* PH7 */
 	};
 };

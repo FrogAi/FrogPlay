@@ -87,17 +87,96 @@
  		int bank = (pin->pin.number - pin_base) / PINS_PER_BANK;
 --- a/drivers/rtc/rtc-sun6i.c
 +++ b/drivers/rtc/rtc-sun6i.c
-@@ -411,6 +411,9 @@ static void __init sun8i_v3_rtc_clk_init(struct device_node *node)
- }
+@@ -70,6 +70,10 @@
+ #define SUN6I_LOSC_OUT_GATING			0x0060
+ #define SUN6I_LOSC_OUT_GATING_EN_OFFSET		0
+ 
++/* DCXO control (V831) */
++#define SUN6I_DCXO_CTRL				0x0160
++#define SUN6I_DCXO_CTRL_FANOUT_DIS_OFFSET	31
++
+ /* General-purpose data */
+ #define SUN6I_GP_DATA				0x0100
+ #define SUN6I_GP_DATA_SIZE			0x20
+@@ -137,6 +141,7 @@ struct sun6i_rtc_clk_data {
+ 	unsigned int has_out_clk : 1;
+ 	unsigned int has_losc_en : 1;
+ 	unsigned int has_auto_swt : 1;
++	unsigned int has_dcxo_out : 1;
+ };
+ 
+ #define RTC_LINEAR_DAY	BIT(0)
+@@ -230,7 +235,9 @@ static void __init sun6i_rtc_clk_init(struct device_node *node,
+ 	};
+ 	const char *iosc_name = "rtc-int-osc";
+ 	const char *clkout_name = "osc32k-out";
++	const char *dcxo_out_name = "dcxo-out";
+ 	const char *parents[2];
++	struct clk_hw *dcxo_out;
+ 	u32 reg;
+ 
+ 	rtc = kzalloc(sizeof(*rtc), GFP_KERNEL);
+@@ -238,7 +245,8 @@ static void __init sun6i_rtc_clk_init(struct device_node *node,
+ 		return;
+ 
+ 	rtc->data = data;
+-	clk_data = kzalloc(struct_size(clk_data, hws, 3), GFP_KERNEL);
++	clk_data = kzalloc(struct_size(clk_data, hws, 3 + data->has_dcxo_out),
++			   GFP_KERNEL);
+ 	if (!clk_data) {
+ 		kfree(rtc);
+ 		return;
+@@ -316,6 +324,24 @@ static void __init sun6i_rtc_clk_init(struct device_node *node,
+ 	clk_data->hws[0] = &rtc->hw;
+ 	clk_data->hws[1] = __clk_get_hw(rtc->ext_losc);
+ 	clk_data->hws[2] = rtc->int_osc;
++
++	/* The 24 MHz oscillator's output to other chips, such as a radio */
++	if (rtc->data->has_dcxo_out) {
++		of_property_read_string_index(node, "clock-output-names", 3,
++					      &dcxo_out_name);
++		dcxo_out = clk_hw_register_gate(NULL, dcxo_out_name, "osc24M", 0,
++						rtc->base + SUN6I_DCXO_CTRL,
++						SUN6I_DCXO_CTRL_FANOUT_DIS_OFFSET,
++						CLK_GATE_SET_TO_DISABLE,
++						&rtc->lock);
++		if (IS_ERR(dcxo_out)) {
++			pr_crit("Couldn't register the DCXO output gate\n");
++			goto err_register;
++		}
++
++		clk_data->hws[clk_data->num++] = dcxo_out;
++	}
++
+ 	of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
+ 	return;
+ 
+@@ -412,6 +438,24 @@ static void __init sun8i_v3_rtc_clk_init(struct device_node *node)
  CLK_OF_DECLARE_DRIVER(sun8i_v3_rtc_clk, "allwinner,sun8i-v3-rtc",
  		      sun8i_v3_rtc_clk_init);
-+/* The V831 has the H6's clocks, and only counts days */
-+CLK_OF_DECLARE_DRIVER(sun8i_v831_rtc_clk, "allwinner,sun8i-v831-rtc",
-+		      sun50i_h6_rtc_clk_init);
  
++/* The V831 has the H6's clocks and a 24 MHz output, and only counts days */
++static const struct sun6i_rtc_clk_data sun8i_v831_rtc_data = {
++	.rc_osc_rate = 16000000,
++	.fixed_prescaler = 32,
++	.has_prescaler = 1,
++	.has_out_clk = 1,
++	.has_losc_en = 1,
++	.has_auto_swt = 1,
++	.has_dcxo_out = 1,
++};
++
++static void __init sun8i_v831_rtc_clk_init(struct device_node *node)
++{
++	sun6i_rtc_clk_init(node, &sun8i_v831_rtc_data);
++}
++CLK_OF_DECLARE_DRIVER(sun8i_v831_rtc_clk, "allwinner,sun8i-v831-rtc",
++		      sun8i_v831_rtc_clk_init);
++
  static irqreturn_t sun6i_rtc_alarmirq(int irq, void *id)
  {
-@@ -862,6 +865,8 @@ static const struct of_device_id sun6i_rtc_dt_ids[] = {
+ 	struct sun6i_rtc_dev *chip = (struct sun6i_rtc_dev *) id;
+@@ -862,6 +906,8 @@ static const struct of_device_id sun6i_rtc_dt_ids[] = {
  	{ .compatible = "allwinner,sun8i-h3-rtc" },
  	{ .compatible = "allwinner,sun8i-r40-rtc" },
  	{ .compatible = "allwinner,sun8i-v3-rtc" },
@@ -106,3 +185,12 @@
  	{ .compatible = "allwinner,sun50i-h5-rtc" },
  	{ .compatible = "allwinner,sun50i-h6-rtc" },
  	{ .compatible = "allwinner,sun50i-h616-rtc",
+--- a/include/dt-bindings/clock/sun6i-rtc.h
++++ b/include/dt-bindings/clock/sun6i-rtc.h
+@@ -6,5 +6,6 @@
+ #define CLK_OSC32K		0
+ #define CLK_OSC32K_FANOUT	1
+ #define CLK_IOSC		2
++#define CLK_DCXO_FANOUT		3
+ 
+ #endif /* _DT_BINDINGS_CLK_SUN6I_RTC_H_ */

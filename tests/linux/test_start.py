@@ -27,6 +27,7 @@ DRIVERS = {
     "65100400.phy": "sun4i-usb-phy",
     "67000000.rtc": "sun6i-rtc",
     "leds": "leds-gpio",
+    "pwrseq": "pwrseq_simple",
 }
 PROGRAM = Path(__file__).parent / "init.rs"
 
@@ -78,6 +79,10 @@ class StartTest(unittest.TestCase):
         bound = dict(re.findall(r"bound (\S+) (\S+)", memory.in_order(self.healthy.kept_log).decode()))
 
         self.assertEqual(bound | DRIVERS, bound, self.healthy.console)
+
+    def test_every_clock_asked_for_exists(self):
+        # A driver that asks for a clock its provider lacks is told there's none, and only this line says so
+        self.assertNotIn(b"invalid index", memory.in_order(self.healthy.kept_log))
 
     def test_healthy_start_keeps_running(self):
         self.assertFalse(self.healthy.restarted, self.healthy.console)

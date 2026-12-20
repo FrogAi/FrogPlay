@@ -303,7 +303,7 @@
 			compatible = "allwinner,sun8i-v831-rtc";
 			reg = <0x07000000 0x400>;
 			interrupts = <GIC_SPI 105 IRQ_TYPE_LEVEL_HIGH>;
-			clock-output-names = "osc32k", "osc32k-out", "iosc";
+			clock-output-names = "osc32k", "osc32k-out", "iosc", "dcxo-out";
 			#clock-cells = <1>;
 		};
 	};
