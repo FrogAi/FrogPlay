@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-# Stands in for xfel, with one file as the dongle's flash and one as its memory. It runs no program
+# Stands in for xfel, with one file as the dongle's flash and one as its memory. It runs no program, and shows progress
+# on its output as the real one does
 import os
 import sys
 
@@ -20,6 +21,8 @@ def write(path, start, data):
         file.seek(int(start, 16))
         file.write(data)
 
+
+print("100% [====]")
 
 match sys.argv[1:]:
     case ["read", *rest]:

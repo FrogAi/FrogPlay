@@ -15,6 +15,9 @@ LOG = 0x41998000
 LOG_HEADER = struct.Struct("<4sII")
 LOG_MARK = b"DBGC"
 LOG_SIZE = 0x10000
+# Where the first programs wait: past what Linux unpacks itself into and the memory it keeps, inside the dongle's 64 MB
+# (chosen)
+PROGRAMS = 0x43000000
 # Where the first startup stage keeps the settings of the dongle's own memory: 24 numbers, in the order xfel has them
 SETTINGS = (0x38, 96)
 # Where xfel 1.4.0's chips/v831.c puts the program that sets the memory up, and its settings. clocks.S takes its place
@@ -22,6 +25,9 @@ SETUP = 0x22000
 SETUP_SETTINGS = 0x27400
 # What that program leaves behind when the memory works, and where
 SETUP_WORKED = (0x27200, b"DRAM")
+# From Linux's arch/arm/boot/compressed/head.S, and where it stands in zImage
+ZIMAGE_MARK = 0x016F2818
+ZIMAGE_MARK_PLACE = 0x24
 
 
 def build_clocks(folder):
@@ -44,10 +50,27 @@ def in_order(kept):
     return log[start:] + log[:start]
 
 
+def prepared(linux, programs, arguments):
+    start_code, zimage, description = split(linux)
+
+    text = subprocess.run(
+        ["dtc", "-I", "dtb", "-O", "dts", "-q"], check=True, input=description, stdout=subprocess.PIPE).stdout.decode()
+    text = re.sub(r'bootargs = "[^"]*', lambda match: f"{match[0]} {arguments}", text)
+
+    end = PROGRAMS + len(programs)
+    text = text.replace("chosen {", f"chosen {{ linux,initrd-start = <{PROGRAMS:#x}>; linux,initrd-end = <{end:#x}>;")
+
+    description = subprocess.run(
+        ["dtc", "-O", "dtb", "-q"], check=True, input=text.encode(), stdout=subprocess.PIPE).stdout
+
+    return start_code + zimage + description
+
+
 def read(start, size):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "memory.bin"
-        subprocess.run(["xfel", "read", hex(start), hex(size), path], check=True)
+        # xfel shows its progress there, and only the log goes to this program's output
+        subprocess.run(["xfel", "read", hex(start), hex(size), path], check=True, stdout=sys.stderr)
 
         return path.read_bytes()
 
@@ -56,7 +79,7 @@ def run(start, program):
     write(start, program)
     # Makes the processor let go of the program that ran there before, which exec doesn't
     subprocess.run(["xfel", "read32", hex(start)], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["xfel", "exec", hex(start)], check=True)
+    subprocess.run(["xfel", "exec", hex(start)], check=True, stdout=sys.stderr)
 
 
 def set_up(source):
@@ -70,10 +93,23 @@ def set_up(source):
         raise ValueError("The dongle's memory didn't come up")
 
 
-def start(linux):
+def split(linux):
+    begin = linux.index(struct.pack("<I", ZIMAGE_MARK)) - ZIMAGE_MARK_PLACE
+    first, last = struct.unpack_from("<II", linux, begin + ZIMAGE_MARK_PLACE + 4)
+    end = begin + last - first
+
+    return linux[:begin], linux[begin:end], linux[end:]
+
+
+def start(linux, programs=b"", arguments=""):
     # Takes the last one's log away, so it can't be taken for this one's
     write(LOG, bytes(LOG_HEADER.size))
-    write(LINUX, linux)
+
+    if programs:
+        write(PROGRAMS, programs)
+        write(LINUX, prepared(linux, programs, arguments))
+    else:
+        write(LINUX, linux)
 
     with tempfile.TemporaryDirectory() as folder:
         run(SETUP, build_clocks(Path(folder)))
@@ -83,15 +119,18 @@ def write(start, data):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "memory.bin"
         path.write_bytes(data)
-        subprocess.run(["xfel", "write", hex(start), path], check=True)
+        subprocess.run(["xfel", "write", hex(start), path], check=True, stdout=sys.stderr)
 
 
 if __name__ == "__main__":
-    # xfel's own chips/v831.c, then the linux.bin to start, or nothing to read the last one's log
-    source, *linux = map(Path, sys.argv[1:])
+    # xfel's own chips/v831.c, then the linux.bin to start, its first programs and their arguments, or nothing to read
+    # the last one's log
+    source, *rest = sys.argv[1:]
 
-    set_up(source)
-    if linux:
-        start(linux[0].read_bytes())
-    else:
+    set_up(Path(source))
+    if not rest:
         sys.stdout.buffer.write(in_order(read(LOG, LOG_SIZE)))
+    elif len(rest) == 1:
+        start(Path(rest[0]).read_bytes())
+    else:
+        start(Path(rest[0]).read_bytes(), Path(rest[1]).read_bytes(), " ".join(rest[2:]))

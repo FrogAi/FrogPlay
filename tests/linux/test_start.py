@@ -32,7 +32,7 @@ PROGRAM = Path(__file__).parent / "init.rs"
 
 
 def hang_at_once(linux):
-    start_code, zimage, description = emulator.split(linux)
+    start_code, zimage, description = memory.split(linux)
 
     return start_code + struct.pack("<I", HANG) + zimage[4:] + description
 
@@ -43,9 +43,12 @@ class StartTest(unittest.TestCase):
     def setUpClass(cls):
         linux = Path(os.environ["DONGLE_LINUX"]).read_bytes()
 
-        # Without a first program, Linux panics
-        cls.early, cls.healthy, cls.late, cls.middle = emulator.start_all(
-            (hang_at_once(linux), PROGRAM), (linux, PROGRAM), (linux, PROGRAM, "hang"), (linux,))
+        # Without a first program, Linux panics. The memory test outlasts the 24 s the watchdog gives a program that has
+        # just opened it, so it has to feed it, and without its seconds the first program fails. That's 16, and 8 more
+        # from the one ping Linux sends by itself after the opening (watchdog_start in Linux 6.18's watchdog_dev.c)
+        cls.crashed, cls.early, cls.healthy, cls.late, cls.middle, cls.tested = emulator.start_all(
+            (linux, PROGRAM, "memory-test"), (hang_at_once(linux), PROGRAM), (linux, PROGRAM), (linux, PROGRAM, "hang"),
+            (linux,), (linux, PROGRAM, "memory-test 30"))
 
     def test_clocks_are_sped_up_before_linux(self):
         def value(register):
@@ -62,13 +65,17 @@ class StartTest(unittest.TestCase):
         # Spread spectrum, which would shift the second clock
         self.assertFalse(value(0x020) & 1 << 24)
 
+    def test_crash_of_the_first_program_is_kept(self):
+        self.assertIn(b"panicked", memory.in_order(self.crashed.kept_log))
+
     def test_early_hang_ends_in_recovery(self):
         self.assertEqual(self.early.console, "")
         self.assertTrue(self.early.restarted)
         self.assertTrue(self.early.recovery)
 
     def test_every_block_gets_its_driver(self):
-        bound = dict(re.findall(r"bound (\S+) (\S+)", self.healthy.console))
+        # In the kept log, which on the dongle is the only one that can be read
+        bound = dict(re.findall(r"bound (\S+) (\S+)", memory.in_order(self.healthy.kept_log).decode()))
 
         self.assertEqual(bound | DRIVERS, bound, self.healthy.console)
 
@@ -77,12 +84,21 @@ class StartTest(unittest.TestCase):
         self.assertFalse(self.healthy.recovery)
 
     def test_late_hang_ends_in_recovery(self):
-        self.assertIn("bound leds", self.late.console)
+        self.assertIn(b"bound leds", memory.in_order(self.late.kept_log))
+        self.assertNotIn(b"Kernel panic", memory.in_order(self.late.kept_log))
         self.assertTrue(self.late.restarted)
         self.assertTrue(self.late.recovery)
 
     def test_log_of_a_hang_is_kept(self):
         self.assertRegex(memory.in_order(self.middle.kept_log), rb"(?s)^Booting Linux.*Kernel panic")
+
+    def test_memory_test_finds_nothing_and_ends_in_recovery(self):
+        self.assertRegex(memory.in_order(self.tested.kept_log), rb"memory test: [1-9]\d* rounds over 48 MB, 0 errors")
+        self.assertTrue(self.tested.restarted)
+        self.assertTrue(self.tested.recovery)
+
+    def test_memory_size_is_kept(self):
+        self.assertRegex(memory.in_order(self.healthy.kept_log), rb"MemTotal: +[1-9]\d* kB")
 
     def test_middle_hang_ends_in_recovery(self):
         self.assertIn("Kernel panic", self.middle.console)

@@ -1,6 +1,8 @@
 import os
 import random
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -12,6 +14,16 @@ from tools.recovery import memory
 
 def kept(start, log):
     return struct.pack("<4sII", b"DBGC", start, len(log)) + log
+
+
+def linux_with(bootargs):
+    zimage = bytearray(0x40)
+    struct.pack_into("<III", zimage, memory.ZIMAGE_MARK_PLACE, memory.ZIMAGE_MARK, 0, len(zimage))
+    description = subprocess.run(
+        ["dtc", "-O", "dtb", "-q"], capture_output=True, check=True,
+        input=f'/dts-v1/; / {{ chosen {{ bootargs = "{bootargs}"; }}; }};'.encode()).stdout
+
+    return b"start code" + zimage + description
 
 
 class MemoryTest(unittest.TestCase):
@@ -32,6 +44,22 @@ class MemoryTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_first_programs_are_found_by_linux(self):
+        memory.write(*memory.SETUP_WORKED)
+        (self.source.parent / "linux.bin").write_bytes(linux_with("watchdog.stop_on_reboot=0"))
+        (self.source.parent / "programs.cpio").write_bytes(b"programs")
+
+        subprocess.run([sys.executable, "-m", "tools.recovery.memory", self.source, self.source.parent / "linux.bin",
+                        self.source.parent / "programs.cpio", "hang"], check=True)
+
+        description = subprocess.run(
+            ["dtc", "-I", "dtb", "-O", "dts", "-q"], capture_output=True, check=True,
+            input=memory.split(memory.read(memory.LINUX, 0x1000))[2]).stdout.decode()
+        self.assertEqual(memory.read(memory.PROGRAMS, 8), b"programs")
+        self.assertIn('bootargs = "watchdog.stop_on_reboot=0 hang";', description)
+        self.assertIn("linux,initrd-start = <0x43000000>;", description)
+        self.assertIn("linux,initrd-end = <0x43000008>;", description)
+
     def test_full_log_starts_at_its_oldest_line(self):
         self.assertEqual(memory.in_order(kept(6, b"third\nfirst\nsecond\n")), b"first\nsecond\nthird\n")
 
@@ -44,11 +72,20 @@ class MemoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no log"):
             memory.in_order(memory.read(memory.LOG, memory.LOG_SIZE))
 
+    def test_log_is_all_that_is_printed(self):
+        memory.write(*memory.SETUP_WORKED)
+        memory.write(memory.LOG, kept(0, b"log\n"))
+
+        printed = subprocess.run(
+            [sys.executable, "-m", "tools.recovery.memory", self.source], capture_output=True, check=True).stdout
+
+        self.assertEqual(printed, b"log\n")
+
     def test_log_that_isnt_full_leaves_out_the_rest_of_the_memory(self):
         self.assertEqual(memory.in_order(kept(6, b"first\n") + b"leftover"), b"first\n")
 
     def test_memory_gets_the_dongles_own_settings(self):
-        memory.write(0x27200, b"DRAM")
+        memory.write(*memory.SETUP_WORKED)
 
         memory.set_up(self.source)
 
@@ -56,7 +93,7 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(memory.read(0x27400, 96), self.flash[0x38:0x38 + 96])
 
     def test_memory_that_doesnt_come_up_is_refused(self):
-        memory.write(0x27200, b"\0RAM")
+        memory.write(memory.SETUP_WORKED[0], b"\0RAM")
 
         with self.assertRaisesRegex(ValueError, "didn't come up"):
             memory.set_up(self.source)

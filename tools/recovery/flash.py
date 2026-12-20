@@ -31,7 +31,8 @@ def load_backup(folder):
 def read(start, size):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "flash.bin"
-        subprocess.run(["xfel", "spinor", "read", hex(start), hex(size), path], check=True)
+        # xfel shows its progress there, so a program can print what it read
+        subprocess.run(["xfel", "spinor", "read", hex(start), hex(size), path], check=True, stdout=sys.stderr)
 
         return path.read_bytes()
 

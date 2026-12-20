@@ -19,14 +19,12 @@ CLOCKS = 0x03001000
 RECOVERY_MARK = 0x5AA5A55A
 RECOVERY_REGISTER = 0x07000108
 WATCHDOG = 0x030090B0
-# Seconds. The watchdog waits 16, and Linux starts it again in its first few
-RUN = 30
+# Seconds. A memory test runs 30 after Linux's first one or two, and the watchdog restarts the chip 16 after its last
+# feed
+RUN = 60
 # What clocks.S starts the two main clocks with, and the bit that says they're steady. Plain memory never sets it
 STARTED_CLOCKS = [0x88003100, 0x8A002100]
 STEADY = 1 << 28
-# From Linux's arch/arm/boot/compressed/head.S, and where it stands in zImage
-ZIMAGE_MARK = 0x016F2818
-ZIMAGE_MARK_PLACE = 0x24
 
 # Where QEMU's Orange Pi PC has the blocks it shares with the V831, from the H3 datasheet 1.2, chapter 4.1
 SHARED = {
@@ -54,12 +52,14 @@ def build_programs(program, folder):
     def run(*command):
         subprocess.run(command, check=True, cwd=folder)
 
-    (folder / "programs/dev").mkdir(parents=True)
-    (folder / "programs/sys").mkdir()
+    for name in ["dev", "proc", "sys"]:
+        (folder / "programs" / name).mkdir(parents=True)
     run("mknod", "programs/dev/console", "c", "5", "1")
     run("rustc", "--edition=2024", "--target=armv7-unknown-linux-musleabihf", "-C", "linker=rust-lld", "-C",
         "strip=symbols", "-o", "programs/init", program)
     run("sh", "-c", "cd programs && find . | cpio --create --format=newc --quiet > ../programs.cpio")
+
+    return (folder / "programs.cpio").read_bytes()
 
 
 def move_code(code):
@@ -87,14 +87,6 @@ def moved(register):
     return register + MOVED
 
 
-def split(linux):
-    begin = linux.index(struct.pack("<I", ZIMAGE_MARK)) - ZIMAGE_MARK_PLACE
-    first, last = struct.unpack_from("<II", linux, begin + ZIMAGE_MARK_PLACE + 4)
-    end = begin + last - first
-
-    return linux[:begin], linux[begin:end], linux[end:]
-
-
 def start(linux, program=None, arguments=""):
     with tempfile.TemporaryDirectory() as folder:
         return start_in(Path(folder), linux, program, arguments)
@@ -116,20 +108,21 @@ def start_in(folder, linux, program, arguments):
                 "-device", f"loader,addr={MEMORY:#x},cpu-num=0,file=clocks.bin,force-raw=on",
                 "-device", f"loader,addr={memory.LINUX:#x},file=linux.bin,force-raw=on"]
 
-    start_code, zimage, description = split(linux)
+    if program:
+        started = memory.prepared(linux, build_programs(program, folder), arguments)
+        emulator += ["-device", f"loader,addr={memory.PROGRAMS:#x},file=programs.cpio,force-raw=on"]
+    else:
+        started = linux
+
+    start_code, zimage, description = memory.split(started)
 
     description = run("dtc", "-q", "-I", "dtb", "-O", "dts", input=description, stdout=subprocess.PIPE).decode()
     description = re.sub(r"reg = <([^>]*)>;", move_registers, description)
     # The console's interrupt is 49 on the V831 and 0 on the H3
     description = re.sub(r"(serial@5000000 \{.*?interrupts = <0x00 )0x31", r"\g<1>0x00", description, flags=re.DOTALL)
-    description = re.sub(r'(bootargs = "[^"]*)', rf"\g<1> {arguments}", description)
-
-    if program:
-        build_programs(program, folder)
-        description = description.replace(
-            "chosen {", "chosen { linux,initrd-start = <0x43000000>; linux,initrd-end = <0x43400000>;")
-        emulator += ["-device", "loader,addr=0x43000000,file=programs.cpio,force-raw=on"]
-
+    # QEMU's timer doesn't run at the chip's 24 MHz, and Linux reads its own rate from the processor when the
+    # description gives none. Seen 2026-12-20: with 24 MHz, Linux's clock ran about 2.5 times too fast
+    description = re.sub(r"(timer \{[^}]*?)clock-frequency = <\w+>;", r"\g<1>", description)
     run("dtc", "-q", "-O", "dtb", "-o", "moved.dtb", input=description.encode())
     (folder / "clocks.bin").write_bytes(move_code(memory.build_clocks(folder)))
     (folder / "linux.bin").write_bytes(move_code(start_code) + zimage + (folder / "moved.dtb").read_bytes())
