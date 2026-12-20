@@ -79,8 +79,9 @@ case "$CASE" in
         sleep 8 >> "$ROOT/mnt/UDISK/bt_conf.ini" &
         ;;
     power_cut)
+        # U-Boot adds boot_partition itself, when it starts and finds the update unfinished
         chroot "$ROOT" /bin/sh -c '
-            printf "ly_boot_mode update\nswu_mode upgrade_recovery\nswu_param -i /tmp/update.swu\nswu_software stable\nswu_version 25060512.1501.2\n" > /tmp/cut
+            printf "boot_partition recovery\nly_boot_mode update\nswu_mode upgrade_recovery\nswu_param -i /tmp/update.swu\nswu_software stable\nswu_version 25060512.1501.2\n" > /tmp/cut
             fw_setenv -s /tmp/cut
             touch /mnt/UDISK/update_flag'
         ;;

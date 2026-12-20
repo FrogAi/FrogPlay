@@ -21,7 +21,8 @@ put_settings_back() {
         killall -9 update
 
         rm -f /mnt/UDISK/update_flag
-        echo "ly_boot_mode normal" >> /tmp/settings
+        # U-Boot changes boot_partition when the dongle restarts before this has run
+        printf "boot_partition boot\nly_boot_mode normal\n" >> /tmp/settings
     fi
 
     fw_setenv -s /tmp/settings
