@@ -62,12 +62,13 @@ echo 0 > "$ROOT/sys/devices/virtual/misc/ly_misc_dev/ly/update"
 echo pairing > "$ROOT/mnt/UDISK/bt_conf.ini"
 
 while sleep 0.2; do
-    rm -rf "$BASE/storage.new"
-    cp -r "$ROOT/mnt/UDISK" "$BASE/storage.new"
-    grep /mnt/UDISK "$ROOT/proc/mounts" > "$BASE/storage.mount" || true
+    copy=$(mktemp -d "$BASE/storage.XXXXXX")
+    cp -r "$ROOT/mnt/UDISK" "$copy/files"
+    grep /mnt/UDISK "$ROOT/proc/mounts" > "$copy/mount" || true
 
-    rm -rf "$BASE/storage"
-    mv "$BASE/storage.new" "$BASE/storage"
+    # Swapped in one step, since the sandbox can end at any moment
+    ln -s "$copy" "$BASE/storage.new"
+    mv -T "$BASE/storage.new" "$BASE/storage"
 done &
 
 case "$CASE" in

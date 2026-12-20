@@ -77,7 +77,7 @@ class FirstAccessTest(unittest.TestCase):
         return (self.bases[case] / "log").read_text(errors="replace")
 
     def storage(self, case):
-        return sorted(path.name for path in (self.bases[case] / "storage").iterdir())
+        return sorted(path.name for path in (self.bases[case] / "storage/files").iterdir())
 
     def test_blocked_folder_still_puts_everything_back(self):
         log = self.log("blocked_folder")
@@ -115,10 +115,10 @@ class FirstAccessTest(unittest.TestCase):
             self.assertEqual(self.storage(case), ["bt_conf.ini", "swupdate.log"])
 
     def test_storage_is_read_only_while_copied(self):
-        self.assertIn(" ro,", (self.bases["normal"] / "storage.mount").read_text())
+        self.assertIn(" ro,", (self.bases["normal"] / "storage/mount").read_text())
 
     def updater_log(self, case):
-        return (self.bases[case] / "storage/swupdate.log").read_text(errors="replace")
+        return (self.bases[case] / "storage/files/swupdate.log").read_text(errors="replace")
 
     def test_unknown_updater_is_copied_and_left_waiting(self):
         waiting = settings(self.flash("unknown_updater", 1))
