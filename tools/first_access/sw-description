@@ -1,0 +1,22 @@
+software =
+{
+    description = "Copies the dongle's memory and changes nothing else";
+
+    /* The highest there is, since a lower one than the dongle's is refused, again and again */
+    version = "65535.65535.65535.65535";
+
+    /* Ottocast's update service only looks for the project name after the magic */
+    magic = "0xAA55A55A";
+    ly_project_name = "ly1501";
+
+    stable = {
+        upgrade_recovery = {
+            scripts: (
+                {
+                    filename = "first_access.sh";
+                    type = "shellscript";
+                }
+            );
+        };
+    };
+}

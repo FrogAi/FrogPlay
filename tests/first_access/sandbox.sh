@@ -1,0 +1,98 @@
+#!/bin/bash
+# Starts Ottocast's own programs in an emulator, with processes, mounts and network of their own.
+# Runs as the first process in there, so a restart ends the sandbox and nothing else.
+set -e
+
+BASE=$1
+CASE=$2
+REPOSITORY=$3
+
+ROOT=$BASE/root
+
+[ $$ = 1 ]
+
+# Ottocast's scripts search lists of processes cut off at 80 letters, so the emulator's path is short
+mount -t tmpfs none /srv
+cp "$BASE/qemu-arm-static" /srv/qemu
+
+mkdir "$BASE/emulators"
+mount -t binfmt_misc none "$BASE/emulators"
+# An ARM program's first 20 bytes, from QEMU's scripts/qemu-binfmt-conf.sh
+magic='\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00'
+mask='\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff'
+echo ":dongle:M::$magic:$mask:/srv/qemu:F" > "$BASE/emulators/register"
+
+ip link set lo up
+
+mount -t proc proc "$ROOT/proc"
+mount -t ramfs none "$ROOT/mnt/UDISK"
+mount -t tmpfs -o mode=755 none "$ROOT/dev"
+mount -t tmpfs none "$ROOT/sys"
+mount -t tmpfs none "$ROOT/tmp"
+mount --bind "$BASE/customer" "$ROOT/mnt/customer"
+
+for device in null random urandom zero; do
+    touch "$ROOT/dev/$device"
+    mount --bind "/dev/$device" "$ROOT/dev/$device"
+done
+
+mkdir "$ROOT/dev/by-name"
+for slot in "$BASE"/flash/*; do
+    name=${slot##*-}
+    number=$(basename "${slot%-*}")
+
+    touch "$ROOT/dev/mtdblock$number"
+    mount --bind "$slot" "$ROOT/dev/mtdblock$number"
+    ln -s "/dev/mtdblock$number" "$ROOT/dev/by-name/$name"
+
+    mkdir -p "$ROOT/sys/class/mtd/mtd$number" "$ROOT/sys/class/mtd/mtd${number}ro"
+    echo "$name" > "$ROOT/sys/class/mtd/mtd$number/name"
+    echo 0 > "$ROOT/sys/class/mtd/mtd$number/offset"
+    stat -c %s "$slot" > "$ROOT/sys/class/mtd/mtd$number/size"
+done
+
+mkdir -p "$ROOT/sys/class/sunxi_dump" "$ROOT/sys/devices/virtual/misc/ly_misc_dev/ly" "$ROOT/tmp/lock"
+echo 0 > "$ROOT/sys/devices/virtual/misc/ly_misc_dev/ly/update"
+echo pairing > "$ROOT/mnt/UDISK/bt_conf.ini"
+
+while sleep 0.2; do
+    rm -rf "$BASE/storage.new"
+    cp -r "$ROOT/mnt/UDISK" "$BASE/storage.new"
+    grep /mnt/UDISK "$ROOT/proc/mounts" > "$BASE/storage.mount" || true
+    cp -r "$ROOT/sys/class/sunxi_dump" "$BASE/storage.new/registers"
+
+    rm -rf "$BASE/storage"
+    mv "$BASE/storage.new" "$BASE/storage"
+done &
+
+case "$CASE" in
+    blocked_folder)
+        touch "$ROOT/tmp/first_access"
+        ;;
+    power_cut)
+        chroot "$ROOT" /bin/sh -c '
+            printf "ly_boot_mode update\nswu_mode upgrade_recovery\nswu_param -i /tmp/update.swu\nswu_software stable\nswu_version 25060512.1501.2\n" > /tmp/cut
+            fw_setenv -s /tmp/cut
+            touch /mnt/UDISK/update_flag'
+        ;;
+    unknown_updater)
+        echo "# changed" >> "$ROOT/sbin/swupdate_cmd.sh"
+        ;;
+esac
+
+if [ "$CASE" = power_cut ]; then
+    chroot "$ROOT" /bin/sh /etc/profile &
+else
+    chroot "$ROOT" /bin/sh -c '/sbin/update & httpd -c /usr/ota/httpd.conf; /mnt/customer/app/lyUpdate.sh /mnt/customer/app'
+fi
+until (echo > /dev/tcp/127.0.0.1/80); do
+    sleep 0.2
+done
+
+cd "$REPOSITORY"
+mkdir "$BASE/copy"
+# The rehearsal copies in under 10 seconds
+timeout 30 python3 -B -m tools.first_access.copy_memory 127.0.0.1 "$BASE/update.img" "$BASE/copy" || true
+
+# Long enough for the update service, which looks once a second, to wipe the storage and restart
+sleep 10
