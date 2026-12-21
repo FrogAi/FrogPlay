@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stands in for netsh, with the Wi-Fi it's on kept in the file named in WIFI
+case "$2" in
+    connect)
+        echo "${3#name=}" > "$WIFI";;
+    *)
+        read -r wifi < "$WIFI"
+        echo "    State                  : connected"
+        echo "    Profile                : $wifi";;
+esac
