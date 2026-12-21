@@ -1,0 +1,30 @@
+# Builds the launcher's programs with cargo, in the folder CARGO_TARGET_DIR names, or else in the crate's own
+import os
+import subprocess
+
+from pathlib import Path
+
+# Where cargo keeps the libraries it downloads, from Cargo's environment variables page. The programs name it in their
+# error messages, so it's renamed to keep this PC's paths out of them (Cargo's trim-paths isn't stable in 1.100)
+CARGO_HOME = os.environ.get("CARGO_HOME", Path.home() / ".cargo")
+CRATE = Path(__file__).parent
+
+# Rust's name for the dongle's processor and C library
+DONGLE = "armv7-unknown-linux-musleabihf"
+
+
+def cargo(*arguments):
+    environment = os.environ | {"RUSTFLAGS": f"--remap-path-prefix={CARGO_HOME}=/cargo"}
+    subprocess.run(
+        ["cargo", "build", "--locked", "--quiet", "--release", *arguments], check=True, cwd=CRATE, env=environment)
+
+    return CRATE / os.environ.get("CARGO_TARGET_DIR", "target")
+
+
+def launcher():
+    return (cargo("--bin", "launch", "--target", DONGLE) / DONGLE / "release/launch").read_bytes()
+
+
+def tools():
+    # The folder with key and sign, for this PC
+    return cargo("--bin", "key", "--bin", "sign") / "release"

@@ -31,6 +31,8 @@ for variable, (name, options) in BUILDS.items():
     folder.mkdir(exist_ok=True, parents=True)
     subprocess.run(["linux/build.sh", folder, *options], check=True)
     os.environ[variable] = str(folder / "linux.bin")
+# Where the tests have cargo build the launcher
+os.environ["CARGO_TARGET_DIR"] = str(build / "launcher")
 
 size = Path(os.environ["DONGLE_LINUX"]).stat().st_size + HEADER
 slot = flash.SLOTS["boot"][1]

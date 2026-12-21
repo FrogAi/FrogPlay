@@ -1,20 +1,20 @@
-import shutil
 import subprocess
 import tempfile
 
 from pathlib import Path
 
 from tools.first_access import build
+from tools.launcher import build as launcher
 
 
-def add(customer):
+def add(customer, key):
     with tempfile.TemporaryDirectory() as folder:
         files, new, old = [Path(folder) / name for name in ["files", "new", "old"]]
 
         old.write_bytes(customer)
         subprocess.run(["unsquashfs", "-dest", files, "-no-progress", old], check=True)
 
-        install(files)
+        install(files, key)
 
         # As Ottocast packs it
         subprocess.run(
@@ -23,10 +23,17 @@ def add(customer):
         return new.read_bytes()
 
 
-def install(files):
-    # Ottocast's lyUpdate.sh serves everything in this folder
-    page = files / "ota/www/cgi-bin/recovery"
-    shutil.copyfile(Path(__file__).parent / "recovery", page)
-    page.chmod(0o755)
-
+def install(files, key):
+    (files / "launcher").mkdir()
+    (files / "launcher/key").write_bytes(key)
     (files / "modules/recovery_mark.ko").write_bytes(build.driver())
+
+    # Ottocast's lyUpdate.sh serves everything in ota/www/cgi-bin
+    programs = {
+        "launcher/launch": launcher.launcher(),
+        "ota/www/cgi-bin/launch": (launcher.CRATE / "page").read_bytes(),
+        "ota/www/cgi-bin/recovery": (Path(__file__).parent / "recovery").read_bytes(),
+    }
+    for name, program in programs.items():
+        (files / name).write_bytes(program)
+        (files / name).chmod(0o755)

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from tools.firmware import update_file
 from tools.first_access import build
+from tools.launcher import build as launcher
 from tools.recovery import helper
 
 CASES = ["blocked_folder", "helper", "normal", "power_cut", "refused_driver", "unknown_updater"]
@@ -37,7 +38,10 @@ def rehearse(case, base, firmware):
         shutil.copy(firmware / "factory" / file, base / "flash" / f"{number}-{name}")
     update_file.write(base / "update.img", build.files())
     if case == "helper":
-        helper.install(base / "customer")
+        tools = launcher.tools()
+        run(tools / "key", base / "private", base / "public")
+        shutil.copy(tools / "sign", base)
+        helper.install(base / "customer", (base / "public").read_bytes())
 
     run("chown", "-R", f"{NOBODY}:{NOBODY}", str(base))
     with open(base / "log", "wb") as log:
@@ -96,6 +100,11 @@ class FirstAccessTest(unittest.TestCase):
                 copied = (self.bases["normal"] / "copy" / copy / f"{number}-{name}.bin").read_bytes()
                 self.assertEqual(copied, self.flash("normal", number), self.log("normal"))
 
+    def test_helper_launches_a_signed_program(self):
+        launched = (self.bases["helper"] / "launched").read_text()
+
+        self.assertEqual(launched, "launched in /tmp\nexit status: 0\n", self.log("helper"))
+
     def test_helper_restarts_into_recovery(self):
         self.assertEqual((self.bases["helper"] / "root/loaded/recovery_mark.ko").read_bytes(), build.driver())
         self.assertEqual(self.codes["helper"], RESTARTED, self.log("helper"))
@@ -114,6 +123,11 @@ class FirstAccessTest(unittest.TestCase):
         for case in ["normal", "power_cut"]:
             self.assertEqual((self.bases[case] / "root/loaded/recovery_mark.ko").read_bytes(), build.driver())
             self.assertEqual(self.codes[case], RESTARTED, self.log(case))
+
+    def test_send_fails_with_its_program(self):
+        failed = (self.bases["helper"] / "failed").read_text()
+
+        self.assertEqual(failed, "exit status: 3\nsend ended with 1\n", self.log("helper"))
 
     def test_settings_and_storage_end_as_they_were(self):
         newer = {"swu_version": "25060512.1501.2"}

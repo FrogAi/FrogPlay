@@ -5,9 +5,10 @@ import unittest
 from pathlib import Path
 
 from tools.first_access import build
+from tools.launcher import build as launcher
 from tools.recovery import helper
 
-PAGE = Path("ota/www/cgi-bin/recovery")
+PAGES = Path("ota/www/cgi-bin")
 
 
 def files(slot, folder):
@@ -19,10 +20,10 @@ def files(slot, folder):
 
 
 class HelperTest(unittest.TestCase):
-    def test_only_adds_its_page_and_driver(self):
+    def test_only_adds_its_pages_driver_and_launcher(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
-            for place in ["modules", PAGE.parent]:
+            for place in ["modules", PAGES]:
                 (folder / "customer" / place).mkdir(parents=True)
             (folder / "customer/modules/8821cs.ko").write_bytes(b"a driver")
             (folder / "customer/ota/www/cgi-bin/index.cgi").write_bytes(b"a page")
@@ -30,13 +31,16 @@ class HelperTest(unittest.TestCase):
             subprocess.run(["mksquashfs", folder / "customer", folder / "packed", "-no-progress"], check=True)
             old = (folder / "packed").read_bytes()
 
-            new = helper.add(old)
+            new = helper.add(old, b"a key")
 
             for place in ["new", "old"]:
                 (folder / place).mkdir()
             added = {
+                Path("launcher/key"): (0o100644, b"a key"),
+                Path("launcher/launch"): (0o100755, launcher.launcher()),
                 Path("modules/recovery_mark.ko"): (0o100644, build.driver()),
-                PAGE: (0o100755, (Path(helper.__file__).parent / "recovery").read_bytes()),
+                PAGES / "launch": (0o100755, (launcher.CRATE / "page").read_bytes()),
+                PAGES / "recovery": (0o100755, (Path(helper.__file__).parent / "recovery").read_bytes()),
             }
             self.assertEqual(files(new, folder / "new"), files(old, folder / "old") | added)
 
