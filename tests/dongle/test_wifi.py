@@ -1,13 +1,14 @@
-import contextlib
-import io
 import itertools
+import json
 import os
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
-import warnings
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,213 +16,238 @@ from unittest import mock
 
 from tools.dongle import wifi
 
-# In place of START_WAY_HOME, a start that fails, which also stops a test that gets past a refusal
-FAILED_START = "raise SystemExit(1)"
+# Windows would find its own netsh.exe before the stand-in, and take the whole PC offline
+if sys.platform == "win32":
+    raise unittest.SkipTest("Runs in WSL only")
+
+HOME = "My home"
+NETWORK = "The dongle"
+
+PYTHON = [sys.executable, "-B", "-c"]
+# The tool, with a flag only Windows' Python has, the dongle's page on this PC, the Python that starts the way home, and
+# a note of the network the PC is on as the tool ends, before the way home does anything
+TOOL = [*PYTHON, """
+import atexit, os, runpy, shutil, socket, subprocess, sys
+atexit.register(shutil.copy, os.environ["PC"] + "/network", os.environ["PC"] + "/network-at-the-end")
+connect = socket.create_connection
+page = {("192.168.1.101", 80): ("127.0.0.1", int(os.environ["PAGE"]))}
+socket.create_connection = lambda address, timeout: connect(page[address], timeout)
+subprocess.CREATE_NO_WINDOW = 0
+sys.executable = os.environ.get("PYTHON", sys.executable)
+runpy.run_path("tools/dongle/wifi.py", run_name="__main__")
+"""]
 
 
 class WifiTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.events = Path(folder.name) / "events"
-        self.wifi = Path(folder.name) / "wifi"
 
+        self.folder = Path(folder.name)
+        (self.folder / "asks").touch()
+        (self.folder / "events").write_text("[]")
+        (self.folder / "failures").touch()
+        (self.folder / "network").write_text(HOME)
+
+        self.page = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(self.page.close)
+
+        # Nothing else is in reach, so a test can never move a real PC
         environment = mock.patch.dict(os.environ, {
-            "EVENTS": str(self.events),
-            "JOINS_IN": "0",
+            "EVENTS": "[[0.1, 124], [0.2, 143], [1.3, 143]]",
+            "JOIN": "1",
+            "KNOWN": f"{HOME}\n{NETWORK}",
+            "PAGE": str(self.page.getsockname()[1]),
             "PATH": str(Path(__file__).parent),
-            "WIFI": str(self.wifi),
+            "PC": folder.name,
         })
         environment.start()
         self.addCleanup(environment.stop)
 
-        # The program leaves the detached copy's input open until it ends, on purpose
-        self.enterContext(warnings.catch_warnings(action="ignore", category=ResourceWarning))
+    def test_a_command_past_its_seconds_is_ended(self):
+        result = run(NETWORK, "3", *PYTHON, "import time; time.sleep(60)")
 
-    def come_home(self, wifi_on, events):
-        self.log(events)
-        self.wifi.write_text(wifi_on)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual((self.folder / "network-at-the-end").read_text(), HOME)
 
-        start = time.monotonic()
-        wifi.go_home("home")
+    def test_a_command_runs_on_the_network_and_its_code_comes_back(self):
+        code = ("import sys; from tools.dongle import wifi; print(wifi.connected_profile(), sys.argv[1:]); "
+                "print('error', file=sys.stderr); sys.exit(3)")
+        arguments = ["-x", "two\nlines", ""]
 
-        return time.monotonic() - start
+        result = run(NETWORK, "10", *PYTHON, code, *arguments)
 
-    def log(self, events):
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(result.stderr, "The PC is offline until this is done\nerror\n")
+        self.assertEqual(result.stdout, f"{NETWORK} {arguments}\n")
+        self.assertEqual((self.folder / "network-at-the-end").read_text(), HOME)
+
+    def test_a_kill_with_everything_it_started_brings_the_pc_home(self):
+        code = "import time; print('running', flush=True); time.sleep(60)"
+        tool = subprocess.Popen([*TOOL, NETWORK, "60", *PYTHON, code], stderr=subprocess.PIPE, stdout=subprocess.PIPE)
+        tool.stdout.readline()
+        asked = asks()
+
+        kill(tool.pid)
+        # The way home holds the error output until it's done
+        tool.communicate(timeout=60)
+
+        self.assertEqual(asked, [NETWORK])
+        self.assertEqual(wifi.connected_profile(), HOME)
+
+    def test_a_log_that_cant_be_read_costs_the_longest_wait(self):
+        result = run(NETWORK, "10", *PYTHON, "import sys; sys.exit(3)", NO_LOG="1")
+
+        self.assertEqual(result.returncode, 3)
+        self.assertGreaterEqual(since_home(), 20)
+        self.assertLess(since_home(), 25)
+
+    def test_a_page_that_never_answers(self):
+        self.page.close()
+
+        result = run(NETWORK, "3", *PYTHON, "print('ran')")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("The dongle's Wi-Fi didn't answer\n", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual((self.folder / "network-at-the-end").read_text(), HOME)
+
+    def test_a_refused_ask_is_made_again(self):
+        result = run(NETWORK, "30", *PYTHON, "print('ran')", REFUSE="1")
+
+        self.assertEqual(result.stdout, "ran\n")
+        self.assertEqual(asks(), [NETWORK, NETWORK, HOME, HOME])
+        self.assertEqual((self.folder / "network-at-the-end").read_text(), HOME)
+
+    def test_a_restart_between_the_two_looks_isnt_settled(self):
+        since = datetime.now(UTC)
+        before = {124: since + timedelta(seconds=1), 143: since + timedelta(seconds=4)}
+        after = {124: since + timedelta(seconds=10), 143: since + timedelta(seconds=10.1)}
+        looks = itertools.chain([before], itertools.repeat(after))
+
+        with mock.patch.object(wifi, "last_adapter_event", lambda event: next(looks)[event]):
+            self.assertGreaterEqual(settling(since), 1)
+
+    def test_a_slow_join_and_page_leave_the_command_its_seconds(self):
+        page = socket.socket()
+        self.addCleanup(page.close)
+        page.bind(("127.0.0.1", 0))
+        threading.Timer(4, page.listen).start()
+
+        code = "import time; time.sleep(5); print('finished')"
+        result = run(NETWORK, "7", *PYTHON, code, PAGE=str(page.getsockname()[1]))
+
+        self.assertEqual(result.stdout, "finished\n")
+
+    def test_an_adapter_that_isnt_settled_costs_the_limit(self):
         now = time.time()
-        self.events.write_text("".join(f"{event} {now + offset}\n" for event, offset in events))
+        for events in [[], [[now - 5, 124, "WSL"]], [[now - 5, 124, "WSL"], [now - 4.9, 143, "WSL"]],
+                       [[now - 15, 124, "WSL"], [now - 12, 143, "WSL"]]]:
+            with self.subTest(events=events):
+                (self.folder / "events").write_text(json.dumps(events))
 
-    def run_on_dongle(self, *command, answers_in=0, dongle="dongle", seconds=5, start_way_home=""):
-        answers_at = time.monotonic() + answers_in
+                self.assertGreaterEqual(settling(datetime.fromtimestamp(now - 10, UTC)), 1)
 
-        # Only Windows can start the detached copy, so Python is given nothing to run in its place
-        with (mock.patch.multiple(
-                  wifi, SETTLING=0, START_WAY_HOME=start_way_home, page_answers=lambda: time.monotonic() > answers_at),
-              contextlib.redirect_stderr(io.StringIO()) as self.errors):
-            return wifi.run_on_dongle(dongle, seconds, command)
+    def test_connected_profile_names_only_a_joined_network(self):
+        network = self.folder / "network"
+        self.assertEqual(wifi.connected_profile(), HOME)
 
-    def test_command_past_its_limit_is_ended(self):
-        self.wifi.write_text("home")
+        os.utime(network, (time.time() + 60, time.time() + 60))
+        self.assertIsNone(wifi.connected_profile())
 
-        with self.assertRaises(subprocess.TimeoutExpired):
-            self.run_on_dongle("/bin/sleep", "30", seconds=1)
+        network.write_text("")
+        self.assertIsNone(wifi.connected_profile())
 
-        self.assertEqual(self.wifi.read_text(), "home\n")
+    def test_connected_profile_without_an_answer_is_an_error(self):
+        for failure, error in [("fail", subprocess.CalledProcessError), ("no interface", KeyError)]:
+            (self.folder / "failures").write_text(failure)
+            with self.assertRaises(error):
+                wifi.connected_profile()
 
-    def test_failed_query_ends_go_home(self):
-        # Trying again there would keep the detached copy waiting for this program to end
-        failed = subprocess.CalledProcessError(1, "netsh.exe")
+    def test_ends_after_the_adapters_later_update(self):
+        for restart in [-0.5, 1.5]:
+            with self.subTest(restart=restart):
+                events = [[restart, 124], [restart + 0.1, 143], [restart + 3, 143]]
+                run(NETWORK, "10", *PYTHON, "", EVENTS=json.dumps(events))
 
-        with (mock.patch.object(wifi, "connected_profile", side_effect=[failed, "home"]),
-              self.assertRaises(subprocess.CalledProcessError)):
-            wifi.go_home("home")
+                self.assertGreaterEqual(since_home(), restart + 3)
+                self.assertLess(since_home(), restart + 8)
 
-    def test_offline_warning_stays_out_of_output(self):
-        self.wifi.write_text("home")
+    def test_home_at_the_first_look_needs_no_wait(self):
+        run(NETWORK, "10", "netsh.exe", "wlan", "connect", f"name={HOME}", EVENTS="[]", JOIN="0")
 
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            self.run_on_dongle("/bin/true")
+        self.assertEqual(asks(), [NETWORK, HOME])
+        self.assertLess(since_home(), 10)
 
-        self.assertEqual(self.errors.getvalue(), "The PC is offline until this is done\n")
-        self.assertEqual(output.getvalue(), "")
+    def test_last_adapter_event_is_the_newest_of_wsls(self):
+        self.assertIsNone(wifi.last_adapter_event(124))
 
-    def test_page_that_answers_too_late_ends_at_home(self):
-        self.wifi.write_text("home")
+        now = time.time()
+        events = [[now - 30, 124, "WSL"], [now - 20, 124, "WSL"], [now - 10, 124, "Other"], [now - 5, 143, "WSL"]]
+        (self.folder / "events").write_text(json.dumps(events))
+        self.assertEqual(wifi.last_adapter_event(124), datetime.fromtimestamp(now - 20, UTC))
 
-        with self.assertRaises(TimeoutError):
-            self.run_on_dongle("/bin/true", answers_in=5, seconds=1)
+        with mock.patch.dict(os.environ, {"NO_LOG": "1"}), self.assertRaises(subprocess.CalledProcessError):
+            wifi.last_adapter_event(124)
 
-        self.assertEqual(self.wifi.read_text(), "home\n")
+    def test_netsh_failures_end_the_tool_and_not_the_way_home(self):
+        # The first is the tool's
+        code = "import os; open(os.environ['PC'] + '/failures', 'w').write('fail\\nfail\\nno interface\\n')"
+        result = run(NETWORK, "10", *PYTHON, code)
 
-    def test_refuses_unknown_networks(self):
-        for home, dongle in [("home", "misspelt"), ("misread", "dongle")]:
-            with self.subTest(home=home, dongle=dongle):
-                self.wifi.write_text(home)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(wifi.connected_profile(), HOME)
 
-                with self.assertRaises(subprocess.CalledProcessError):
-                    self.run_on_dongle("/bin/true", dongle=dongle, start_way_home=FAILED_START)
+    def test_stays_home_when_it_cant_start(self):
+        command = [NETWORK, "10", *PYTHON, "print('ran')"]
+        join_first = ("Join your home Wi-Fi first, then run this again. It goes back to that network when it's "
+                      "done.\n")
+        no_way_home = ("Couldn't start the part that brings the PC back to your home Wi-Fi, so the PC stayed where it "
+                       "is.\n")
+        for network, arguments, options, message in [
+                ("", command, {}, join_first), (NETWORK, command, {}, join_first), (HOME, [], {}, "ValueError"),
+                (HOME, [NETWORK], {}, "ValueError"), (HOME, [NETWORK, "10"], {}, "ValueError"),
+                (HOME, command, {"KNOWN": HOME}, f"name={NETWORK}"),
+                (HOME, command, {"KNOWN": NETWORK}, f"name={HOME}"),
+                (HOME, command, {"PYTHON": "/bin/true"}, no_way_home),
+                (HOME, command, {"PYTHON": "/none"}, no_way_home)]:
+            with self.subTest(arguments=arguments, network=network, options=options):
+                (self.folder / "network").write_text(network)
 
-    def test_refuses_when_not_on_home_wifi(self):
-        for wifi_on in ["disconnected", "dongle"]:
-            with self.subTest(wifi_on):
-                self.wifi.write_text(wifi_on)
+                result = run(*arguments, **options)
 
-                with self.assertRaises(ValueError):
-                    self.run_on_dongle("/bin/true", start_way_home=FAILED_START)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(asks(), [])
 
-    def test_restart_between_queries_is_waited_out(self):
-        now = datetime.now(UTC)
-        first = {wifi.ADAPTER_RESTARTED: now, wifi.ADAPTER_UPDATED: now}
-        later = dict.fromkeys(first, now + timedelta(seconds=3))
-        logs = itertools.chain([first], itertools.repeat(later))
 
-        start = time.monotonic()
-        with mock.patch.object(wifi, "last_adapter_event", side_effect=lambda event: next(logs)[event]):
-            wifi.settle(now - timedelta(seconds=1), 1, 1)
+def asks():
+    return Path(os.environ["PC"], "asks").read_text().splitlines()
 
-        self.assertGreaterEqual(time.monotonic() - start, 1)
 
-    def test_returns_at_once_when_home(self):
-        events = [(wifi.ADAPTER_RESTARTED, -10), (wifi.ADAPTER_UPDATED, -10)]
+def kill(process):
+    # As taskkill /T does, which finds what a program started through the parents that still run
+    children = subprocess.run(["/usr/bin/pgrep", "-P", str(process)], stdout=subprocess.PIPE, text=True).stdout
+    os.kill(process, signal.SIGKILL)
+    for child in children.split():
+        kill(int(child))
 
-        with mock.patch.object(wifi, "SETTLING", 1):
-            took = self.come_home("home", events)
 
-        self.assertLess(took, 0.5)
+def run(*arguments, **options):
+    # Ends once the way home has too, since it holds the error output
+    return subprocess.run([*TOOL, *arguments], capture_output=True, env=os.environ | options, text=True, timeout=60)
 
-    def test_returns_code_of_command_run_on_dongle_wifi(self):
-        self.wifi.write_text("home")
 
-        code = self.run_on_dongle("/bin/sh", "-c", 'read -r wifi < "$WIFI"; [ "$wifi" = dongle ] && exit 3')
+def settling(since):
+    start = time.monotonic()
+    wifi.settle(since, 1, 1)
 
-        self.assertEqual(code, 3)
-        self.assertEqual(self.wifi.read_text(), "home\n")
+    return time.monotonic() - start
 
-    def test_slow_join_leaves_command_its_time(self):
-        os.environ["JOINS_IN"] = "1"
-        self.wifi.write_text("home")
 
-        self.assertEqual(self.run_on_dongle("/bin/sleep", "0.2", seconds=1), 0)
-
-    def test_stays_home_when_way_home_fails_to_start(self):
-        self.wifi.write_text("home")
-
-        with self.assertRaises(RuntimeError):
-            self.run_on_dongle("/bin/true", start_way_home=FAILED_START)
-
-        self.assertEqual(self.wifi.read_text(), "home")
-
-    def test_waits_for_restart_before_wifi_is_seen_home(self):
-        os.environ["JOINS_IN"] = "1"
-        events = [(wifi.ADAPTER_RESTARTED, 0.5), (wifi.ADAPTER_UPDATED, 0.55), (wifi.ADAPTER_UPDATED, 2)]
-
-        took = self.come_home("dongle", events)
-
-        self.assertGreaterEqual(took, 2)
-        self.assertLess(took, 5)
-
-    def test_waits_for_wsl_adapter_update(self):
-        # Restarted on the dongle's Wi-Fi and again once home, each with an update within 0.1 s, then updated again
-        events = [
-            (wifi.ADAPTER_RESTARTED, -10), (wifi.ADAPTER_UPDATED, -10), (wifi.ADAPTER_RESTARTED, 0.5),
-            (wifi.ADAPTER_UPDATED, 0.55), (wifi.ADAPTER_UPDATED, 2)]
-
-        took = self.come_home("dongle", events)
-
-        self.assertGreaterEqual(took, 2)
-        self.assertLess(took, 5)
-
-    def test_waits_out_restart_without_update(self):
-        with mock.patch.object(wifi, "SETTLING", 1):
-            took = self.come_home("dongle", [(wifi.ADAPTER_RESTARTED, 0.5)])
-
-        self.assertGreaterEqual(took, 1)
-        self.assertLess(took, 3)
-
-    def test_waits_out_unreadable_log(self):
-        self.wifi.write_text("dongle")
-
-        start = time.monotonic()
-        with mock.patch.object(wifi, "SETTLING", 1):
-            wifi.go_home("home")
-
-        self.assertGreaterEqual(time.monotonic() - start, 1)
-        self.assertEqual(self.wifi.read_text(), "home\n")
-
-    def test_waits_out_wsl_adapter_that_never_restarts(self):
-        events = [(wifi.ADAPTER_RESTARTED, -10), (wifi.ADAPTER_UPDATED, -10), (wifi.ADAPTER_UPDATED, -7)]
-
-        with mock.patch.object(wifi, "SETTLING", 1):
-            took = self.come_home("dongle", events)
-
-        self.assertGreaterEqual(took, 1)
-        self.assertLess(took, 3)
-
-    def test_way_home_tries_until_home(self):
-        self.wifi.write_text("dongle")
-        way_home = subprocess.Popen([sys.executable, wifi.__file__, "home"], stdin=subprocess.PIPE)
-        self.addCleanup(way_home.kill)
-
-        # Waits while its input is open, then through a netsh that fails and one that finds no interface
-        time.sleep(1)
-        self.assertEqual(self.wifi.read_text(), "dongle")
-        self.wifi.unlink()
-        way_home.stdin.close()
-        time.sleep(1)
-        self.wifi.write_text("no interface")
-        time.sleep(1)
-        self.assertIsNone(way_home.poll())
-
-        self.log([(wifi.ADAPTER_RESTARTED, 2), (wifi.ADAPTER_UPDATED, 3.5)])
-        self.wifi.write_text("dongle")
-        self.assertEqual(way_home.wait(15), 0)
-        self.assertEqual(self.wifi.read_text(), "home\n")
-
-    def test_wifi_is_home_after(self):
-        with mock.patch.object(wifi, "SETTLING", 0):
-            self.come_home("dongle", [])
-
-        self.assertEqual(self.wifi.read_text(), "home\n")
+def since_home():
+    return time.time() - Path(os.environ["PC"], "network").stat().st_mtime
 
 
 if __name__ == "__main__":

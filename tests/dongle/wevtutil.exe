@@ -1,7 +1,6 @@
 #!/usr/bin/python3
-# Stands in for wevtutil's query of Hyper-V's switch log, with the file named in EVENTS holding an ID and a time in
-# seconds on each line. It prints the newest event of the ID asked for whose time has come, its time written as
-# Windows writes it, and fails while there's no such file
+# Stands in for Windows' wevtutil.exe, with the events in the folder in PC as Hyper-V's switch log
+import json
 import os
 import re
 import sys
@@ -10,10 +9,18 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-asked = re.search(r"EventID=(\d+)", " ".join(sys.argv))[1]
-events = [line.split() for line in Path(os.environ["EVENTS"]).read_text().splitlines()]
-come = [float(moment) for event, moment in events if event == asked and float(moment) <= time.time()]
+QUERY = re.compile(r"/q:\*\[System\[EventID=(\d+)\] and EventData\[Data\[@Name='NicFName'\]='WSL'\]\]")
 
-if come:
-    logged = f"{datetime.fromtimestamp(max(come), UTC):%Y-%m-%dT%H:%M:%S.%f}0Z"
-    print(f"<Event><System><EventID>{asked}</EventID><TimeCreated SystemTime='{logged}'/></System></Event>")
+match sys.argv[1:]:
+    case ["qe", "Microsoft-Windows-Hyper-V-VmSwitch-Operational", "/c:1", "/f:xml", query, "/rd:true"]:
+        if "NO_LOG" in os.environ:
+            sys.exit(15007)
+
+        number = int(QUERY.fullmatch(query)[1])
+        events = json.loads(Path(os.environ["PC"], "events").read_text())
+        times = [at for at, event, adapter in events if (event, adapter) == (number, "WSL") and at <= time.time()]
+        if times:
+            newest = datetime.fromtimestamp(max(times), UTC)
+            print(f"<Event><System><TimeCreated SystemTime='{newest:%Y-%m-%dT%H:%M:%S.%f}7Z'/></System></Event>")
+    case _:
+        sys.exit(f"Unknown command {sys.argv[1:]}")

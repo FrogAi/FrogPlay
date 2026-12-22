@@ -1,17 +1,14 @@
-import gzip
+# Saves the dongle's details and log. Join the dongle's Wi-Fi first, then run: python -B -m tools.dongle.look FOLDER
 import sys
 import urllib.request
+import zlib
 
 from pathlib import Path
 
 from tools.dongle import wifi
 
-BLOCK_SIZE = 1024
-# How Ottocast's index.cgi scrambles its log, June 2025: each block is mixed with this key, its
-# closing zero included, and the first block holds the log's size between these two places
+# The bytes each block of the log is mixed with (Ottocast's index.cgi, June 2025)
 KEY = b"liaoyuan.tech\0"
-SIZE_END = 823
-SIZE_START = 819
 
 
 def ask(question):
@@ -20,9 +17,12 @@ def ask(question):
 
 
 def unscramble(log):
-    packed = bytes(byte ^ KEY[position % BLOCK_SIZE % len(KEY)] for position, byte in enumerate(log))
+    # Each block of 1,024 bytes is mixed on its own, and the four bytes taken out hold the packed log's size
+    packed = bytearray(byte ^ KEY[place % 1024 % len(KEY)] for place, byte in enumerate(log))
+    del packed[819:823]
 
-    return gzip.decompress(packed[:SIZE_START] + packed[SIZE_END:])
+    # 31 has zlib expect a gzip file, and refuse one that's damaged, cut short or empty
+    return zlib.decompress(packed, wbits=31)
 
 
 if __name__ == "__main__":
