@@ -103,9 +103,9 @@ def split(linux):
     return linux[:begin], linux[begin:end], linux[end:]
 
 
-def start(linux, programs=b"", arguments=""):
+def start(linux, programs=None, arguments=""):
     # What can fail on the PC comes first, while the last one's log is still there
-    if programs:
+    if programs is not None:
         linux = prepared(linux, programs, arguments)
     with tempfile.TemporaryDirectory() as folder:
         clocks = build_clocks(Path(folder))
@@ -113,7 +113,7 @@ def start(linux, programs=b"", arguments=""):
     # Takes the last one's log away, so it can't be taken for this one's
     write(LOG, bytes(LOG_HEADER.size))
 
-    if programs:
+    if programs is not None:
         write(PROGRAMS, programs)
     write(LINUX, linux)
     run(SETUP, clocks)

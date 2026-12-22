@@ -48,6 +48,11 @@ class MemoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no place for the first programs"):
                 memory.prepared(linux_with(node), b"programs", "hang")
 
+    def test_empty_first_programs_keep_their_arguments(self):
+        memory.start(linux_with('chosen { bootargs = "quiet"; };'), b"", "hang")
+
+        self.assertIn(b"quiet hang", memory.read(memory.LINUX, 0x1000))
+
     def test_first_programs_are_found_by_linux(self):
         memory.write(*memory.SETUP_WORKED)
         (self.source.parent / "linux.bin").write_bytes(
