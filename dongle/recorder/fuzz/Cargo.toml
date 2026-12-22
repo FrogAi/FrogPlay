@@ -1,0 +1,20 @@
+[package]
+name = "recorder-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+recorder = { path = ".." }
+
+[[bin]]
+name = "records"
+path = "records.rs"
+bench = false
+doc = false
+test = false
