@@ -1,8 +1,10 @@
 # What the dongle needs on top of Linux's allnoconfig. linux/build.sh ends when Linux leaves one of these out
 
-# The chip. NEON is for our programs' encryption and sound
+# The chip. NEON is for our programs' encryption and sound, 814220 is a fault in Cortex-A7, and IDIV uses its divider
 CONFIG_ARCH_MULTI_V7=y
 CONFIG_ARCH_SUNXI=y
+CONFIG_ARM_ERRATA_814220=y
+CONFIG_ARM_PATCH_IDIV=y
 CONFIG_MACH_SUN8I=y
 CONFIG_MMU=y
 CONFIG_NEON=y
@@ -12,6 +14,7 @@ CONFIG_VFP=y
 CONFIG_HAVE_ARM_ARCH_TIMER=y
 CONFIG_HIGH_RES_TIMERS=y
 CONFIG_NO_HZ_IDLE=y
+CONFIG_VDSO=y
 
 # Its start: the hardware description sits behind zImage, and the first programs come in memory
 CONFIG_ARM_APPENDED_DTB=y
@@ -31,15 +34,26 @@ CONFIG_SHMEM=y
 CONFIG_SYSFS=y
 CONFIG_TTY=y
 
+# A crash ends in a restart at once
+CONFIG_PANIC_ON_OOPS=y
+CONFIG_PANIC_TIMEOUT=-1
+
+# A restart also ends Linux's own code when it goes past its place in memory
+CONFIG_HARDENED_USERCOPY=y
+CONFIG_HARDENED_USERCOPY_DEFAULT_ON=y
+CONFIG_STACKPROTECTOR=y
+CONFIG_STACKPROTECTOR_STRONG=y
+
 # Clocks and DMA
 CONFIG_DMADEVICES=y
 CONFIG_DMA_SUN6I=y
 CONFIG_SUNXI_CCU=y
 
 # The watchdog. WATCHDOG_HANDLE_BOOT_ENABLED has to stay off: with it Linux feeds the watchdog when our program never
-# comes up, and a hang never reaches USB recovery
+# comes up, and a hang never reaches USB recovery. NOWAYOUT keeps it on when a program closes it
 CONFIG_SUNXI_WATCHDOG=y
 CONFIG_WATCHDOG=y
+CONFIG_WATCHDOG_NOWAYOUT=y
 
 # The clock chip. A program clears the recovery mark in it through NVMEM_SYSFS and RTC_NVMEM
 CONFIG_NVMEM_SYSFS=y
@@ -47,19 +61,21 @@ CONFIG_RTC_CLASS=y
 CONFIG_RTC_DRV_SUN6I=y
 CONFIG_RTC_NVMEM=y
 
-# The kept log
+# The kept log. 2^15 bytes is half of the memory it's kept in
+CONFIG_LOG_BUF_SHIFT=15
 CONFIG_MISC_FILESYSTEMS=y
+CONFIG_PRINTK_TIME=y
 CONFIG_PSTORE=y
 CONFIG_PSTORE_CONSOLE=y
 CONFIG_PSTORE_RAM=y
 
-# The serial ports
+# Bluetooth's serial port
 CONFIG_SERIAL_8250=y
-CONFIG_SERIAL_8250_CONSOLE=y
 CONFIG_SERIAL_8250_DW=y
 
 # The flash
 CONFIG_MTD=y
+CONFIG_MTD_OF_PARTS=y
 CONFIG_MTD_SPI_NOR=y
 CONFIG_SPI=y
 CONFIG_SPI_SUN6I=y

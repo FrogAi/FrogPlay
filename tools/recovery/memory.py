@@ -40,6 +40,11 @@ def build_clocks(folder):
     return (folder / "clocks.bin").read_bytes()
 
 
+def description_text(description):
+    return subprocess.run(
+        ["dtc", "-I", "dtb", "-O", "dts", "-q"], check=True, input=description, stdout=subprocess.PIPE).stdout.decode()
+
+
 def in_order(kept):
     mark, start, size = LOG_HEADER.unpack_from(kept)
     if mark != LOG_MARK:
@@ -55,9 +60,8 @@ def in_order(kept):
 def prepared(linux, programs, arguments):
     start_code, zimage, description = split(linux)
 
-    text = subprocess.run(
-        ["dtc", "-I", "dtb", "-O", "dts", "-q"], check=True, input=description, stdout=subprocess.PIPE).stdout.decode()
-    text, given = re.subn(r'bootargs = "[^"]*', lambda match: f"{match[0]} {arguments}", text)
+    text, given = re.subn(
+        r'bootargs = "[^"]*', lambda match: f"{match[0]} {arguments}", description_text(description))
 
     end = PROGRAMS + len(programs)
     text, placed = re.subn(

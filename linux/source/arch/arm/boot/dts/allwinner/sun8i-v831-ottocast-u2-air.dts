@@ -7,8 +7,8 @@
  * The pins and what they do are from the hardware description in Ottocast's
  * firmware, and tables 11-22 to 11-28 of the V833/V831 datasheet 1.0 have the
  * same functions. Only the flash's were seen to work. Nobody has seen a line
- * that a driver switches do its job, and the levels of the light and of the
- * radio's power are probably the wrong way round.
+ * that a driver switches do its job, and the light's level is probably the
+ * wrong way round.
  */
 
 /dts-v1/;
@@ -22,17 +22,12 @@
 	model = "Ottocast U2-Air";
 	compatible = "ottocast,u2-air", "allwinner,sun8i-v831";
 
-	aliases {
-		serial0 = &uart0;
-	};
-
 	/*
 	 * Linux stops the watchdog right before a restart otherwise, and stays
 	 * stuck when it hangs there.
 	 */
 	chosen {
 		bootargs = "watchdog.stop_on_reboot=0";
-		stdout-path = "serial0:115200n8";
 	};
 
 	/* Green and red are probably not fitted */
@@ -65,20 +60,22 @@
 
 	/*
 	 * Ottocast's Linux turns the V831's 24 MHz output on for the radio, so
-	 * ours does too.
+	 * ours does too. There the radio answers within about 164 ms. Linux asks
+	 * only once, and waits 20 ms of its own on top of these. What the radio
+	 * needs is to be measured.
 	 */
 	wifi_pwrseq: pwrseq {
 		compatible = "mmc-pwrseq-simple";
 		clocks = <&rtc CLK_DCXO_OUT>;
 		clock-names = "ext_clock";
+		post-power-on-delay-ms = <150>;
 		reset-gpios = <&pio 7 7 GPIO_ACTIVE_LOW>; /* PH7 */
 	};
 
-	/* Wi-Fi's and Bluetooth's power */
+	/* Wi-Fi's and Bluetooth's power, on when its pin is low */
 	reg_radio: regulator-radio {
 		compatible = "regulator-fixed";
-		enable-active-high;
-		gpio = <&pio 7 4 GPIO_ACTIVE_HIGH>; /* PH4 */
+		gpio = <&pio 7 4 GPIO_ACTIVE_LOW>; /* PH4 */
 		regulator-max-microvolt = <3300000>;
 		regulator-min-microvolt = <3300000>;
 		regulator-name = "radio";
@@ -169,13 +166,6 @@
 		allwinner,pinmux = <4>;
 	};
 
-	uart0_pins: uart0-pins {
-		pins = "PH9", "PH10";
-		bias-pull-up;
-		function = "uart0";
-		allwinner,pinmux = <5>;
-	};
-
 	/* With both ready lines */
 	uart3_pins: uart3-pins {
 		pins = "PH0", "PH1", "PH2", "PH3";
@@ -195,13 +185,61 @@
 		compatible = "jedec,spi-nor";
 		reg = <0>;
 		spi-max-frequency = <50000000>;
-	};
-};
 
-&uart0 {
-	pinctrl-0 = <&uart0_pins>;
-	pinctrl-names = "default";
-	status = "okay";
+		/* As in tools/recovery/flash.py */
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "uboot";
+				reg = <0x0 0x60000>;
+				read-only;
+			};
+
+			partition@60000 {
+				label = "env";
+				reg = <0x60000 0x40000>;
+				read-only;
+			};
+
+			partition@a0000 {
+				label = "boot";
+				reg = <0xa0000 0x1e0000>;
+			};
+
+			partition@280000 {
+				label = "recovery";
+				reg = <0x280000 0x1e0000>;
+			};
+
+			partition@460000 {
+				label = "rootfs";
+				reg = <0x460000 0x280000>;
+			};
+
+			partition@6e0000 {
+				label = "customer";
+				reg = <0x6e0000 0x600000>;
+			};
+
+			partition@ce0000 {
+				label = "backup";
+				reg = <0xce0000 0x180000>;
+			};
+
+			partition@e60000 {
+				label = "private";
+				reg = <0xe60000 0x10000>;
+			};
+
+			partition@e70000 {
+				label = "UDISK";
+				reg = <0xe70000 0x190000>;
+			};
+		};
+	};
 };
 
 &uart3 {

@@ -5,7 +5,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tests.linux import emulator
-from tools.recovery import memory
 
 
 @unittest.skipUnless("DONGLE_SWAP_LINUX" in os.environ, "DONGLE_SWAP_LINUX has to name a linux.bin with swap.options")
@@ -20,7 +19,7 @@ class SwapTest(unittest.TestCase):
         # How long the car takes, and how long the dongle waits for it
         with ThreadPoolExecutor() as pool:
             cls.car_comes, cls.car_is_late = [
-                memory.in_order(start.kept).decode() for start in pool.map(
+                emulator.log(start) for start in pool.map(
                     lambda waits: emulator.start(linux, programs, f"dummy_hcd.num=2 {waits}"),
                     ["50 10000", "3000 1000"])]
 

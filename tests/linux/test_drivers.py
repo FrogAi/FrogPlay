@@ -6,7 +6,6 @@ from collections import Counter
 from pathlib import Path
 
 from tests.linux import emulator
-from tools.recovery import memory
 
 
 @unittest.skipUnless("DONGLE_SWAP_LINUX" in os.environ, "DONGLE_SWAP_LINUX has to name a linux.bin with swap.options")
@@ -16,7 +15,7 @@ class DriversTest(unittest.TestCase):
         file = Path(os.environ["DONGLE_SWAP_LINUX"])
 
         start = emulator.start(file.read_bytes(), emulator.programs(file, "drivers.rs"))
-        cls.log = memory.in_order(start.kept).decode()
+        cls.log = emulator.log(start)
         cls.registers = start.registers
 
     def test_clock_speeds(self):

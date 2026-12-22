@@ -4,6 +4,7 @@ import re
 import struct
 import subprocess
 import tempfile
+import time
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,12 +14,11 @@ from tools.recovery import memory
 
 # The V831's clocks, pins, USB port and clock chip, whose registers the tests read after a start
 BLOCKS = [0x03001000, 0x0300B000, 0x05100000, 0x07000000]
-# The V831's watchdog, interrupt controller and console, and where the H3 has them (H3 datasheet 1.2, chapter 4.1)
+# The V831's watchdog and interrupt controller, and where the H3 has them (H3 datasheet 1.2, chapter 4.1)
 MOVED = {
     0x030090A0: 0x01C20CA0,
     0x03021000: 0x01C81000,
     0x03022000: 0x01C82000,
-    0x05000000: 0x01C28000,
 }
 # How much higher every other block goes, to become plain memory in the 1 GB that the Orange Pi PC has from RAM on
 PLAIN = 0x60000000
@@ -29,12 +29,15 @@ START = 0x40001000
 LIMIT = 60
 
 
+def log(start):
+    # Without the seconds that Linux puts in front of each line
+    return re.sub(r"^\[ *\d+\.\d+\] ", "", memory.in_order(start.kept).decode(), flags=re.MULTILINE)
+
+
 def moved(linux):
     start_code, zimage, description = memory.split(linux)
 
-    text = subprocess.run(
-        ["dtc", "-I", "dtb", "-O", "dts", "-q"], check=True, input=description, stdout=subprocess.PIPE).stdout.decode()
-    text = re.sub(r"(0x\w+) (0x\w+)", moved_block, text)
+    text = re.sub(r"(0x\w+) (0x\w+)", moved_block, memory.description_text(description))
     # Without it Linux reads how fast the emulator's timer runs
     text = re.sub(r"(\ttimer \{[^}]*)clock-frequency = <\w+>;", r"\1", text)
     description = subprocess.run(
@@ -62,7 +65,8 @@ def programs(linux, source):
 
         entries = "\n".join([
             "dir /dev 755 0 0", "dir /proc 755 0 0", "dir /sys 755 0 0", f"file /init {program} 755 0 0",
-            "nod /dev/console 600 0 0 c 5 1"])
+            # Rust opens it at a program's start in place of the console, which this Linux doesn't have
+            "nod /dev/null 666 0 0 c 1 3"])
         tool = next(linux.parent.glob("linux-*/usr/gen_init_cpio"))
 
         return subprocess.run([tool, "-"], check=True, input=entries.encode(), stdout=subprocess.PIPE).stdout
@@ -95,11 +99,13 @@ def start(linux, first_programs=b"", arguments=""):
                 file.seek(address - RAM)
                 file.write(data)
 
+        begin = time.monotonic()
         emulator = subprocess.run([
             "timeout", str(LIMIT), "qemu-system-arm", "-M", "orangepi-pc,memory-backend=ram", "-device",
             f"loader,addr={START:#x},cpu-num=0", "-display", "none", "-no-reboot", "-object",
-            f"memory-backend-file,id=ram,mem-path={ram},share=on,size=1G", "-serial", "stdio", "-trace",
-            "allwinner_wdt_update_timer"], capture_output=True, stdin=subprocess.DEVNULL, text=True)
+            f"memory-backend-file,id=ram,mem-path={ram},share=on,size=1G", "-serial", "null", "-trace",
+            "allwinner_wdt_update_timer"], stderr=subprocess.PIPE, text=True)
+        seconds = time.monotonic() - begin
 
         registers = {}
         with ram.open("rb") as file:
@@ -112,4 +118,4 @@ def start(linux, first_programs=b"", arguments=""):
             kept = file.read(memory.LOG_SIZE)
 
         return SimpleNamespace(
-            console=emulator.stdout, end=emulator.returncode, kept=kept, registers=registers, watchdog=emulator.stderr)
+            end=emulator.returncode, kept=kept, registers=registers, seconds=seconds, watchdog=emulator.stderr)

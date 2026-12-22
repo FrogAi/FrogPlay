@@ -9,12 +9,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tests.linux import emulator
-from tools.recovery import memory
+from tools.recovery import flash, memory
 
 # Which driver takes each block that the emulator can show, as Linux names both
 BOUND = {
     "1c20ca0.watchdog": "sunxi-wdt",
-    "1c28000.serial": "dw-apb-uart",
     "41998000.ramoops": "ramoops",
     "63001000.clock": "sun8i-v831-ccu",
     "63002000.dma-controller": "sun6i-dma",
@@ -35,7 +34,7 @@ RUNNING = (124, 0)
 
 
 class FirstProgramTest(unittest.TestCase):
-    def test_counts_wrong_memory(self):
+    def test_its_own_tests(self):
         with tempfile.TemporaryDirectory() as folder:
             tests = Path(folder) / "tests"
             subprocess.run(["rustc", "--edition=2024", "--test", "-o", tests,
@@ -53,6 +52,7 @@ class StartTest(unittest.TestCase):
         first_programs = emulator.programs(file, "first_program.rs")
         linux = file.read_bytes()
         start_code, zimage, description = memory.split(linux)
+        cls.description = memory.description_text(description)
 
         # Without a driver for the watchdog the first program ends, and the first instruction of the stuck one jumps to
         # itself
@@ -81,16 +81,23 @@ class StartTest(unittest.TestCase):
     def test_crashed_program(self):
         start = self.starts["crash"]
 
-        self.assertIn("panicked", log(start))
+        self.assertIn("panicked", emulator.log(start))
         self.assertEqual(ending(start), IN_RECOVERY)
 
     def test_every_block_has_its_driver(self):
-        found = re.findall(r"^bound (\S+) (\S+)$", log(self.starts["hang"]), re.MULTILINE)
+        found = re.findall(r"^bound (\S+) (\S+)$", emulator.log(self.starts["hang"]), re.MULTILINE)
 
         self.assertLessEqual(BOUND.items(), dict(found).items())
 
     def test_every_clock_exists(self):
-        self.assertNotIn("invalid index", log(self.starts["hang"]))
+        self.assertNotIn("invalid index", emulator.log(self.starts["hang"]))
+
+    def test_flash_slots(self):
+        slots = re.findall(
+            r'partition@\w+ \{\s+label = "(\w+)";\s+reg = <(\w+) (\w+)>;(\s+read-only;)?', self.description)
+
+        self.assertEqual({name: (int(start, 16), int(size, 16)) for name, start, size, _ in slots}, flash.SLOTS)
+        self.assertCountEqual([name for name, *_, read_only in slots if read_only], flash.PROTECTED)
 
     def test_healthy_start(self):
         start = self.starts["healthy"]
@@ -100,32 +107,39 @@ class StartTest(unittest.TestCase):
     def test_late_hang(self):
         start = self.starts["hang"]
 
-        self.assertNotIn("panic", log(start))
+        self.assertNotIn("panic", emulator.log(start))
         self.assertEqual(ending(start), IN_RECOVERY)
 
     def test_linux_that_never_runs(self):
         start = self.starts["stuck"]
 
-        self.assertEqual(start.console, "")
+        self.assertNotEqual(start.kept[:len(memory.LOG_MARK)], memory.LOG_MARK)
         # 16 seconds
         self.assertIn("count 11", start.watchdog)
         self.assertEqual(ending(start), IN_RECOVERY)
 
     def test_memory_size(self):
-        self.assertRegex(log(self.starts["hang"]), r"(?m)^MemTotal: +\d+ kB$")
+        size = int(re.search(r"^MemTotal: +(\d+) kB$", emulator.log(self.starts["hang"]), re.MULTILINE)[1])
+
+        # The dongle's 64 MB, less at most 8 for Linux itself (chosen)
+        self.assertGreater(size, 56 << 10)
+        self.assertLess(size, 64 << 10)
 
     def test_memory_test(self):
         start = self.starts["memory test"]
 
-        self.assertRegex(log(start), r"(?m)^memory test: [1-9]\d* rounds over 48 MB, 0 errors$")
+        self.assertRegex(emulator.log(start), r"(?m)^memory test: [1-9]\d* rounds over 48 MB, 0 errors$")
+        # Its own 30, and the watchdog's 16
+        self.assertGreater(start.seconds, 46)
         self.assertEqual(ending(start), IN_RECOVERY)
 
     def test_no_first_program(self):
         start = self.starts["alone"]
 
-        self.assertIn("Kernel panic", start.console)
-        self.assertRegex(log(start), r"(?s)\ABooting Linux.*Kernel panic")
+        self.assertRegex(emulator.log(start), r"(?s)\ABooting Linux.*Kernel panic")
         self.assertEqual(ending(start), IN_RECOVERY)
+        # Linux restarts by itself. The watchdog would take 16
+        self.assertLess(start.seconds, 16)
 
     def test_radio_clock(self):
         # Linux switches off a clock that nothing uses, and this one is off at bit 31
@@ -137,15 +151,11 @@ class StartTest(unittest.TestCase):
         # The PHY tells the port which it is: 3 for a device, and 2 for a host
         self.assertEqual(start.registers[0x05100400] >> 14 & 3, 3)
         # And it can become one
-        self.assertIn("MUSB HDRC host driver", log(start))
+        self.assertIn("MUSB HDRC host driver", emulator.log(start))
 
 
 def ending(start):
     return start.end, start.registers[0x07000108]
-
-
-def log(start):
-    return memory.in_order(start.kept).decode()
 
 
 if __name__ == "__main__":

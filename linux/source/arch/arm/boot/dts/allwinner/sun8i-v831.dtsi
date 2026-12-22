@@ -142,17 +142,6 @@
 			status = "disabled";
 		};
 
-		uart0: serial@5000000 {
-			compatible = "snps,dw-apb-uart";
-			reg = <0x05000000 0x400>;
-			interrupts = <GIC_SPI 49 IRQ_TYPE_LEVEL_HIGH>;
-			reg-shift = <2>;
-			reg-io-width = <4>;
-			clocks = <&ccu CLK_BUS_UART0>;
-			resets = <&ccu RST_BUS_UART0>;
-			status = "disabled";
-		};
-
 		uart3: serial@5000c00 {
 			compatible = "snps,dw-apb-uart";
 			reg = <0x05000c00 0x400>;

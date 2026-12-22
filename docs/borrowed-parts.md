@@ -7,6 +7,7 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | Part | Version | License | In | Why |
 | :- | :- | :- | :- | :- |
 | Linux | 6.18.69 | GPL-2.0 WITH Linux-syscall-note | Our Linux | The newest long-term version on 2026-12-19; `linux/build.sh` checks it against the checksum in kernel.org's signed list, copied into the script |
+| Four fixes to Linux's USB driver, by Elvira Khabirova and Bobek Brzeczyszczykiewicz | Linux's commits a21aced0fc77 and 0a3f238ecbc5, and 15022196 and 15022197 on Linux's patchwork | As Linux | Our Linux | `linux/changes.patch` says what each is for, and when it can go |
 | musl | 1.2.5, as Rust 1.100.1 ships it | MIT | The launcher, and our programs in our Linux | The C library Rust builds into each program for the dongle |
 | Rust's standard library | 1.100.1 | MIT OR Apache-2.0 | Every Rust program | The language's own library. It builds in addr2line 0.27.1, gimli 0.34.0, hashbrown 0.17.1, miniz_oxide 0.9.1, object 0.39.1 and rustc-demangle 0.1.28 (MIT OR Apache-2.0, miniz_oxide also Zlib), for its hash maps and to say where a program failed |
 | LLVM's libunwind, crtbegin and crtend, and compiler-rt's builtins | As Rust 1.100.1 ships them, from LLVM 23.1.5 | Apache-2.0 WITH LLVM-exception | The launcher, and our programs in our Linux | What Rust builds into each program for the dongle for unwinding, a program's start and end, and arithmetic the processor lacks |
