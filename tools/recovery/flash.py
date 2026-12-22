@@ -28,6 +28,16 @@ def load_backup(folder):
     return first
 
 
+def put_back(backup, name, copy):
+    # A saved copy of a whole slot, as the undo writes it. A copy cut short would still be written and read back as
+    # written, padded, so it's refused here
+    size = SLOTS[name][1]
+    if len(copy) != size:
+        raise ValueError(f"{name} holds {size} bytes, and this copy has {len(copy)}: it has to be the whole slot")
+
+    write_slot(backup, name, copy)
+
+
 def read(start, size):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "flash.bin"
@@ -41,7 +51,11 @@ def write(start, data):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "flash.bin"
         path.write_bytes(data)
-        subprocess.run(["xfel", "spinor", "write", hex(start), path], check=True)
+        try:
+            subprocess.run(["xfel", "spinor", "write", hex(start), path], check=True)
+        except subprocess.CalledProcessError as error:
+            raise ValueError(
+                f"The write to {start:#x} stopped partway. Leave the dongle plugged in, and write it again") from error
 
     # xfel doesn't look at what the flash really holds
     if read(start, len(data)) != data:
@@ -65,4 +79,4 @@ def write_slot(backup, name, data):
 
 if __name__ == "__main__":
     folder, name, file = sys.argv[1:]
-    write_slot(load_backup(Path(folder)), name, Path(file).read_bytes())
+    put_back(load_backup(Path(folder)), name, Path(file).read_bytes())

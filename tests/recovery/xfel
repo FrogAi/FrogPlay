@@ -33,6 +33,10 @@ match sys.argv[1:]:
         data = Path(source).read_bytes()
         write(os.environ["FLASH"], start, b"\xff" * -(-len(data) // SECTOR * SECTOR))
 
+        # Half written, as when the USB link is cut
+        if "CUT" in os.environ:
+            write(os.environ["FLASH"], start, data[:len(data) // 2])
+            sys.exit("ERROR: USB transfer failed")
         if "WORN_OUT" in os.environ:
             data = data[:-1] + b"\xff"
         write(os.environ["FLASH"], start, data)

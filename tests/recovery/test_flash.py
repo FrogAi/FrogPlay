@@ -26,6 +26,17 @@ class FlashTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_a_copy_cut_short_is_refused(self):
+        start, size = flash.SLOTS["customer"]
+        with self.assertRaisesRegex(ValueError, "whole slot"):
+            flash.put_back(self.backup, "customer", self.backup[start:start + size - 1])
+
+        self.assertEqual(self.path.read_bytes(), self.backup)
+
+    def test_a_write_that_stops_partway_says_to_write_again(self):
+        with mock.patch.dict(os.environ, {"CUT": ""}), self.assertRaisesRegex(ValueError, "partway.*write it again"):
+            flash.write_slot(self.backup, "customer", b"new")
+
     def test_another_dongles_backup_is_refused(self):
         with self.assertRaisesRegex(ValueError, "another dongle"):
             flash.write_slot(bytes(SIZE), "customer", b"new")
@@ -45,6 +56,13 @@ class FlashTest(unittest.TestCase):
         start, size = flash.SLOTS["customer"]
         slot = b"new" + b"\xff" * (size - 3)
         self.assertEqual(self.path.read_bytes(), self.backup[:start] + slot + self.backup[start + size:])
+
+    def test_put_back_writes_a_whole_copy(self):
+        start, size = flash.SLOTS["customer"]
+        copy = bytes(size)
+        flash.put_back(self.backup, "customer", copy)
+
+        self.assertEqual(self.path.read_bytes(), self.backup[:start] + copy + self.backup[start + size:])
 
     def test_protected_slots_are_refused(self):
         for name in ["env", "uboot"]:
