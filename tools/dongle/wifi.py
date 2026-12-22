@@ -1,3 +1,5 @@
+# Joins Wi-Fi networks and reads Windows' event log. Windows' commands are named with .exe, which WSL needs to find
+# them, so a program in WSL can ask them too
 import re
 import socket
 import subprocess
@@ -27,7 +29,7 @@ WSL_ADAPTER = "*[System[EventID={}] and EventData[Data[@Name='NicFName']='WSL']]
 
 def connect(profile):
     # Not checked, since Windows also refuses while it's between networks, and the callers try again
-    subprocess.run(["netsh", "wlan", "connect", f"name={profile}"], stdout=subprocess.DEVNULL)
+    subprocess.run(["netsh.exe", "wlan", "connect", f"name={profile}"], stdout=subprocess.DEVNULL)
 
     deadline = time.monotonic() + JOINING
     while connected_profile() != profile and time.monotonic() < deadline:
@@ -35,7 +37,8 @@ def connect(profile):
 
 
 def connected_profile():
-    status = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, check=True, text=True).stdout
+    status = subprocess.run(
+        ["netsh.exe", "wlan", "show", "interfaces"], capture_output=True, check=True, text=True).stdout
     fields = dict(re.findall(r"^ +(\S+) +: (.*?) *$", status, re.MULTILINE))
     if fields["State"] == "connected":
         return fields["Profile"]
@@ -65,7 +68,7 @@ def go_home(home):
 
 def last_adapter_event(event):
     log = subprocess.run(
-        ["wevtutil", "qe", "Microsoft-Windows-Hyper-V-VmSwitch-Operational", "/c:1", "/f:xml",
+        ["wevtutil.exe", "qe", "Microsoft-Windows-Hyper-V-VmSwitch-Operational", "/c:1", "/f:xml",
          f"/q:{WSL_ADAPTER.format(event)}", "/rd:true"], capture_output=True, check=True, text=True).stdout
 
     found = re.search(r"SystemTime='(.+?)'", log)
