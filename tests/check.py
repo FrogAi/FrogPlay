@@ -1,5 +1,6 @@
 # The whole check, before anything of ours goes on the dongle. It builds everything and runs every test of the project,
 # from the project's folder, in WSL as root: DONGLE_FIRMWARE=<Ottocast's files> python3 -B -m tests.check <build folder>
+# Behind that go the groups to run, such as "test" when the dongle isn't there, and with none it runs them all
 #
 # DONGLE_FIRMWARE holds these, made in that folder. <unpacked> is the folder that tools/firmware/unpack.py makes:
 #   customer          unsquashfs -d customer <unpacked>/update/customer
@@ -41,7 +42,7 @@ def build_linux(folder, *options):
     return folder / "linux.bin"
 
 
-def check(folder):
+def check(folder, groups):
     for emulator in ["qemu-arm", "qemu-system-arm"]:
         version = subprocess.run(
             [emulator, "--version"], check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines()[0]
@@ -77,8 +78,8 @@ def check(folder):
         subprocess.run(["cargo", "check", "--locked"], check=True, cwd=fuzz,
                        env=os.environ | {"CUSTOM_LIBFUZZER_PATH": "/not/built"})
 
-    for word, needed in GROUPS.items():
-        run_group(word, needed)
+    for word in groups:
+        run_group(word, GROUPS[word])
 
     release = cargo / build.DONGLE / "release"
     passed.write_text("".join(
@@ -103,4 +104,4 @@ def run_group(word, needed):
 if __name__ == "__main__":
     # Otherwise these lines come behind the tests' and the tools' in a file
     sys.stdout.reconfigure(line_buffering=True)
-    check(Path(sys.argv[1]).resolve())
+    check(Path(sys.argv[1]).resolve(), sys.argv[2:] or GROUPS)
