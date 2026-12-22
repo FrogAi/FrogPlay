@@ -1,8 +1,9 @@
 #!/usr/bin/python3
-# Stands in for xfel, with one file as the dongle's flash and one as its memory. It runs no program, and shows progress
-# on its output as the real one does
+# Stands in for xfel, with one file as the dongle's flash and one as its memory. It runs no program and only notes that
+# it was asked to, and shows progress on its output as the real one does
 import os
 import sys
+import time
 
 from pathlib import Path
 
@@ -13,7 +14,8 @@ SECTOR = 4096
 def read(path, start, size, target):
     with open(path, "rb") as file:
         file.seek(int(start, 16))
-        Path(target).write_bytes(file.read(int(size, 16)))
+        # The file ends at the last byte written, and the dongle's memory goes on
+        Path(target).write_bytes(file.read(int(size, 16)).ljust(int(size, 16), b"\0"))
 
 
 def write(path, start, data):
@@ -25,13 +27,30 @@ def write(path, start, data):
 print("100% [====]")
 
 match sys.argv[1:]:
+    case ["exec" | "read32", _]:
+        with open(os.environ["COMMANDS"], "a") as file:
+            print(*sys.argv[1:], file=file)
     case ["read", *rest]:
         read(os.environ["MEMORY"], *rest)
-    case ["spinor", "read", *rest]:
-        read(os.environ["FLASH"], *rest)
+    case ["spinor", "read", start, size, target]:
+        if "CUT_READ" in os.environ:
+            sys.exit("ERROR: USB transfer failed")
+        # The real one ends without an error then (its main.c)
+        if "NO_FLASH" in os.environ:
+            print("Can't read spi nor flash")
+            sys.exit()
+        read(os.environ["FLASH"], start, size, target)
+
+        # Saved in part, as when the PC's disk is full
+        if "FULL_DISK" in os.environ:
+            os.truncate(target, 1)
     case ["spinor", "write", start, source]:
         data = Path(source).read_bytes()
         write(os.environ["FLASH"], start, b"\xff" * -(-len(data) // SECTOR * SECTOR))
+
+        # Stuck for as long as this file is there
+        while Path(os.environ.get("STUCK", "")).is_file():
+            time.sleep(0.01)
 
         # Half written, as when the USB link is cut
         if "CUT" in os.environ:
@@ -42,3 +61,5 @@ match sys.argv[1:]:
         write(os.environ["FLASH"], start, data)
     case ["write", start, source]:
         write(os.environ["MEMORY"], start, Path(source).read_bytes())
+    case _:
+        sys.exit(f"Unknown command {sys.argv[1:]}")

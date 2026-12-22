@@ -33,8 +33,33 @@ class FlashTest(unittest.TestCase):
 
         self.assertEqual(self.path.read_bytes(), self.backup)
 
+    def test_a_failed_read_back_says_to_write_again(self):
+        for failure in ["CUT_READ", "NO_FLASH"]:
+            with mock.patch.dict(os.environ, {failure: ""}), \
+                    self.assertRaisesRegex(ValueError, "check.*write it again"):
+                flash.write(0xE30000, b"new")
+
+    def test_a_failed_read_says_to_try_again(self):
+        with mock.patch.dict(os.environ, {"CUT_READ": ""}), self.assertRaisesRegex(ValueError, "failed.*try again"):
+            flash.read(0, 16)
+
+    def test_a_read_that_isnt_saved_whole_is_refused(self):
+        with mock.patch.dict(os.environ, {"FULL_DISK": ""}), self.assertRaisesRegex(ValueError, "Only 1 of 16 bytes"):
+            flash.read(0, 16)
+
+    def test_a_stuck_write_is_left_running(self):
+        stuck = self.folder / "stuck"
+        stuck.touch()
+
+        with mock.patch.dict(os.environ, {"STUCK": str(stuck)}), mock.patch.object(flash, "LIMIT", 1), \
+                self.assertRaisesRegex(ValueError, "still running after 1 s.*don't start another$"):
+            flash.write(0xE30000, b"new")
+
+        stuck.unlink()
+        self.assertFalse(os.WIFSIGNALED(os.wait()[1]))
+
     def test_a_write_that_stops_partway_says_to_write_again(self):
-        with mock.patch.dict(os.environ, {"CUT": ""}), self.assertRaisesRegex(ValueError, "partway.*write it again"):
+        with mock.patch.dict(os.environ, {"CUT": ""}), self.assertRaisesRegex(ValueError, "finish.*write it again"):
             flash.write_slot(self.backup, "customer", b"new")
 
     def test_another_dongles_backup_is_refused(self):

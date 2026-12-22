@@ -16,12 +16,11 @@ def kept(start, log):
     return struct.pack("<4sII", b"DBGC", start, len(log)) + log
 
 
-def linux_with(bootargs):
+def linux_with(node):
     zimage = bytearray(0x40)
     struct.pack_into("<III", zimage, memory.ZIMAGE_MARK_PLACE, memory.ZIMAGE_MARK, 0, len(zimage))
     description = subprocess.run(
-        ["dtc", "-O", "dtb", "-q"], capture_output=True, check=True,
-        input=f'/dts-v1/; / {{ chosen {{ bootargs = "{bootargs}"; }}; }};'.encode()).stdout
+        ["dtc", "-O", "dtb", "-q"], capture_output=True, check=True, input=f"/dts-v1/; / {{ {node} }};".encode()).stdout
 
     return b"start code" + zimage + description
 
@@ -36,17 +35,23 @@ class MemoryTest(unittest.TestCase):
         self.source.write_text("dram_bin[] = { 0x01, 0x02 };")
 
         # The stand-in comes first, so a test can never reach a real dongle
-        files = {"FLASH": self.flash, "MEMORY": b""}
+        files = {"COMMANDS": b"", "FLASH": self.flash, "MEMORY": b""}
         for name, content in files.items():
             (Path(folder.name) / name).write_bytes(content)
         environment = mock.patch.dict(os.environ, {name: str(Path(folder.name) / name) for name in files}
-                                      | {"PATH": f"{Path(__file__).parent}:{os.environ['PATH']}"})
+                                      | {"PATH": f"{Path(__file__).parent}:/usr/bin"})
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_description_without_the_expected_lines_is_refused(self):
+        for node in ["chosen { };", 'other { bootargs = "quiet"; };']:
+            with self.assertRaisesRegex(ValueError, "no place for the first programs"):
+                memory.prepared(linux_with(node), b"programs", "hang")
+
     def test_first_programs_are_found_by_linux(self):
         memory.write(*memory.SETUP_WORKED)
-        (self.source.parent / "linux.bin").write_bytes(linux_with("watchdog.stop_on_reboot=0"))
+        (self.source.parent / "linux.bin").write_bytes(
+            linux_with('chosen { bootargs = "watchdog.stop_on_reboot=0"; };'))
         (self.source.parent / "programs.cpio").write_bytes(b"programs")
 
         subprocess.run([sys.executable, "-m", "tools.recovery.memory", self.source, self.source.parent / "linux.bin",
@@ -68,9 +73,20 @@ class MemoryTest(unittest.TestCase):
 
         memory.start(b"linux")
 
+        clocks = memory.build_clocks(self.source.parent)
+        self.assertEqual(memory.read(0x22000, len(clocks)), clocks)
+        self.assertEqual((self.source.parent / "COMMANDS").read_text(), "read32 0x22000\nexec 0x22000\n")
         self.assertEqual(memory.read(memory.LINUX, 5), b"linux")
-        with self.assertRaisesRegex(ValueError, "no log"):
+        with self.assertRaisesRegex(ValueError, "No log"):
             memory.in_order(memory.read(memory.LOG, memory.LOG_SIZE))
+
+    def test_last_starts_log_survives_a_start_that_fails_on_the_pc(self):
+        memory.write(memory.LOG, kept(4, b"old\n"))
+
+        with self.assertRaises(ValueError):
+            memory.start(b"not a Linux", b"programs")
+
+        self.assertEqual(memory.in_order(memory.read(memory.LOG, 16)), b"old\n")
 
     def test_log_is_all_that_is_printed(self):
         memory.write(*memory.SETUP_WORKED)
@@ -95,7 +111,7 @@ class MemoryTest(unittest.TestCase):
     def test_memory_that_doesnt_come_up_is_refused(self):
         memory.write(memory.SETUP_WORKED[0], b"\0RAM")
 
-        with self.assertRaisesRegex(ValueError, "didn't come up"):
+        with self.assertRaisesRegex(ValueError, "didn't start up"):
             memory.set_up(self.source)
 
 

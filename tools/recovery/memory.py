@@ -10,7 +10,8 @@ from tools.recovery import flash
 
 # Where Ottocast's U-Boot puts Linux, behind the header it reads
 LINUX = 0x4007F840
-# Where the hardware description has Linux keep its log, and how that starts, from Linux's fs/pstore/ram_core.c
+# Where the hardware description has Linux keep its log, and how that starts, from Linux's fs/pstore/ram_core.c. The
+# memory fades until it's set up again, so a log read late can hold wrong digits
 LOG = 0x41998000
 LOG_HEADER = struct.Struct("<4sII")
 LOG_MARK = b"DBGC"
@@ -42,7 +43,8 @@ def build_clocks(folder):
 def in_order(kept):
     mark, start, size = LOG_HEADER.unpack_from(kept)
     if mark != LOG_MARK:
-        raise ValueError("The memory holds no log")
+        raise ValueError(
+            "No log is there. Either the dongle lost power since that start, or Linux stopped before it could keep one")
 
     log = kept[LOG_HEADER.size:][:size]
 
@@ -55,10 +57,14 @@ def prepared(linux, programs, arguments):
 
     text = subprocess.run(
         ["dtc", "-I", "dtb", "-O", "dts", "-q"], check=True, input=description, stdout=subprocess.PIPE).stdout.decode()
-    text = re.sub(r'bootargs = "[^"]*', lambda match: f"{match[0]} {arguments}", text)
+    text, given = re.subn(r'bootargs = "[^"]*', lambda match: f"{match[0]} {arguments}", text)
 
     end = PROGRAMS + len(programs)
-    text = text.replace("chosen {", f"chosen {{ linux,initrd-start = <{PROGRAMS:#x}>; linux,initrd-end = <{end:#x}>;")
+    text, placed = re.subn(
+        r"chosen \{", f"chosen {{ linux,initrd-start = <{PROGRAMS:#x}>; linux,initrd-end = <{end:#x}>;", text)
+
+    if given == 0 or placed == 0:
+        raise ValueError("This Linux's hardware description has no place for the first programs or their arguments")
 
     description = subprocess.run(
         ["dtc", "-O", "dtb", "-q"], check=True, input=text.encode(), stdout=subprocess.PIPE).stdout
@@ -67,19 +73,14 @@ def prepared(linux, programs, arguments):
 
 
 def read(start, size):
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "memory.bin"
-        # xfel shows its progress there, and only the log goes to this program's output
-        subprocess.run(["xfel", "read", hex(start), hex(size), path], check=True, stdout=sys.stderr)
-
-        return path.read_bytes()
+    return flash.xfel_read(start, size)
 
 
 def run(start, program):
     write(start, program)
     # Makes the processor let go of the program that ran there before, which exec doesn't
-    subprocess.run(["xfel", "read32", hex(start)], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run(["xfel", "exec", hex(start)], check=True, stdout=sys.stderr)
+    flash.xfel("read32", hex(start))
+    flash.xfel("exec", hex(start))
 
 
 def set_up(source):
@@ -90,7 +91,8 @@ def set_up(source):
 
     place, worked = SETUP_WORKED
     if read(place, len(worked)) != worked:
-        raise ValueError("The dongle's memory didn't come up")
+        raise ValueError("The dongle's memory didn't start up. This wrote nothing to its flash, so unless a write "
+                         "before it failed, it's safe to unplug it and try again from recovery")
 
 
 def split(linux):
@@ -102,24 +104,23 @@ def split(linux):
 
 
 def start(linux, programs=b"", arguments=""):
+    # What can fail on the PC comes first, while the last one's log is still there
+    if programs:
+        linux = prepared(linux, programs, arguments)
+    with tempfile.TemporaryDirectory() as folder:
+        clocks = build_clocks(Path(folder))
+
     # Takes the last one's log away, so it can't be taken for this one's
     write(LOG, bytes(LOG_HEADER.size))
 
     if programs:
         write(PROGRAMS, programs)
-        write(LINUX, prepared(linux, programs, arguments))
-    else:
-        write(LINUX, linux)
-
-    with tempfile.TemporaryDirectory() as folder:
-        run(SETUP, build_clocks(Path(folder)))
+    write(LINUX, linux)
+    run(SETUP, clocks)
 
 
 def write(start, data):
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "memory.bin"
-        path.write_bytes(data)
-        subprocess.run(["xfel", "write", hex(start), path], check=True, stdout=sys.stderr)
+    flash.xfel_write(start, data)
 
 
 if __name__ == "__main__":

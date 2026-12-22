@@ -4,6 +4,13 @@ import tempfile
 
 from pathlib import Path
 
+AGAIN = "Leave the dongle plugged in, and try again"
+
+# Seconds one run of xfel gets. Reading all 16 MB took 92, timed. Writing them would take about 146, worked out from the
+# flash chip's typical times, 0.15 s for each 64 KB erase and 0.4 ms for each 256-byte page, and the USB link's 202.6
+# KB/s. This is about four times that
+LIMIT = 600
+
 # Never written, since nothing is known to bring a dongle back from damage to these with its case closed
 PROTECTED = ["env", "uboot"]
 # Where each slot starts and its size, from the dongle's /sys/class/mtd
@@ -39,26 +46,17 @@ def put_back(backup, name, copy):
 
 
 def read(start, size):
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "flash.bin"
-        # xfel shows its progress there, so a program can print what it read
-        subprocess.run(["xfel", "spinor", "read", hex(start), hex(size), path], check=True, stdout=sys.stderr)
-
-        return path.read_bytes()
+    return xfel_read(start, size, "spinor")
 
 
 def write(start, data):
-    with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "flash.bin"
-        path.write_bytes(data)
-        try:
-            subprocess.run(["xfel", "spinor", "write", hex(start), path], check=True)
-        except subprocess.CalledProcessError as error:
-            raise ValueError(
-                f"The write to {start:#x} stopped partway. Leave the dongle plugged in, and write it again") from error
+    advice = (f"The write to {start:#x} didn't finish or couldn't be checked. Leave the dongle plugged in, and write "
+              "it again")
+
+    xfel_write(start, data, "spinor", advice=advice)
 
     # xfel doesn't look at what the flash really holds
-    if read(start, len(data)) != data:
+    if xfel_read(start, len(data), "spinor", advice=advice) != data:
         raise ValueError(f"{start:#x} doesn't hold what was written. Leave the dongle plugged in, and write it again")
 
 
@@ -75,6 +73,39 @@ def write_slot(backup, name, data):
         raise ValueError("The backup is from another dongle")
 
     write(SLOTS[name][0], data.ljust(size, b"\xff"))
+
+
+def xfel(*arguments, advice=AGAIN):
+    # What it prints goes to the error stream, so a program can print what it read
+    process = subprocess.Popen(["xfel", *arguments], stdout=sys.stderr)
+    try:
+        process.wait(LIMIT)
+    except subprocess.TimeoutExpired as error:
+        # Killing it would hang on the same stuck USB call
+        raise ValueError(
+            f"xfel is still running after {LIMIT} s. Leave the dongle plugged in, and don't start another") from error
+
+    if process.returncode != 0:
+        raise ValueError(f"xfel failed, and its message above says why. {advice}")
+
+
+def xfel_read(start, size, *kind, advice=AGAIN):
+    with tempfile.NamedTemporaryFile() as file:
+        xfel(*kind, "read", hex(start), hex(size), file.name, advice=advice)
+        data = file.read()
+
+    # xfel ends without an error when it couldn't read the flash or save all of it
+    if len(data) != size:
+        raise ValueError(f"Only {len(data)} of {size} bytes were saved. xfel's message above says why, and if there's "
+                         f"none, the PC's disk is full. {advice}")
+
+    return data
+
+
+def xfel_write(start, data, *kind, **options):
+    with tempfile.NamedTemporaryFile() as file:
+        Path(file.name).write_bytes(data)
+        xfel(*kind, "write", hex(start), file.name, **options)
 
 
 if __name__ == "__main__":
