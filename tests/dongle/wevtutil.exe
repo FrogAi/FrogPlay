@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # Stands in for wevtutil's query of Hyper-V's switch log, with the file named in EVENTS holding an ID and a time in
 # seconds on each line. It prints the newest event of the ID asked for whose time has come, its time written as
-# Windows writes it
+# Windows writes it, and fails while there's no such file
 import os
 import re
 import sys

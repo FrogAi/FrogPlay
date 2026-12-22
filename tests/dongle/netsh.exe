@@ -1,10 +1,25 @@
 #!/bin/sh
-# Stands in for netsh, with the Wi-Fi it's on kept in the file named in WIFI
-case "$2" in
-    connect)
-        echo "${3#name=}" > "$WIFI";;
-    *)
+# Stands in for netsh, for a PC that knows the networks dongle and home. The file named in WIFI holds the one it's on,
+# or "disconnected", or "no interface", and netsh fails while there's no such file. Joining takes JOINS_IN seconds
+[ -e "$WIFI" ] || exit 1
+
+case "$*" in
+    "wlan connect name=dongle"|"wlan connect name=home")
+        echo disconnected > "$WIFI"
+        { /bin/sleep "$JOINS_IN"; echo "${3#name=}" > "$WIFI"; } & ;;
+    "wlan show interfaces")
         read -r wifi < "$WIFI"
-        echo "    State                  : connected"
-        echo "    Profile                : $wifi";;
+        case "$wifi" in
+            disconnected)
+                echo "    State                  : disconnected";;
+            "no interface")
+                echo "There is no wireless interface on the system.";;
+            *)
+                echo "    State                  : connected"
+                echo "    Profile                : $wifi";;
+        esac;;
+    "wlan show profile name=dongle"|"wlan show profile name=home")
+        ;;
+    *)
+        exit 1;;
 esac
