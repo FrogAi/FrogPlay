@@ -10,9 +10,11 @@ CONFIG_MMU=y
 CONFIG_NEON=y
 CONFIG_VFP=y
 
-# Its time. There's no timer without HAVE_ARM_ARCH_TIMER, and Linux hangs without a word
+# Its time. There's no timer without HAVE_ARM_ARCH_TIMER, and Linux hangs without a word. Linux gathers its first random
+# numbers tick by tick: 1,000 ticks a second took 0.26 s on the dongle, and 100 took 2.55
 CONFIG_HAVE_ARM_ARCH_TIMER=y
 CONFIG_HIGH_RES_TIMERS=y
+CONFIG_HZ_1000=y
 CONFIG_NO_HZ_IDLE=y
 CONFIG_VDSO=y
 
