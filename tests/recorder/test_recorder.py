@@ -112,26 +112,6 @@ class RecorderTest(unittest.TestCase):
         self.assertIn("entry 0 ", (start / "record").read_text())
         self.assertIn("entry 299 ", tails[1].read_text())
 
-    def test_a_record_the_full_storage_cuts_off_and_cant_take_back_is_ended_and_counted(self):
-        # A record that can't be cut short, as on a full jffs2 (docs/recorder.md), with 96 bytes left in its last page:
-        # room for the short entry and part of the long one. Started 3 s before, so the recorder has read the PC's
-        # kernel log, which would take the room
-        steps = [["small", "size=4m"], ["start"], ["sleep", 3], ["pause"], ["align", "1/record", 4000],
-            ["appendonly", "1/record"], ["full", "filler"], ["resume"], rcpp(5, "short"),
-            ["appears", "1/record", "[rcpp]: short", 3], rcpp(6, "x" * 5000), ["sleep", 1], ["remove", "filler"],
-            rcpp(7, "after"), ["appears", "1/record", "[rcpp]: after", 3], ["stop"]]
-
-        start = self.record(steps) / "1"
-
-        lines = (start / "record").read_text().splitlines()
-        logged = [line for line in records(start, "log") if "[rcpp]" in line]
-        cut = next(index for index, line in enumerate(lines) if "[rcpp]: x" in line)
-        self.assertEqual(len(logged), 3)
-        self.assertEqual(logged[0::2], ["5.000000000 651 652 3 [rcpp]: short", "7.000000000 651 652 3 [rcpp]: after"])
-        self.assertTrue(("6.000000000 651 652 3 [rcpp]: " + "x" * 5000).startswith(logged[1]))
-        self.assertTrue(lines[cut + 1].endswith(" recorder dropped 1"))
-        self.assertTrue(all(LINE.match(line) for line in lines))
-
     def test_a_saved_session_without_the_cars_info_darkens_the_light_until_it_comes(self):
         # Its /info cut short, beside another of Ottocast's files shaped like a whole one. Ottocast lights the light
         # once more as the recorder makes its file, and the recorder darkens it a round of Ottocast's, 1.05 s
@@ -508,9 +488,11 @@ class RecorderTest(unittest.TestCase):
         dropped = [int(line.split()[1]) for line in records(start, "recorder") if line.startswith("dropped ")]
         self.assertEqual(len(dropped), 1)
         self.assertGreaterEqual(dropped[0], 3)
-        self.assertEqual([line for line in records(start, "log") if "lost" in line or "kept" in line],
+        self.assertEqual([line for line in records(start, "log") if "kept" in line],
             ["6.000000000 651 652 3 [rcpp]: kept", "7.000000000 651 652 3 [rcpp]: kept again"])
-        self.assertTrue(all(LINE.match(line) for line in (start / "record").read_text().splitlines()))
+        # What the storage cut off, or the blank line after a record that got in whole (docs/recorder.md)
+        broken = [line for line in (start / "record").read_text().splitlines() if not LINE.match(line)]
+        self.assertLessEqual(len(broken), 1)
 
     def test_the_carplay_mark_waits_for_room(self):
         # Room for four files and folders: the storage's own, the filler, the start's folder and its record (tmpfs
@@ -680,10 +662,12 @@ def rcpp(seconds, message):
 
 
 def records(start, source):
-    # The start's records from one source, from record and then its tails in order
-    lines = [line for file in [start / "record", *tails_of(start)] for line in file.read_text().splitlines()]
+    # The start's records from one source, from record and then its tails in order. A line cut off before its record
+    # and a blank one hold none (docs/recorder.md)
+    lines = [line.split(" ", 2) for file in [start / "record", *tails_of(start)]
+        for line in file.read_text().splitlines()]
 
-    return [line.split(" ", 2)[2] for line in lines if line.split(" ", 2)[1] == source]
+    return [line[2] for line in lines if len(line) == 3 and line[1] == source]
 
 
 def stored(out):

@@ -157,22 +157,13 @@ if __name__ == "__main__":
     subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
 
     for step, *arguments in json.loads(steps):
-        if step == "align":
-            # Ends this file of the storage with a line that takes it to this many bytes past a whole number of pages
-            record = Path(storage, arguments[0])
-            line = b"0.000000 recorder "
-            with record.open("ab") as file:
-                file.write(line + b"x" * ((arguments[1] - record.stat().st_size - len(line) - 1) % 4096) + b"\n")
-        elif step == "appears":
+        if step == "appears":
             # Times how long the text takes to reach this file in the storage, up to a limit
             start = time.monotonic()
             while (arguments[1] not in Path(storage, arguments[0]).read_text()
                 and time.monotonic() < start + arguments[2]):
                 time.sleep(0.01)
             measured.append(time.monotonic() - start)
-        elif step == "appendonly":
-            # A file that can only be added to, so it can't be cut short (chattr(1))
-            subprocess.run(["chattr", "+a", Path(storage, arguments[0])], check=True)
         elif step == "drain":
             # Until the recorder has read every packet waiting for it: the queued bytes in /proc/net/packet's Rmem
             # column
@@ -336,6 +327,9 @@ if __name__ == "__main__":
                 tunnel(f"extra{count}".encode())
         elif step == "udp":
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+                # One port for every step, so its packets to one place are one flow, whose content is kept only up to
+                # 8 KiB (docs/recorder.md). Any port that isn't one of Ottocast's does (chosen)
+                sender.bind(("", 9001))
                 for _ in range(arguments[3]):
                     sender.sendto(bytes.fromhex(arguments[2]), (arguments[0], arguments[1]))
         elif step == "uevent":

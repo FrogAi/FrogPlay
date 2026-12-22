@@ -254,7 +254,6 @@ struct Start {
 
 struct Storage {
     carplay: bool,
-    cut: bool,
     info: bool,
     lit: bool,
     marked: bool,
@@ -391,9 +390,9 @@ impl Storage {
 
     fn new(folder: PathBuf, start: PathBuf, older: Vec<Start>, gone: Option<u64>, light: Option<File>,
         waiting: Arc<AtomicUsize>) -> Self {
-        Self {carplay: false, cut: false, info: false, lit: false, marked: false, taken: false, wiped: false, copied: 0,
-            dropped: 0, file_size: 0, previous_tail: 0, tail: 0, used: counted(&older, gone), blink: None, gone,
-            file: None, light, older, folder, start, waiting}
+        Self {carplay: false, info: false, lit: false, marked: false, taken: false, wiped: false, copied: 0, dropped: 0,
+            file_size: 0, previous_tail: 0, tail: 0, used: counted(&older, gone), blink: None, gone, file: None, light,
+            older, folder, start, waiting}
     }
 
     fn piece(&mut self, piece: &[u8]) {
@@ -403,6 +402,8 @@ impl Storage {
             news.push_str(&record(now(), "recorder", "wiped"));
         }
         if self.dropped > 0 {
+            // After a line break, which ends a record that a failed write cut off
+            news.insert(0, '\n');
             news.push_str(&record(now(), "recorder", &format!("dropped {}", self.dropped)));
         }
 
@@ -414,26 +415,15 @@ impl Storage {
         }
         // An empty file takes the piece whatever its size, so a write that failed doesn't start a tail that deletes
         // the last one with records in it
-        if self.file_size > 0 && self.file_size + u64::from(self.cut) + (news.len() + piece.len()) as u64 > most {
-            // A record that a write the storage couldn't take back cut off is ended in its own file, unless the storage
-            // can't take even that
-            if self.cut && self.fit(1) && self.write(b"\n") == 1 {
-                self.file_size += 1;
-                self.used += 1;
-            }
+        if self.file_size > 0 && self.file_size + (news.len() + piece.len()) as u64 > most {
             // The tail before the one ending now goes, so the newest two are kept
             if self.tail > 1 && fs::remove_file(self.start.join(file_name(self.tail - 1))).is_ok() {
                 self.used -= self.previous_tail;
             }
-            self.cut = false;
             self.previous_tail = self.file_size;
             self.tail += 1;
             self.file = None;
             self.file_size = 0;
-        }
-        // Ends the record that a write the storage couldn't take back cut off
-        if self.cut {
-            news.insert(0, '\n');
         }
 
         let text;
@@ -447,20 +437,11 @@ impl Storage {
             return;
         }
 
-        let written = self.write(&text);
-        self.file_size += written as u64;
-        self.used += written as u64;
-        if written > 0 {
-            self.cut = text[written - 1] != b'\n';
-        }
-        // The news is in once all of it is, and of the piece's records, those whose line ends. The rest count as
-        // dropped
-        match written.checked_sub(news.len()) {
-            Some(in_piece) => {
-                self.dropped = lines(&piece[in_piece..]);
-                self.wiped = false;
-            }
-            None => self.dropped += lines(piece),
+        if self.write(&text) {
+            self.dropped = 0;
+            self.wiped = false;
+        } else {
+            self.dropped += lines(piece);
         }
         if self.carplay && !self.marked {
             self.mark();
@@ -528,7 +509,6 @@ impl Storage {
         self.gone = gone_size(&self.folder);
         self.used = counted(&self.older, self.gone);
         self.copied = 0;
-        self.cut = false;
         self.file = None;
         self.file_size = 0;
         self.info = false;
@@ -554,25 +534,21 @@ impl Storage {
         light.write_at(state, 0).ok();
     }
 
-    // Writes the text to the start's current file, and gives how much of it stays there: all of it, or after a write
-    // that failed, nothing once what got in is taken back, or what got in when even that fails, as on a full jffs2,
-    // where cutting a file short takes free space too (fs/jffs2/fs.c)
-    fn write(&mut self, text: &[u8]) -> usize {
+    // Adds the text to the start's current file, and gives whether all of it got in
+    fn write(&mut self, text: &[u8]) -> bool {
         if self.file.is_none() {
             self.file = OpenOptions::new().append(true).create(true).open(self.start.join(file_name(self.tail))).ok();
         }
-        let Some(mut file) = self.file.take() else {
-            return 0;
+        let Some(mut file) = self.file.as_ref() else {
+            return false;
         };
 
-        let mut written = 0;
-        while written < text.len() && let Ok(size @ 1..) = file.write(&text[written..]) {
-            written += size;
-        }
-        if written < text.len() && file.set_len(self.file_size).is_ok() {
-            written = 0;
-        }
-        self.file = Some(file);
+        let written = file.write_all(text).is_ok();
+        // Counted by the file's own size, since a write that failed may have got part of the text in. When that can't
+        // be read, all of the text counts, so the share is never passed
+        let size = file.metadata().map_or(self.file_size + text.len() as u64, |metadata| metadata.len());
+        self.used = self.used - self.file_size + size;
+        self.file_size = size;
 
         written
     }
@@ -991,43 +967,6 @@ mod tests {
     // Miri can't reach files
     #[cfg_attr(miri, ignore)]
     #[test]
-    fn a_piece_the_storage_takes_none_of_is_counted_as_dropped() {
-        let mut storage = storage("recorder-test-none");
-        // Takes nothing and can't be cut short, as a full jffs2
-        storage.file = Some(OpenOptions::new().append(true).open("/dev/full").unwrap());
-
-        storage.piece(b"1.000000 log lost\n");
-        storage.file = None;
-        storage.piece(b"2.000000 log next\n");
-
-        let record = fs::read_to_string(storage.start.join("record")).unwrap();
-        fs::remove_dir_all(&storage.folder).unwrap();
-
-        assert_eq!(record.lines().count(), 2);
-        assert!(record.ends_with(" recorder dropped 1\n2.000000 log next\n"));
-    }
-
-    // Miri can't reach files
-    #[cfg_attr(miri, ignore)]
-    #[test]
-    fn a_record_cut_off_is_ended_before_the_next_file_starts() {
-        let mut storage = storage("recorder-test-cut");
-        // The storage cut the record's last line off, with too little room left for the next piece
-        fs::write(storage.start.join("record"), "1.000000 log cut").unwrap();
-        storage.cut = true;
-        storage.file_size = HEAD - 10;
-
-        storage.piece(b"2.000000 log next\n");
-
-        let files = ["record", "tail-1"].map(|name| fs::read_to_string(storage.start.join(name)).unwrap());
-        fs::remove_dir_all(&storage.folder).unwrap();
-
-        assert_eq!(files, ["1.000000 log cut\n", "2.000000 log next\n"]);
-    }
-
-    // Miri can't reach files
-    #[cfg_attr(miri, ignore)]
-    #[test]
     fn a_start_something_else_deleted_while_it_was_going_counts_as_gone() {
         let mut storage = storage("recorder-test-gone-already");
         // Counted, with no `gone` left in the storage, as after Ottocast's reset page emptied it
@@ -1101,7 +1040,9 @@ mod tests {
     #[test]
     fn lo_is_read_once_and_only_as_far_as_its_headers_unless_its_content_is_kept() {
         let packets = packet_socket().unwrap();
-        let senders = ["127.0.0.1:0", "[::1]:0"].map(|address| UdpSocket::bind(address).unwrap());
+        // From a port below those Linux hands out (net.ipv4.ip_local_port_range), since the ports whose content is kept
+        // are among them (chosen)
+        let senders = ["127.0.0.1:9001", "[::1]:9001"].map(|address| UdpSocket::bind(address).unwrap());
 
         // To a port whose content isn't kept, then to one whose is (docs/recorder.md), a kilobyte each
         for sender in &senders {
@@ -1172,7 +1113,9 @@ mod tests {
             }
         }
 
-        assert_eq!((content, kept), ((SHARE / 2) as usize, 1));
+        // At least, since TCP can send the end of a segment again
+        assert!(content >= (SHARE / 2) as usize, "{content} bytes came");
+        assert_eq!(kept, 1);
     }
 
     #[test]
