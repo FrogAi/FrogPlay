@@ -1,2 +1,6 @@
+# As many as linux/build.sh runs, which leaves the PC room for other work
+[build]
+jobs = 4
+
 [target.armv7-unknown-linux-musleabihf]
 linker = "rust-lld"
