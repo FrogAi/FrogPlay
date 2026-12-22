@@ -65,6 +65,11 @@ class StartTest(unittest.TestCase):
         self.assertEqual([processor, processor / (value(0x500) % 4 + 1)], [816, 272])
         # Spread spectrum, which would shift the second clock
         self.assertFalse(value(0x020) & 1 << 24)
+        # Without these bits a clock never says it's steady. That the code waits for it, and does its steps in the right
+        # order, shows only on the chip
+        self.assertTrue(value(0x000) & value(0x020) & 1 << 29)
+        # The range Ottocast's first startup stage picks
+        self.assertEqual(value(0x400) >> 28 & 7, 1)
 
     def test_crash_of_the_first_program_is_kept(self):
         self.assertIn(b"panicked", memory.in_order(self.crashed.kept_log))
@@ -111,7 +116,8 @@ class StartTest(unittest.TestCase):
         self.assertTrue(self.middle.recovery)
 
     def test_start_has_the_whole_16_seconds(self):
-        self.assertGreater(self.early.seconds, 15)
+        # What stands for 16 seconds, from Linux's drivers/watchdog/sunxi_wdt.c
+        self.assertIn("count 11\n", self.early.watchdog)
 
     def test_usb_port_starts_as_a_device(self):
         self.assertIn("bound 65100400.phy", self.healthy.console)

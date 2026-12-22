@@ -2,7 +2,6 @@ import re
 import struct
 import subprocess
 import tempfile
-import time
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -41,11 +40,10 @@ class Start(NamedTuple):
     recovery: bool
     restarted: bool
 
-    seconds: float
-
     clocks: bytes
     console: str
     kept_log: bytes
+    watchdog: str
 
 
 def build_programs(program, folder):
@@ -55,8 +53,9 @@ def build_programs(program, folder):
     for name in ["dev", "proc", "sys"]:
         (folder / "programs" / name).mkdir(parents=True)
     run("mknod", "programs/dev/console", "c", "5", "1")
-    run("rustc", "--edition=2024", "--target=armv7-unknown-linux-musleabihf", "-C", "linker=rust-lld", "-C",
-        "strip=symbols", "-o", "programs/init", program)
+    # From the project's folder, where the tests run, so it's the Rust in rust-toolchain.toml
+    subprocess.run(["rustc", "--edition=2024", "--target=armv7-unknown-linux-musleabihf", "-C", "linker=rust-lld", "-C",
+                    "strip=symbols", "-o", folder / "programs/init", program], check=True)
     run("sh", "-c", "cd programs && find . | cpio --create --format=newc --quiet > ../programs.cpio")
 
     return (folder / "programs.cpio").read_bytes()
@@ -106,7 +105,8 @@ def start_in(folder, linux, program, arguments):
                 "-monitor", "none", "-no-reboot", "-object",
                 "memory-backend-file,id=memory,mem-path=memory,share=on,size=1G", "-serial", "file:console",
                 "-device", f"loader,addr={MEMORY:#x},cpu-num=0,file=clocks.bin,force-raw=on",
-                "-device", f"loader,addr={memory.LINUX:#x},file=linux.bin,force-raw=on"]
+                "-device", f"loader,addr={memory.LINUX:#x},file=linux.bin,force-raw=on",
+                "-trace", "allwinner_wdt_update_timer", "-D", "watchdog"]
 
     if program:
         started = memory.prepared(linux, build_programs(program, folder), arguments)
@@ -127,15 +127,14 @@ def start_in(folder, linux, program, arguments):
     (folder / "clocks.bin").write_bytes(move_code(memory.build_clocks(folder)))
     (folder / "linux.bin").write_bytes(move_code(start_code) + zimage + (folder / "moved.dtb").read_bytes())
 
-    began = time.monotonic()
     try:
         run(*emulator, timeout=RUN)
         restarted = True
     except subprocess.TimeoutExpired:
         restarted = False
-    seconds = time.monotonic() - began
 
     console = (folder / "console").read_text(errors="replace")
+    watchdog = (folder / "watchdog").read_text()
     with (folder / "memory").open("rb") as file:
         file.seek(moved(CLOCKS) - MEMORY)
         clocks = file.read(0x1000)
@@ -144,4 +143,4 @@ def start_in(folder, linux, program, arguments):
         file.seek(moved(RECOVERY_REGISTER) - MEMORY)
         recovery = file.read(4) == struct.pack("<I", RECOVERY_MARK)
 
-    return Start(recovery, restarted, seconds, clocks, console, kept_log)
+    return Start(recovery, restarted, clocks, console, kept_log, watchdog)

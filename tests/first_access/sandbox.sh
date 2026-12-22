@@ -75,6 +75,8 @@ case "$CASE" in
     blocked_folder)
         touch "$ROOT/tmp/first_access"
         ;;
+    helper)
+        ;;
     normal)
         # Keeps storage busy for a while after the update is done
         sleep 8 >> "$ROOT/mnt/UDISK/bt_conf.ini" &
@@ -91,6 +93,10 @@ case "$CASE" in
         ;;
     unknown_updater)
         echo "# changed" >> "$ROOT/sbin/swupdate_cmd.sh"
+        ;;
+    *)
+        echo "Unknown case $CASE"
+        exit 1
         ;;
 esac
 

@@ -59,6 +59,7 @@ MACHINE = """/dts-v1/;
 INIT_MODULE = 0xC00489B4
 PANIC = 0xC004AE84
 
+REPOSITORY = Path(__file__).parents[2]
 # Passes the machine's description on to Linux, as a startup stage would
 START = ".arm\nldr r2, =0x43000000\nmov r0, #0\nmvn r1, #0\nldr r3, =0x40008000\nbx r3\n"
 
@@ -112,11 +113,13 @@ class RecoveryMarkTest(unittest.TestCase):
 
     def test_first_startup_stage_looks_for_the_same_mark(self):
         boot0 = (self.firmware / "factory/boot0_spinor.fex").read_bytes()
-        values = re.findall(r"#define RECOVERY_\w+ (0x\w+)", (build.FOLDER / "recovery_mark.c").read_text())
 
-        self.assertEqual(len(values), 2)
-        for value in values:
-            self.assertIn(int(value, 16).to_bytes(4, "little"), boot0)
+        for source in [build.FOLDER / "recovery_mark.c", REPOSITORY / "linux/start.S"]:
+            values = re.findall(r"#define\s+RECOVERY_\w+\s+(0x\w+)", source.read_text())
+
+            self.assertEqual(len(values), 2)
+            for value in values:
+                self.assertIn(int(value, 16).to_bytes(4, "little"), boot0)
 
     def test_leaves_the_mark(self):
         driver = build.driver(f"-DRECOVERY_REGISTER={EMULATED_REGISTER:#x}")
