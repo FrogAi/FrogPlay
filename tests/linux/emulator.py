@@ -30,8 +30,9 @@ LIMIT = 60
 
 
 def log(start):
-    # Without the seconds that Linux puts in front of each line
-    return re.sub(r"^\[ *\d+\.\d+\] ", "", memory.in_order(start.kept).decode(), flags=re.MULTILINE)
+    # Without the seconds that Linux puts in front of each line. The dongle's can hold wrong digits
+    return re.sub(
+        r"^\[ *\d+\.\d+\] ", "", memory.in_order(start.kept).decode(errors="replace"), flags=re.MULTILINE)
 
 
 def moved(linux):
