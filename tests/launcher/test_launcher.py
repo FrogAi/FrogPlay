@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import unittest
@@ -48,7 +49,8 @@ class LauncherTest(unittest.TestCase):
         return answer.strip()
 
     def request(self, method, body=b"", length=0):
-        environment = {"CONTENT_LENGTH": str(length), "REQUEST_METHOD": method}
+        # Without PATH, Python takes /usr/bin's qemu-arm and not the one tests/check.py looked at
+        environment = {"CONTENT_LENGTH": str(length), "PATH": os.environ["PATH"], "REQUEST_METHOD": method}
 
         launch = ["qemu-arm", self.folder / "launch", self.folder / "pc-public", self.launch_folder]
 
