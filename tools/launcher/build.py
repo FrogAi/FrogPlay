@@ -1,5 +1,4 @@
-# Builds the launcher's programs, and gives other crates the same build, with cargo, in the folder CARGO_TARGET_DIR
-# names, or else in the crate's own
+# Builds the launcher's programs with cargo, in the folder CARGO_TARGET_DIR names, or else in the crate's own
 import os
 import subprocess
 
@@ -14,18 +13,18 @@ CRATE = Path(__file__).parent
 DONGLE = "armv7-unknown-linux-musleabihf"
 
 
-def cargo(crate, *arguments):
+def cargo(*arguments):
     environment = os.environ | {"RUSTFLAGS": f"--remap-path-prefix={CARGO_HOME}=/cargo"}
     subprocess.run(
-        ["cargo", "build", "--locked", "--quiet", "--release", *arguments], check=True, cwd=crate, env=environment)
+        ["cargo", "build", "--locked", "--quiet", "--release", *arguments], check=True, cwd=CRATE, env=environment)
 
-    return crate / os.environ.get("CARGO_TARGET_DIR", "target")
+    return CRATE / os.environ.get("CARGO_TARGET_DIR", "target")
 
 
 def launcher():
-    return (cargo(CRATE, "--bin", "launch", "--target", DONGLE) / DONGLE / "release/launch").read_bytes()
+    return (cargo("--bin", "launch", "--target", DONGLE) / DONGLE / "release/launch").read_bytes()
 
 
 def tools():
     # The folder with key and sign, for this PC
-    return cargo(CRATE, "--bin", "key", "--bin", "sign") / "release"
+    return cargo("--bin", "key", "--bin", "sign") / "release"

@@ -1,6 +1,6 @@
 # The launcher
 
-A page on the dongle's own web server that runs a program the PC sends, but only one signed with a key the PC keeps. It lets the PC run the recorder and other checks beside Ottocast's software, from the dongle's memory, without writing the flash each time. It goes into the customer slot once, with the recovery helper, and an unplug ends everything it started.
+A page on the dongle's own web server that runs a program the PC sends, but only one signed with a key the PC keeps. It lets the PC run checks beside Ottocast's software, from the dongle's memory, without writing the flash each time. It goes into the customer slot once, with the recovery helper, and an unplug ends everything it started.
 
 ## On the dongle
 
@@ -30,7 +30,7 @@ Anyone on the dongle's Wi-Fi can ask for a nonce, which throws away the one befo
 
 ## On the PC
 
-The functions in `tools/launcher/build.py` build the three programs, with no folder of this PC in them: `launcher()` gives the launcher, and `tools()` the folder that holds `key` and `sign`. `cargo()` gives other crates of ours the same build, as `dongle/recorder/build.py` does for the recorder.
+The functions in `tools/launcher/build.py` build the three programs, with no folder of this PC in them: `launcher()` gives the launcher, and `tools()` the folder that holds `key` and `sign`.
 
 - `key PRIVATE PUBLIC` makes a key: 32 random bytes in `PRIVATE`, readable by its owner only, and its public half in `PUBLIC`. It refuses to replace a file. The private key stays outside every repository.
 - `sign PRIVATE NONCE` reads a program on its input and writes the body to send for it, given the nonce in hex as the page answered it.

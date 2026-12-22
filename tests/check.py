@@ -41,8 +41,6 @@ GROUPS = {
     "the iPhone": "iphone_*.py",
 }
 PASSED = "passed.txt"
-# The programs the tests build for the dongle
-PROGRAMS = ["launch", "recorder"]
 QEMU = "11.2.0"
 
 if __name__ == "__main__":
@@ -53,7 +51,7 @@ if __name__ == "__main__":
             sys.exit(f"{emulator} has to be version {QEMU}")
 
     build = Path(sys.argv[1]).resolve()
-    # Where the tests have cargo build the launcher and the recorder. An older build there could pass for this one
+    # Where the tests have cargo build the launcher. An older build there could pass for this one
     cargo = build / "cargo"
     os.environ["CARGO_TARGET_DIR"] = str(cargo)
     if cargo.exists():
@@ -93,7 +91,7 @@ if __name__ == "__main__":
             sys.exit(f"Tests that need {needs} failed or didn't run")
 
     # The recovery mark's driver, which tools/first_access builds, isn't among them
-    built = [linux, *(cargo / launcher.DONGLE / "release" / name for name in PROGRAMS)]
+    built = [linux, cargo / launcher.DONGLE / "release/launch"]
     (build / PASSED).write_text(
         "".join(f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n" for file in built))
     print(f"Every test passed. The programs they passed on are in {build / PASSED}")
