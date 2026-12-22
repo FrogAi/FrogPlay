@@ -1,0 +1,7 @@
+# What the Linux of test_drivers.py and test_swap.py needs on top of the dongle's. DEBUG_FS shows its clocks and pins.
+# The others make gadgets from files, one that answers, and pretend ports
+CONFIG_CONFIGFS_FS=y
+CONFIG_DEBUG_FS=y
+CONFIG_USB_CONFIGFS=y
+CONFIG_USB_CONFIGFS_F_LB_SS=y
+CONFIG_USB_DUMMY_HCD=y

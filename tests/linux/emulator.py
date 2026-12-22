@@ -1,146 +1,115 @@
+# Starts our Linux in QEMU, which has no V831. Its Orange Pi PC, with an Allwinner H3, has the same processor, watchdog,
+# interrupt controller and serial ports, so the start only needs its registers moved
 import re
 import struct
 import subprocess
 import tempfile
 
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import NamedTuple
+from types import SimpleNamespace
 
+from tools.launcher import build
 from tools.recovery import memory
 
-# The dongle's memory, in the emulator too
-MEMORY = 0x40000000
-# Where the blocks that aren't in SHARED become plain memory, above the dongle's 64 MB
-MOVED = 0x60000000
-# Every register the code in front of Linux uses, as its own literals name them
-CLOCKS = 0x03001000
-RECOVERY_MARK = 0x5AA5A55A
-RECOVERY_REGISTER = 0x07000108
-WATCHDOG = 0x030090B0
-# Seconds. A memory test runs 30 after Linux's first one or two, and the watchdog restarts the chip 16 after its last
-# feed
-RUN = 60
-# What clocks.S starts the two main clocks with, and the bit that says they're steady. Plain memory never sets it
-STARTED_CLOCKS = [0x88003100, 0x8A002100]
-STEADY = 1 << 28
-
-# Where QEMU's Orange Pi PC has the blocks it shares with the V831, from the H3 datasheet 1.2, chapter 4.1
-SHARED = {
+# The V831's clocks, pins, USB port and clock chip, whose registers the tests read after a start
+BLOCKS = [0x03001000, 0x0300B000, 0x05100000, 0x07000000]
+# The V831's watchdog, interrupt controller and console, and where the H3 has them (H3 datasheet 1.2, chapter 4.1)
+MOVED = {
     0x030090A0: 0x01C20CA0,
     0x03021000: 0x01C81000,
     0x03022000: 0x01C82000,
-    0x03024000: 0x01C84000,
-    0x03026000: 0x01C86000,
     0x05000000: 0x01C28000,
 }
+# How much higher every other block goes, to become plain memory in the 1 GB that the Orange Pi PC has from RAM on
+PLAIN = 0x60000000
+RAM = 0x40000000
+# The emulator lays a block of its own over the first 4 KiB of RAM (allwinner-h3-dramc.row-mirror in its `info mtree`)
+START = 0x40001000
+# Seconds a start gets. The longest is a memory test of 30, and the watchdog's 16 behind it
+LIMIT = 60
 
 
-class Start(NamedTuple):
-    recovery: bool
-    restarted: bool
+def moved(linux):
+    start_code, zimage, description = memory.split(linux)
 
-    clocks: bytes
-    console: str
-    kept_log: bytes
-    watchdog: str
+    text = subprocess.run(
+        ["dtc", "-I", "dtb", "-O", "dts", "-q"], check=True, input=description, stdout=subprocess.PIPE).stdout.decode()
+    text = re.sub(r"(0x\w+) (0x\w+)", moved_block, text)
+    # Without it Linux reads how fast the emulator's timer runs
+    text = re.sub(r"(\ttimer \{[^}]*)clock-frequency = <\w+>;", r"\1", text)
+    description = subprocess.run(
+        ["dtc", "-O", "dtb", "-q"], check=True, input=text.encode(), stdout=subprocess.PIPE).stdout
 
-
-def build_programs(program, folder):
-    def run(*command):
-        subprocess.run(command, check=True, cwd=folder)
-
-    for name in ["dev", "proc", "sys"]:
-        (folder / "programs" / name).mkdir(parents=True)
-    run("mknod", "programs/dev/console", "c", "5", "1")
-    # From the project's folder, where the tests run, so it's the Rust in rust-toolchain.toml
-    subprocess.run(["rustc", "--edition=2024", "--target=armv7-unknown-linux-musleabihf", "-C", "linker=rust-lld", "-C",
-                    "strip=symbols", "-o", folder / "programs/init", program], check=True)
-    run("sh", "-c", "cd programs && find . | cpio --create --format=newc --quiet > ../programs.cpio")
-
-    return (folder / "programs.cpio").read_bytes()
+    return replaced(start_code, {0x030090B0: 0x01C20CB0, 0x07000108: 0x67000108}) + zimage + description
 
 
-def move_code(code):
-    for value in STARTED_CLOCKS:
-        code = code.replace(struct.pack("<I", value), struct.pack("<I", value | STEADY))
-    for register in [CLOCKS, RECOVERY_REGISTER, WATCHDOG]:
-        code = code.replace(struct.pack("<I", register), struct.pack("<I", moved(register)))
+def moved_block(pair):
+    address = int(pair[1], 16)
+    if 0x03000000 <= address < 0x08000000:
+        address = MOVED.get(address, address + PLAIN)
+
+    return f"{address:#x} {pair[2]}"
+
+
+def programs(linux, source):
+    # As the first program of a Linux, in the archive that Linux unpacks. Its own tool for that is built beside it
+    with tempfile.TemporaryDirectory() as folder:
+        program = Path(folder) / "init"
+        # Stripped it's 0.4 MB and not 5, and it stays in the memory that the memory test needs
+        subprocess.run([
+            "rustc", "-C", "linker=rust-lld", "-C", "strip=symbols", "-O", "--edition=2024",
+            f"--target={build.DONGLE}", "-o", program, Path(__file__).parent / source], check=True)
+
+        entries = "\n".join([
+            "dir /dev 755 0 0", "dir /proc 755 0 0", "dir /sys 755 0 0", f"file /init {program} 755 0 0",
+            "nod /dev/console 600 0 0 c 5 1"])
+        tool = next(linux.parent.glob("linux-*/usr/gen_init_cpio"))
+
+        return subprocess.run([tool, "-"], check=True, input=entries.encode(), stdout=subprocess.PIPE).stdout
+
+
+def replaced(code, numbers):
+    for old, new in numbers.items():
+        code = code.replace(struct.pack("<I", old), struct.pack("<I", new))
 
     return code
 
 
-def move_registers(match):
-    values = [int(value, 16) for value in match[1].split()]
-    if 0x03000000 <= values[0] < 0x08000000:
-        values[::2] = map(moved, values[::2])
+def start(linux, first_programs=b"", arguments=""):
+    if first_programs:
+        linux = memory.prepared(linux, first_programs, arguments)
 
-    return f"reg = <{' '.join(map(hex, values))}>;"
-
-
-def moved(register):
-    for start, place in SHARED.items():
-        if 0 <= register - start < 0x20:
-            return place + register - start
-
-    return register + MOVED
-
-
-def start(linux, program=None, arguments=""):
     with tempfile.TemporaryDirectory() as folder:
-        return start_in(Path(folder), linux, program, arguments)
+        # The clock program waits until both PLLs say they're steady, with bit 28, and plain memory never does
+        clocks = replaced(memory.build_clocks(Path(folder)), {
+            0x03001000: 0x63001000,
+            0x88003100: 0x88003100 | 1 << 28,
+            0x8A002100: 0x8A002100 | 1 << 28,
+        })
 
+        ram = Path(folder) / "ram"
+        with ram.open("wb") as file:
+            file.truncate(1 << 30)
+            for address, data in [
+                (START, clocks), (memory.LINUX, moved(linux)), (memory.PROGRAMS, first_programs)]:
+                file.seek(address - RAM)
+                file.write(data)
 
-def start_all(*cases):
-    with ThreadPoolExecutor() as pool:
-        return list(pool.map(lambda case: start(*case), cases))
+        emulator = subprocess.run([
+            "timeout", str(LIMIT), "qemu-system-arm", "-M", "orangepi-pc,memory-backend=ram", "-device",
+            f"loader,addr={START:#x},cpu-num=0", "-display", "none", "-no-reboot", "-object",
+            f"memory-backend-file,id=ram,mem-path={ram},share=on,size=1G", "-serial", "stdio", "-trace",
+            "allwinner_wdt_update_timer"], capture_output=True, stdin=subprocess.DEVNULL, text=True)
 
+        registers = {}
+        with ram.open("rb") as file:
+            for block in BLOCKS:
+                file.seek(block + PLAIN - RAM)
+                registers |= {block + 4 * place: value for place, (value,) in enumerate(
+                    struct.iter_unpack("<I", file.read(0x1000)))}
 
-def start_in(folder, linux, program, arguments):
-    def run(*command, **options):
-        return subprocess.run(command, check=True, cwd=folder, **options).stdout
+            file.seek(memory.LOG - RAM)
+            kept = file.read(memory.LOG_SIZE)
 
-    # With no-reboot, it ends when the watchdog restarts the chip
-    emulator = ["qemu-system-arm", "-M", "orangepi-pc,memory-backend=memory", "-display", "none", "-m", "1G",
-                "-monitor", "none", "-no-reboot", "-object",
-                "memory-backend-file,id=memory,mem-path=memory,share=on,size=1G", "-serial", "file:console",
-                "-device", f"loader,addr={MEMORY:#x},cpu-num=0,file=clocks.bin,force-raw=on",
-                "-device", f"loader,addr={memory.LINUX:#x},file=linux.bin,force-raw=on",
-                "-trace", "allwinner_wdt_update_timer", "-D", "watchdog"]
-
-    if program:
-        started = memory.prepared(linux, build_programs(program, folder), arguments)
-        emulator += ["-device", f"loader,addr={memory.PROGRAMS:#x},file=programs.cpio,force-raw=on"]
-    else:
-        started = linux
-
-    start_code, zimage, description = memory.split(started)
-
-    description = run("dtc", "-q", "-I", "dtb", "-O", "dts", input=description, stdout=subprocess.PIPE).decode()
-    description = re.sub(r"reg = <([^>]*)>;", move_registers, description)
-    # The console's interrupt is 49 on the V831 and 0 on the H3
-    description = re.sub(r"(serial@5000000 \{.*?interrupts = <0x00 )0x31", r"\g<1>0x00", description, flags=re.DOTALL)
-    # QEMU's timer doesn't run at the chip's 24 MHz, and Linux reads its own rate from the processor when the
-    # description gives none. Seen 2026-12-20: with 24 MHz, Linux's clock ran about 2.5 times too fast
-    description = re.sub(r"(timer \{[^}]*?)clock-frequency = <\w+>;", r"\g<1>", description)
-    run("dtc", "-q", "-O", "dtb", "-o", "moved.dtb", input=description.encode())
-    (folder / "clocks.bin").write_bytes(move_code(memory.build_clocks(folder)))
-    (folder / "linux.bin").write_bytes(move_code(start_code) + zimage + (folder / "moved.dtb").read_bytes())
-
-    try:
-        run(*emulator, timeout=RUN)
-        restarted = True
-    except subprocess.TimeoutExpired:
-        restarted = False
-
-    console = (folder / "console").read_text(errors="replace")
-    watchdog = (folder / "watchdog").read_text()
-    with (folder / "memory").open("rb") as file:
-        file.seek(moved(CLOCKS) - MEMORY)
-        clocks = file.read(0x1000)
-        file.seek(memory.LOG - MEMORY)
-        kept_log = file.read(memory.LOG_SIZE)
-        file.seek(moved(RECOVERY_REGISTER) - MEMORY)
-        recovery = file.read(4) == struct.pack("<I", RECOVERY_MARK)
-
-    return Start(recovery, restarted, clocks, console, kept_log, watchdog)
+        return SimpleNamespace(
+            console=emulator.stdout, end=emulator.returncode, kept=kept, registers=registers, watchdog=emulator.stderr)

@@ -1,46 +1,45 @@
-#!/bin/bash
-# Builds the dongle's Linux in the folder it's given: start.S, then zImage, then the hardware description.
-# A file of options to add, such as a test's, can follow the folder
+#!/bin/sh
+# Builds linux.bin, our Linux for the dongle, in a folder that exists: linux/build.sh <folder> [<options file>...]
 set -eu
-
-# From kernel.org's signed list, https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc
-CHECKSUM=c69bc4aeda5eb41d8b150b2a019b9fdddffb6286c772ff6631a88c1f42c93a04
-DESCRIPTION=allwinner/sun8i-v831-ottocast-u2-air.dtb
-FOLDER=$(realpath "$1")
-OURS=$(realpath "$(dirname "$0")")
-VERSION=6.18.69
 
 export ARCH=arm
 export CROSS_COMPILE=arm-linux-gnueabihf-
-export KCONFIG_ALLCONFIG=$FOLDER/linux-$VERSION.config
-
-# Linux writes these into itself, so the same source and compiler always give the same file, with nothing of the PC's
+# Linux writes these into itself, where this PC's would go otherwise. A time without a zone changes with the PC's
 export KBUILD_BUILD_HOST=carplay-dongle
-export KBUILD_BUILD_TIMESTAMP=2026-12-19
+export KBUILD_BUILD_TIMESTAMP="2026-12-19 UTC"
 export KBUILD_BUILD_USER=FrogAi
 
-cat "$OURS/config" "${@:2}" > "$KCONFIG_ALLCONFIG"
+here=$(dirname "$0")
+folder=$1
+shift
 
-cd "$FOLDER"
-[ -f linux-$VERSION.tar.xz ] || curl -fO --remove-on-error https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$VERSION.tar.xz
-echo "$CHECKSUM linux-$VERSION.tar.xz" | sha256sum -c
+description=allwinner/sun8i-v831-ottocast-u2-air.dtb
+source=$folder/linux-6.18.69
+archive=$source.tar.xz
 
-rm -rf linux-$VERSION linux.bin
-tar -xf linux-$VERSION.tar.xz
-cd linux-$VERSION
+# The newest long-term version on 2026-12-19. Its checksum is from kernel.org's signed list, sha256sums.asc
+if [ ! -e "$archive" ] && ! curl --fail --output "$archive" --show-error --silent \
+	https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.69.tar.xz; then
+	rm -f "$archive"
+	exit 1
+fi
+echo "c69bc4aeda5eb41d8b150b2a019b9fdddffb6286c772ff6631a88c1f42c93a04  $archive" | sha256sum --check --quiet
 
-cp -r "$OURS"/new/* .
-patch -p1 < "$OURS/changes.patch"
+rm -rf "$folder/linux.bin" "$source"
+tar --directory="$folder" --extract --file="$archive"
+cp -r "$here/source/." "$source"
+patch --directory="$source" --quiet --strip=1 < "$here/changes.patch"
 
-make -s allnoconfig
-# An option that needs another one is left out without a word
-if grep "^CONFIG" "$KCONFIG_ALLCONFIG" | grep -vxFf .config; then
-    echo "These options aren't set"
-    exit 1
+cat "$here/options" "$@" > "$source/asked"
+make --directory="$source" --silent KCONFIG_ALLCONFIG=asked allnoconfig
+# Linux leaves an option out without a word when it needs another one, or doesn't exist
+if grep --invert-match "^#" "$source/asked" |
+	grep --file="$source/.config" --fixed-strings --invert-match --line-regexp >&2; then
+	echo "These options aren't set" >&2
+	exit 1
 fi
 
-make -j4 -s zImage $DESCRIPTION
-
-${CROSS_COMPILE}gcc -c -o start.o "$OURS/start.S"
-${CROSS_COMPILE}objcopy -O binary start.o start.bin
-cat start.bin arch/arm/boot/zImage arch/arm/boot/dts/$DESCRIPTION > ../linux.bin
+make --directory="$source" --jobs=4 --silent "$description" zImage
+"${CROSS_COMPILE}gcc" -c -o "$source/start.o" "$here/start.S"
+"${CROSS_COMPILE}objcopy" -O binary "$source/start.o" "$source/start.bin"
+cat "$source/start.bin" "$source/arch/arm/boot/zImage" "$source/arch/arm/boot/dts/$description" > "$folder/linux.bin"

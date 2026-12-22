@@ -1,19 +1,18 @@
 import os
 import re
 import struct
+import subprocess
+import tempfile
 import unittest
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tests.linux import emulator
 from tools.recovery import memory
 
-# An ARM instruction that jumps to itself
-HANG = 0xEAFFFFFE
-
-# What each of the dongle's blocks has to be taken by, under its address in the emulator. Plain memory answers nothing,
-# so this can't show the flash, the radio or the USB host ports, or that a clock, an interrupt or a pin is the right one
-DRIVERS = {
+# Which driver takes each block that the emulator can show, as Linux names both
+BOUND = {
     "1c20ca0.watchdog": "sunxi-wdt",
     "1c28000.serial": "dw-apb-uart",
     "41998000.ramoops": "ramoops",
@@ -29,99 +28,124 @@ DRIVERS = {
     "leds": "leds-gpio",
     "pwrseq": "pwrseq_simple",
 }
-PROGRAM = Path(__file__).parent / "init.rs"
+# QEMU ends with 0 when the watchdog restarts the chip, and timeout with 124 when it still runs. Behind that is the mark
+# that Ottocast's first startup stage looks for
+IN_RECOVERY = (0, 0x5AA5A55A)
+RUNNING = (124, 0)
 
 
-def hang_at_once(linux):
-    start_code, zimage, description = memory.split(linux)
+class FirstProgramTest(unittest.TestCase):
+    def test_counts_wrong_memory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tests = Path(folder) / "tests"
+            subprocess.run(["rustc", "--edition=2024", "--test", "-o", tests,
+                            Path(__file__).parent / "first_program.rs"], check=True)
 
-    return start_code + struct.pack("<I", HANG) + zimage[4:] + description
+            subprocess.run([tests, "--quiet"], check=True)
 
 
-@unittest.skipUnless("DONGLE_LINUX" in os.environ, "DONGLE_LINUX has to name the linux.bin that linux/build.sh made")
+@unittest.skipUnless("DONGLE_LINUX" in os.environ, "DONGLE_LINUX has to name our linux.bin")
 class StartTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        linux = Path(os.environ["DONGLE_LINUX"]).read_bytes()
+        file = Path(os.environ["DONGLE_LINUX"])
 
-        # Without a first program, Linux panics. The memory test outlasts the 24 s the watchdog gives a program that has
-        # just opened it, so it has to feed it, and without its seconds the first program fails. That's 16, and 8 more
-        # from the one ping Linux sends by itself after the opening (watchdog_start in Linux 6.18's watchdog_dev.c)
-        cls.crashed, cls.early, cls.healthy, cls.late, cls.middle, cls.tested = emulator.start_all(
-            (linux, PROGRAM, "memory-test"), (hang_at_once(linux), PROGRAM), (linux, PROGRAM), (linux, PROGRAM, "hang"),
-            (linux,), (linux, PROGRAM, "memory-test 30"))
+        first_programs = emulator.programs(file, "first_program.rs")
+        linux = file.read_bytes()
+        start_code, zimage, description = memory.split(linux)
 
-    def test_clocks_are_sped_up_before_linux(self):
-        def value(register):
-            return struct.unpack_from("<I", self.early.clocks, register)[0]
+        # Without a driver for the watchdog the first program ends, and the first instruction of the stuck one jumps to
+        # itself
+        starts = {
+            "alone": [linux],
+            "crash": [linux.replace(b"sun6i-a31-wdt", b"no-driver-wdt"), first_programs],
+            "hang": [linux, first_programs, "hang"],
+            "healthy": [linux, first_programs],
+            "memory test": [linux, first_programs, "memory-test 30"],
+            "stuck": [start_code + struct.pack("<I", 0xEAFFFFFE) + zimage[4:] + description],
+        }
+        with ThreadPoolExecutor() as pool:
+            running = {name: pool.submit(emulator.start, *given) for name, given in starts.items()}
+        cls.starts = {name: start.result() for name, start in running.items()}
 
-        # The formulas are from the V831 datasheet 1.0, chapter 3.3.5. A source of 3 is the sped-up clock
-        buses = [value(register) for register in [0x510, 0x51C, 0x520]]
-        fast = 24 * ((value(0x020) >> 8 & 0xFF) + 1) / 2
-        processor = 24 * ((value(0x000) >> 8 & 0xFF) + 1)
+    def test_clocks_before_linux(self):
+        # The stuck one's, since Linux turns some of them on itself. test_drivers.py has the speeds
+        registers = self.starts["stuck"].registers
 
-        self.assertEqual([bus >> 24 for bus in [value(0x500), *buses]], [3, 3, 3, 3])
-        self.assertEqual([fast / (bus % 4 + 1) / 2 ** (bus >> 8 & 3) for bus in buses], [200, 200, 100])
-        self.assertEqual([processor, processor / (value(0x500) % 4 + 1)], [816, 272])
-        # Spread spectrum, which would shift the second clock
-        self.assertFalse(value(0x020) & 1 << 24)
-        # Without these bits a clock never says it's steady. That the code waits for it, and does its steps in the right
-        # order, shows only on the chip
-        self.assertTrue(value(0x000) & value(0x020) & 1 << 29)
-        # The range Ottocast's first startup stage picks
-        self.assertEqual(value(0x400) >> 28 & 7, 1)
+        # The processor's bus gets a third of its 816 MHz, 272
+        self.assertEqual(registers[0x03001500] & 3, 2)
+        # Both PLLs say when they're steady, the second has no spread spectrum, and the first has Ottocast's range
+        self.assertEqual((registers[0x03001000] >> 29 & 1, registers[0x03001020] >> 29 & 1), (1, 1))
+        self.assertEqual((registers[0x03001020] >> 24 & 1, registers[0x03001400] >> 28 & 7), (0, 1))
 
-    def test_crash_of_the_first_program_is_kept(self):
-        self.assertIn(b"panicked", memory.in_order(self.crashed.kept_log))
+    def test_crashed_program(self):
+        start = self.starts["crash"]
 
-    def test_early_hang_ends_in_recovery(self):
-        self.assertEqual(self.early.console, "")
-        self.assertTrue(self.early.restarted)
-        self.assertTrue(self.early.recovery)
+        self.assertIn("panicked", log(start))
+        self.assertEqual(ending(start), IN_RECOVERY)
 
-    def test_every_block_gets_its_driver(self):
-        # In the kept log, which on the dongle is the only one that can be read
-        bound = dict(re.findall(r"bound (\S+) (\S+)", memory.in_order(self.healthy.kept_log).decode()))
+    def test_every_block_has_its_driver(self):
+        found = re.findall(r"^bound (\S+) (\S+)$", log(self.starts["hang"]), re.MULTILINE)
 
-        self.assertEqual(bound | DRIVERS, bound, self.healthy.console)
+        self.assertLessEqual(BOUND.items(), dict(found).items())
 
-    def test_every_clock_asked_for_exists(self):
-        # A driver that asks for a clock its provider lacks is told there's none, and only this line says so
-        self.assertNotIn(b"invalid index", memory.in_order(self.healthy.kept_log))
+    def test_every_clock_exists(self):
+        self.assertNotIn("invalid index", log(self.starts["hang"]))
 
-    def test_healthy_start_keeps_running(self):
-        self.assertFalse(self.healthy.restarted, self.healthy.console)
-        self.assertFalse(self.healthy.recovery)
+    def test_healthy_start(self):
+        start = self.starts["healthy"]
 
-    def test_late_hang_ends_in_recovery(self):
-        self.assertIn(b"bound leds", memory.in_order(self.late.kept_log))
-        self.assertNotIn(b"Kernel panic", memory.in_order(self.late.kept_log))
-        self.assertTrue(self.late.restarted)
-        self.assertTrue(self.late.recovery)
+        self.assertEqual(ending(start), RUNNING)
 
-    def test_log_of_a_hang_is_kept(self):
-        self.assertRegex(memory.in_order(self.middle.kept_log), rb"(?s)^Booting Linux.*Kernel panic")
+    def test_late_hang(self):
+        start = self.starts["hang"]
 
-    def test_memory_test_finds_nothing_and_ends_in_recovery(self):
-        self.assertRegex(memory.in_order(self.tested.kept_log), rb"memory test: [1-9]\d* rounds over 48 MB, 0 errors")
-        self.assertTrue(self.tested.restarted)
-        self.assertTrue(self.tested.recovery)
+        self.assertNotIn("panic", log(start))
+        self.assertEqual(ending(start), IN_RECOVERY)
 
-    def test_memory_size_is_kept(self):
-        self.assertRegex(memory.in_order(self.healthy.kept_log), rb"MemTotal: +[1-9]\d* kB")
+    def test_linux_that_never_runs(self):
+        start = self.starts["stuck"]
 
-    def test_middle_hang_ends_in_recovery(self):
-        self.assertIn("Kernel panic", self.middle.console)
-        self.assertTrue(self.middle.restarted)
-        self.assertTrue(self.middle.recovery)
+        self.assertEqual(start.console, "")
+        # 16 seconds
+        self.assertIn("count 11", start.watchdog)
+        self.assertEqual(ending(start), IN_RECOVERY)
 
-    def test_start_has_the_whole_16_seconds(self):
-        # What stands for 16 seconds, from Linux's drivers/watchdog/sunxi_wdt.c
-        self.assertIn("count 11\n", self.early.watchdog)
+    def test_memory_size(self):
+        self.assertRegex(log(self.starts["hang"]), r"(?m)^MemTotal: +\d+ kB$")
+
+    def test_memory_test(self):
+        start = self.starts["memory test"]
+
+        self.assertRegex(log(start), r"(?m)^memory test: [1-9]\d* rounds over 48 MB, 0 errors$")
+        self.assertEqual(ending(start), IN_RECOVERY)
+
+    def test_no_first_program(self):
+        start = self.starts["alone"]
+
+        self.assertIn("Kernel panic", start.console)
+        self.assertRegex(log(start), r"(?s)\ABooting Linux.*Kernel panic")
+        self.assertEqual(ending(start), IN_RECOVERY)
+
+    def test_radio_clock(self):
+        # Linux switches off a clock that nothing uses, and this one is off at bit 31
+        self.assertEqual(self.starts["hang"].registers[0x07000160], 1 << 31)
 
     def test_usb_port_starts_as_a_device(self):
-        self.assertIn("bound 65100400.phy", self.healthy.console)
-        self.assertNotIn("Changing dr_mode", self.healthy.console)
+        start = self.starts["hang"]
+
+        # The PHY tells the port which it is: 3 for a device, and 2 for a host
+        self.assertEqual(start.registers[0x05100400] >> 14 & 3, 3)
+        # And it can become one
+        self.assertIn("MUSB HDRC host driver", log(start))
+
+
+def ending(start):
+    return start.end, start.registers[0x07000108]
+
+
+def log(start):
+    return memory.in_order(start.kept).decode()
 
 
 if __name__ == "__main__":

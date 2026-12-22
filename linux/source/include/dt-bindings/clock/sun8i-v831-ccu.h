@@ -8,8 +8,8 @@
 
 #define CLK_CPUX		0
 #define CLK_APB1		1
-#define CLK_MBUS_DMA		2
-#define CLK_BUS_DMA		3
+#define CLK_BUS_DMA		2
+#define CLK_MBUS_DMA		3
 #define CLK_MMC1		4
 #define CLK_BUS_MMC1		5
 #define CLK_BUS_UART0		6

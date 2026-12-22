@@ -1,6 +1,8 @@
+Builds the dongle's hardware description. It can go once Linux knows the V831 itself.
+
 --- a/arch/arm/boot/dts/allwinner/Makefile
 +++ b/arch/arm/boot/dts/allwinner/Makefile
-@@ -269,7 +269,8 @@ dtb-$(CONFIG_MACH_SUN8I) += \
+@@ -269,7 +269,8 @@
  	sun8i-v3s-licheepi-zero.dtb \
  	sun8i-v3s-licheepi-zero-dock.dtb \
  	sun8i-v3s-netcube-kumquat.dtb \
@@ -10,19 +12,12 @@
  sun8i-h2-plus-orangepi-zero-interface-board-dtbs += \
  	sun8i-h2-plus-orangepi-zero.dtb sun8i-orangepi-zero-interface-board.dtbo
  sun8i-h3-orangepi-zero-plus2-interface-board-dtbs += \
---- a/arch/arm/mach-sunxi/sunxi.c
-+++ b/arch/arm/mach-sunxi/sunxi.c
-@@ -66,6 +66,7 @@ static const char * const sun8i_board_dt_compat[] = {
- 	"allwinner,sun8i-r40",
- 	"allwinner,sun8i-v3",
- 	"allwinner,sun8i-v3s",
-+	"allwinner,sun8i-v831",
- 	NULL,
- };
- 
+
+Builds the V831's clock driver. It can go once Linux knows the V831 itself.
+
 --- a/drivers/clk/sunxi-ng/Kconfig
 +++ b/drivers/clk/sunxi-ng/Kconfig
-@@ -113,6 +113,9 @@ config SUN8I_V3S_CCU
+@@ -113,6 +113,9 @@
  	default ARCH_SUNXI
  	depends on MACH_SUN8I || COMPILE_TEST
  
@@ -34,7 +29,7 @@
  	default ARCH_SUNXI
 --- a/drivers/clk/sunxi-ng/Makefile
 +++ b/drivers/clk/sunxi-ng/Makefile
-@@ -46,6 +46,7 @@ obj-$(CONFIG_SUN8I_A83T_CCU)	+= sun8i-a83t-ccu.o
+@@ -46,6 +46,7 @@
  obj-$(CONFIG_SUN8I_H3_CCU)	+= sun8i-h3-ccu.o
  obj-$(CONFIG_SUN8I_R40_CCU)	+= sun8i-r40-ccu.o
  obj-$(CONFIG_SUN8I_V3S_CCU)	+= sun8i-v3s-ccu.o
@@ -42,7 +37,7 @@
  obj-$(CONFIG_SUN8I_DE2_CCU)	+= sun8i-de2-ccu.o
  obj-$(CONFIG_SUN8I_R_CCU)	+= sun8i-r-ccu.o
  obj-$(CONFIG_SUN9I_A80_CCU)	+= sun9i-a80-ccu.o
-@@ -74,6 +75,7 @@ sun8i-a83t-ccu-y		+= ccu-sun8i-a83t.o
+@@ -74,6 +75,7 @@
  sun8i-h3-ccu-y			+= ccu-sun8i-h3.o
  sun8i-r40-ccu-y			+= ccu-sun8i-r40.o
  sun8i-v3s-ccu-y			+= ccu-sun8i-v3s.o
@@ -50,9 +45,12 @@
  sun8i-de2-ccu-y			+= ccu-sun8i-de2.o
  sun8i-r-ccu-y			+= ccu-sun8i-r.o
  sun9i-a80-ccu-y			+= ccu-sun9i-a80.o
+
+Builds the V831's pin driver. It can go once Linux knows the V831 itself.
+
 --- a/drivers/pinctrl/sunxi/Kconfig
 +++ b/drivers/pinctrl/sunxi/Kconfig
-@@ -71,6 +71,10 @@ config PINCTRL_SUN8I_V3S
+@@ -71,6 +71,10 @@
  	default MACH_SUN8I
  	select PINCTRL_SUNXI
  
@@ -65,7 +63,7 @@
  	default MACH_SUN9I
 --- a/drivers/pinctrl/sunxi/Makefile
 +++ b/drivers/pinctrl/sunxi/Makefile
-@@ -21,6 +21,7 @@ obj-$(CONFIG_PINCTRL_SUN8I_A83T_R)	+= pinctrl-sun8i-a83t-r.o
+@@ -21,6 +21,7 @@
  obj-$(CONFIG_PINCTRL_SUN8I_H3)		+= pinctrl-sun8i-h3.o
  obj-$(CONFIG_PINCTRL_SUN8I_H3_R)	+= pinctrl-sun8i-h3-r.o
  obj-$(CONFIG_PINCTRL_SUN8I_V3S)		+= pinctrl-sun8i-v3s.o
@@ -73,32 +71,40 @@
  obj-$(CONFIG_PINCTRL_SUN20I_D1)		+= pinctrl-sun20i-d1.o
  obj-$(CONFIG_PINCTRL_SUN50I_H5)		+= pinctrl-sun50i-h5.o
  obj-$(CONFIG_PINCTRL_SUN50I_H6)		+= pinctrl-sun50i-h6.o
+
+Gives the first port that has pins the first interrupt. The V831 has none in PA and PB, so PC's pins got PD's
+interrupt. Linux 7.4 fixes it (c91d61f68440), and this goes with the move to it.
+
 --- a/drivers/pinctrl/sunxi/pinctrl-sunxi-dt.c
 +++ b/drivers/pinctrl/sunxi/pinctrl-sunxi-dt.c
-@@ -209,7 +209,8 @@ static int prepare_function_table(struct device *dev, struct device_node *pnode,
+@@ -209,7 +209,7 @@
  	 * The extra functions will be filled in later.
  	 */
  	irq_bank = 0;
 -	last_bank = 0;
-+	/* The V831's interrupt banks count from its first port, which is PC */
 +	last_bank = (pins[0].pin.number - pin_base) / PINS_PER_BANK;
  	for (i = 0; i < npins; i++) {
  		struct sunxi_desc_pin *pin = &pins[i];
  		int bank = (pin->pin.number - pin_base) / PINS_PER_BANK;
+
+Knows the V831's clock chip, from chapter 3.13 of the V833/V831 datasheet 1.0. It has the H6's clocks and counts days as
+the H616 does. Its fourth clock lets the 24 MHz oscillator out to other chips, for the U2-Air's radio, and was only
+read about, never tried. It can go once Linux knows the V831 itself.
+
 --- a/drivers/rtc/rtc-sun6i.c
 +++ b/drivers/rtc/rtc-sun6i.c
-@@ -70,6 +70,10 @@
+@@ -69,6 +69,10 @@
+ 
  #define SUN6I_LOSC_OUT_GATING			0x0060
  #define SUN6I_LOSC_OUT_GATING_EN_OFFSET		0
- 
-+/* DCXO control (V831) */
-+#define SUN6I_DCXO_CTRL				0x0160
-+#define SUN6I_DCXO_CTRL_FANOUT_DIS_OFFSET	31
 +
++/* The 24 MHz oscillator's way out to other chips (V831) */
++#define SUN8I_V831_DCXO_CTRL			0x0160
++#define SUN8I_V831_DCXO_CTRL_OUT_DIS_OFFSET	31
+ 
  /* General-purpose data */
  #define SUN6I_GP_DATA				0x0100
- #define SUN6I_GP_DATA_SIZE			0x20
-@@ -137,6 +141,7 @@ struct sun6i_rtc_clk_data {
+@@ -137,6 +141,7 @@
  	unsigned int has_out_clk : 1;
  	unsigned int has_losc_en : 1;
  	unsigned int has_auto_swt : 1;
@@ -106,56 +112,60 @@
  };
  
  #define RTC_LINEAR_DAY	BIT(0)
-@@ -230,7 +235,9 @@ static void __init sun6i_rtc_clk_init(struct device_node *node,
+@@ -223,6 +228,7 @@
+ 				      const struct sun6i_rtc_clk_data *data)
+ {
+ 	struct clk_hw_onecell_data *clk_data;
++	struct clk_hw *dcxo_out;
+ 	struct sun6i_rtc_dev *rtc;
+ 	struct clk_init_data init = {
+ 		.ops		= &sun6i_rtc_osc_ops,
+@@ -230,6 +236,7 @@
  	};
  	const char *iosc_name = "rtc-int-osc";
  	const char *clkout_name = "osc32k-out";
 +	const char *dcxo_out_name = "dcxo-out";
  	const char *parents[2];
-+	struct clk_hw *dcxo_out;
  	u32 reg;
  
- 	rtc = kzalloc(sizeof(*rtc), GFP_KERNEL);
-@@ -238,7 +245,8 @@ static void __init sun6i_rtc_clk_init(struct device_node *node,
+@@ -238,7 +245,7 @@
  		return;
  
  	rtc->data = data;
 -	clk_data = kzalloc(struct_size(clk_data, hws, 3), GFP_KERNEL);
-+	clk_data = kzalloc(struct_size(clk_data, hws, 3 + data->has_dcxo_out),
-+			   GFP_KERNEL);
++	clk_data = kzalloc(struct_size(clk_data, hws, 4), GFP_KERNEL);
  	if (!clk_data) {
  		kfree(rtc);
  		return;
-@@ -316,6 +324,24 @@ static void __init sun6i_rtc_clk_init(struct device_node *node,
+@@ -316,6 +323,23 @@
  	clk_data->hws[0] = &rtc->hw;
  	clk_data->hws[1] = __clk_get_hw(rtc->ext_losc);
  	clk_data->hws[2] = rtc->int_osc;
 +
-+	/* The 24 MHz oscillator's output to other chips, such as a radio */
 +	if (rtc->data->has_dcxo_out) {
 +		of_property_read_string_index(node, "clock-output-names", 3,
 +					      &dcxo_out_name);
 +		dcxo_out = clk_hw_register_gate(NULL, dcxo_out_name, "osc24M", 0,
-+						rtc->base + SUN6I_DCXO_CTRL,
-+						SUN6I_DCXO_CTRL_FANOUT_DIS_OFFSET,
-+						CLK_GATE_SET_TO_DISABLE,
-+						&rtc->lock);
++						rtc->base + SUN8I_V831_DCXO_CTRL,
++						SUN8I_V831_DCXO_CTRL_OUT_DIS_OFFSET,
++						CLK_GATE_SET_TO_DISABLE, &rtc->lock);
 +		if (IS_ERR(dcxo_out)) {
-+			pr_crit("Couldn't register the DCXO output gate\n");
++			pr_crit("Couldn't register the 24 MHz output\n");
 +			goto err_register;
 +		}
 +
-+		clk_data->hws[clk_data->num++] = dcxo_out;
++		clk_data->num = 4;
++		clk_data->hws[3] = dcxo_out;
 +	}
 +
  	of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
  	return;
  
-@@ -412,6 +438,24 @@ static void __init sun8i_v3_rtc_clk_init(struct device_node *node)
- CLK_OF_DECLARE_DRIVER(sun8i_v3_rtc_clk, "allwinner,sun8i-v3-rtc",
- 		      sun8i_v3_rtc_clk_init);
- 
-+/* The V831 has the H6's clocks and a 24 MHz output, and only counts days */
+@@ -382,6 +406,23 @@
+ }
+ CLK_OF_DECLARE_DRIVER(sun50i_h6_rtc_clk, "allwinner,sun50i-h6-rtc",
+ 		      sun50i_h6_rtc_clk_init);
++
 +static const struct sun6i_rtc_clk_data sun8i_v831_rtc_data = {
 +	.rc_osc_rate = 16000000,
 +	.fixed_prescaler = 32,
@@ -172,11 +182,10 @@
 +}
 +CLK_OF_DECLARE_DRIVER(sun8i_v831_rtc_clk, "allwinner,sun8i-v831-rtc",
 +		      sun8i_v831_rtc_clk_init);
-+
- static irqreturn_t sun6i_rtc_alarmirq(int irq, void *id)
- {
- 	struct sun6i_rtc_dev *chip = (struct sun6i_rtc_dev *) id;
-@@ -862,6 +906,8 @@ static const struct of_device_id sun6i_rtc_dt_ids[] = {
+ 
+ /*
+  * The R40 user manual is self-conflicting on whether the prescaler is
+@@ -862,6 +903,8 @@
  	{ .compatible = "allwinner,sun8i-h3-rtc" },
  	{ .compatible = "allwinner,sun8i-r40-rtc" },
  	{ .compatible = "allwinner,sun8i-v3-rtc" },
@@ -191,6 +200,6 @@
  #define CLK_OSC32K		0
  #define CLK_OSC32K_FANOUT	1
  #define CLK_IOSC		2
-+#define CLK_DCXO_FANOUT		3
++#define CLK_DCXO_OUT		3
  
  #endif /* _DT_BINDINGS_CLK_SUN6I_RTC_H_ */

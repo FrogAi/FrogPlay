@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Copyright (c) 2026 FrogAi
+ *
+ * The Ottocast U2-Air, a dongle that makes a car's wired CarPlay wireless.
+ *
+ * The pins and what they do are from the hardware description in Ottocast's
+ * firmware, and tables 11-22 to 11-28 of the V833/V831 datasheet 1.0 have the
+ * same functions. Only the flash's were seen to work. Nobody has seen a line
+ * that a driver switches do its job, and the levels of the light and of the
+ * radio's power are probably the wrong way round.
+ */
+
+/dts-v1/;
+
+#include "sun8i-v831.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	model = "Ottocast U2-Air";
+	compatible = "ottocast,u2-air", "allwinner,sun8i-v831";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	/*
+	 * Linux stops the watchdog right before a restart otherwise, and stays
+	 * stuck when it hangs there.
+	 */
+	chosen {
+		bootargs = "watchdog.stop_on_reboot=0";
+		stdout-path = "serial0:115200n8";
+	};
+
+	/* Green and red are probably not fitted */
+	leds {
+		compatible = "gpio-leds";
+
+		led-0 {
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&pio 5 5 GPIO_ACTIVE_HIGH>; /* PF5 */
+		};
+
+		led-1 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&pio 7 5 GPIO_ACTIVE_HIGH>; /* PH5 */
+		};
+
+		led-2 {
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&pio 7 6 GPIO_ACTIVE_HIGH>; /* PH6 */
+		};
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x4000000>;
+	};
+
+	/*
+	 * Ottocast's Linux turns the V831's 24 MHz output on for the radio, so
+	 * ours does too.
+	 */
+	wifi_pwrseq: pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		clocks = <&rtc CLK_DCXO_OUT>;
+		clock-names = "ext_clock";
+		reset-gpios = <&pio 7 7 GPIO_ACTIVE_LOW>; /* PH7 */
+	};
+
+	/* Wi-Fi's and Bluetooth's power */
+	reg_radio: regulator-radio {
+		compatible = "regulator-fixed";
+		enable-active-high;
+		gpio = <&pio 7 4 GPIO_ACTIVE_HIGH>; /* PH4 */
+		regulator-max-microvolt = <3300000>;
+		regulator-min-microvolt = <3300000>;
+		regulator-name = "radio";
+	};
+
+	reserved-memory {
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* Ottocast's startup leaves OP-TEE running here */
+		optee@41980000 {
+			reg = <0x41980000 0x18000>;
+			no-map;
+		};
+
+		/* tools/recovery/memory.py reads Linux's log here after a restart */
+		ramoops@41998000 {
+			compatible = "ramoops";
+			reg = <0x41998000 0x10000>;
+			console-size = <0x10000>;
+			no-map;
+		};
+	};
+};
+
+&ehci0 {
+	status = "okay";
+};
+
+/*
+ * Apple's authentication chip answers at 0x11, and Ottocast claims no reset pin
+ * for it. It may be asked to sign, but what it stores is never written.
+ */
+&i2c2 {
+	clock-frequency = <100000>;
+	pinctrl-0 = <&i2c2_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+/* Wi-Fi, a Realtek RTL8821CS, at Ottocast's speed */
+&mmc1 {
+	bus-width = <4>;
+	max-frequency = <50000000>;
+	mmc-pwrseq = <&wifi_pwrseq>;
+	non-removable;
+	pinctrl-0 = <&mmc1_pins>;
+	pinctrl-names = "default";
+	vmmc-supply = <&reg_radio>;
+	status = "okay";
+};
+
+&ohci0 {
+	status = "okay";
+};
+
+&pio {
+	i2c2_pins: i2c2-pins {
+		pins = "PH11", "PH12";
+		function = "i2c2";
+		allwinner,pinmux = <5>;
+	};
+
+	/* 40 mA is the strongest, as Ottocast has it */
+	mmc1_pins: mmc1-pins {
+		pins = "PG0", "PG1", "PG2", "PG3", "PG4", "PG5";
+		bias-pull-up;
+		drive-strength = <40>;
+		function = "mmc1";
+		allwinner,pinmux = <2>;
+	};
+
+	spi0_pins: spi0-pins {
+		pins = "PC0", "PC2", "PC3";
+		function = "spi0";
+		allwinner,pinmux = <4>;
+	};
+
+	/*
+	 * Chip select and write protect. Ottocast sets no pull on the second:
+	 * that's our own choice, so the line stays high.
+	 */
+	spi0_cs_wp_pins: spi0-cs-wp-pins {
+		pins = "PC1", "PC4";
+		bias-pull-up;
+		function = "spi0";
+		allwinner,pinmux = <4>;
+	};
+
+	uart0_pins: uart0-pins {
+		pins = "PH9", "PH10";
+		bias-pull-up;
+		function = "uart0";
+		allwinner,pinmux = <5>;
+	};
+
+	/* With both ready lines */
+	uart3_pins: uart3-pins {
+		pins = "PH0", "PH1", "PH2", "PH3";
+		bias-pull-up;
+		function = "uart3";
+		allwinner,pinmux = <5>;
+	};
+};
+
+&spi0 {
+	pinctrl-0 = <&spi0_pins>, <&spi0_cs_wp_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	/* At Ottocast's speed */
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <50000000>;
+	};
+};
+
+&uart0 {
+	pinctrl-0 = <&uart0_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&uart3 {
+	pinctrl-0 = <&uart3_pins>;
+	pinctrl-names = "default";
+	uart-has-rtscts;
+	status = "okay";
+
+	bluetooth {
+		compatible = "realtek,rtl8821cs-bt", "realtek,rtl8723bs-bt";
+		enable-gpios = <&pio 7 8 GPIO_ACTIVE_HIGH>; /* PH8 */
+	};
+};
+
+/*
+ * The port starts as a device, and can become a host. The hosts don't name the
+ * PHY, and the fast one has to start first: sun8i-v831.dtsi says why.
+ */
+&usb_otg {
+	dr_mode = "otg";
+	status = "okay";
+};
+
+&usbphy {
+	status = "okay";
+};
