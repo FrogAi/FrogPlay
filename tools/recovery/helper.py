@@ -1,3 +1,5 @@
+import functools
+import os
 import subprocess
 import tempfile
 
@@ -8,19 +10,7 @@ from tools.launcher import build as launcher
 
 
 def add(customer, key):
-    with tempfile.TemporaryDirectory() as folder:
-        files, new, old = [Path(folder) / name for name in ["files", "new", "old"]]
-
-        old.write_bytes(customer)
-        subprocess.run(["unsquashfs", "-dest", files, "-no-progress", old], check=True)
-
-        install(files, key)
-
-        # As Ottocast packs it
-        subprocess.run(
-            ["mksquashfs", files, new, "-all-root", "-b", "256K", "-comp", "xz", "-no-progress"], check=True)
-
-        return new.read_bytes()
+    return repack(customer, functools.partial(install, key=key))
 
 
 def install(files, key):
@@ -37,3 +27,24 @@ def install(files, key):
     for name, program in programs.items():
         (files / name).write_bytes(program)
         (files / name).chmod(0o755)
+
+
+def repack(customer, change):
+    # The slot, unpacked, changed by change(files), and packed again. Files that change take the slot's own build time,
+    # which mksquashfs takes from SOURCE_DATE_EPOCH, so the same change packs to the same bytes and a write that's
+    # already done isn't done again
+    with tempfile.TemporaryDirectory() as folder:
+        files, new, old = [Path(folder) / name for name in ["files", "new", "old"]]
+
+        old.write_bytes(customer)
+        subprocess.run(["unsquashfs", "-dest", files, "-no-progress", old], check=True)
+
+        change(files)
+
+        # As Ottocast packs it. The build time is the superblock's third 4 bytes (squashfs-tools' squashfs_fs.h)
+        built = str(int.from_bytes(customer[8:12], "little"))
+        subprocess.run(
+            ["mksquashfs", files, new, "-all-root", "-b", "256K", "-comp", "xz", "-no-progress"], check=True,
+            env=os.environ | {"SOURCE_DATE_EPOCH": built})
+
+        return new.read_bytes()
