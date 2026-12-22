@@ -1,0 +1,5 @@
+# The Rust that built the launcher on the dongle, since another one builds a different program
+[toolchain]
+channel = "1.100.1"
+components = ["clippy"]
+targets = ["armv7-unknown-linux-musleabihf"]
