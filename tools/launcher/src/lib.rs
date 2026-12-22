@@ -30,7 +30,6 @@ mod tests {
     use super::*;
 
     const NONCE_SENT: [u8; NONCE] = [7; NONCE];
-    const PROGRAM: &[u8] = b"#!/bin/sh\necho launched\n";
 
     fn bytes<const LENGTH: usize>(hex: &str) -> [u8; LENGTH] {
         assert_eq!(hex.len(), 2 * LENGTH);
@@ -38,19 +37,12 @@ mod tests {
         array::from_fn(|index| u8::from_str_radix(&hex[2 * index..][..2], 16).unwrap())
     }
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; SECRET_KEY_LENGTH])
+    fn key() -> SigningKey {
+        SigningKey::from_bytes(&[1; SECRET_KEY_LENGTH])
     }
 
     fn signed(nonce: &[u8; NONCE], body: &[u8]) -> Vec<u8> {
         [nonce.as_slice(), body].concat()
-    }
-
-    #[test]
-    fn gives_back_a_signed_program() {
-        let body = sign(&key(1), &NONCE_SENT, PROGRAM);
-
-        assert_eq!(check(&key(1).verifying_key(), &signed(&NONCE_SENT, &body)), Some(PROGRAM));
     }
 
     #[test]
@@ -73,24 +65,10 @@ mod tests {
     }
 
     #[test]
-    fn refuses_another_key() {
-        let body = sign(&key(2), &NONCE_SENT, PROGRAM);
-
-        assert_eq!(check(&key(1).verifying_key(), &signed(&NONCE_SENT, &body)), None);
-    }
-
-    #[test]
-    fn refuses_another_nonce() {
-        let body = sign(&key(1), &[8; NONCE], PROGRAM);
-
-        assert_eq!(check(&key(1).verifying_key(), &signed(&NONCE_SENT, &body)), None);
-    }
-
-    #[test]
     fn refuses_any_changed_byte() {
-        let body = sign(&key(1), &NONCE_SENT, PROGRAM);
+        let body = sign(&key(), &NONCE_SENT, b"#!/bin/sh\necho launched\n");
 
-        let public = key(1).verifying_key();
+        let public = key().verifying_key();
 
         for index in 0..body.len() {
             let mut changed = body.clone();
@@ -102,7 +80,7 @@ mod tests {
 
     #[test]
     fn refuses_too_short() {
-        let public = key(1).verifying_key();
+        let public = key().verifying_key();
 
         for length in 0..NONCE + SIGNATURE_LENGTH {
             assert_eq!(check(&public, &vec![0; length]), None, "{length} bytes");

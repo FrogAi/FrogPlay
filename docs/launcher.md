@@ -19,14 +19,14 @@ Three files go into the customer slot:
   - that many bytes arrive,
   - and the signature passes `verify_strict`.
 
-  It then writes the program to `FOLDER/launch-` followed by the first 8 bytes of the nonce in hex, readable and runnable by its owner only. It runs it from `FOLDER`, with no input and with both its output and its errors going into the answer, deletes the file when it ends, and adds one last line saying how it ended, in Rust's words: `exit status: 0`, for one.
+  It then writes the program to `FOLDER/launch-` followed by the first 8 bytes of the nonce in hex, readable and runnable by its owner only. It runs it from `FOLDER`, with no input and with both its output and its errors going into the answer, deletes the file when it ends, and adds one last line saying how it ended, in Rust's words: `exit status: 0`, for one. If the program's own last line has no line break, this follows straight on from it.
 - **Any other method is refused.**
 
-Every answer is plain text with status 200. A refusal, or a program the dongle can't start, ends the answer with one line, `Error: ` and the reason, runs nothing, and leaves no file behind.
+Every answer is plain text with status 200. A refusal, or a program the dongle can't start, ends the answer with one line, `Error: ` and the reason, in Rust's words. A POST with no nonce waiting shows as `No such file or directory`. Nothing runs then. No file is left behind either, apart from two cases: a request for a nonce while the folder is full leaves an empty nonce file, and a refused method leaves the nonce that was waiting.
 
-A program can be anything the dongle's Linux runs from a file, a shell script included. It runs as root, like Ottocast's own programs, and from `FOLDER`, which is in memory. A program that leaves something running after it ends has to close its output first, or the answer stays open. So does a program that runs on after the PC has gone: its output is the answer, and once the web server gives up on the PC, the program's next write ends it (SIGPIPE).
+A program can be anything the dongle's Linux runs from a file, a shell script included. It runs as root, like Ottocast's own programs, and from `FOLDER`, which is in memory. It mustn't delete its own file, or the answer ends with an error in place of how it ended. A program that leaves something running after it ends has to close its output first, or the answer stays open. A program meant to run on after the PC has gone has to close its output too. Its output is the answer, and once the web server gives up on the PC, the next write ends a shell script (SIGPIPE). A Rust program gets an error from that write instead, which ends it unless it ignores the error.
 
-Anyone on the dongle's Wi-Fi can ask for a nonce, which throws away the one before it. That can only make a launch fail, since nothing runs without the PC's key. A POST that never finishes its body does more: the web server never gives up on it, so its launcher holds memory for the size it gave, up to 4 MiB, for as long as the connection stays open.
+Anyone on the dongle's Wi-Fi can ask for a nonce, which throws away the one before it. That can only make a launch fail, since nothing runs without the PC's key. A POST that never finishes its body does more: the web server never gives up on it, so its launcher holds memory for the size it gave, up to 4 MiB, for as long as the connection stays open. Each such connection holds its own, so about eight at once would use up the dongle's free memory.
 
 ## On the PC
 
