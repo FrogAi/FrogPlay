@@ -1,0 +1,37 @@
+# Starts our Linux on the dongle itself, from its memory, and reads the log it kept. Writes nothing to the flash.
+# The dongle has to be in USB recovery and attached to WSL by usbipd-win with --auto-attach, and PATH needs the folder
+# of xfel 1.4.0
+import shutil
+import time
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from tests.linux import emulator
+from tools.recovery import memory
+
+# Seconds the dongle gets to leave recovery, and to come back, which took 18 in ten starts of first_program.rs
+LIMIT = 90
+# Allwinner's, in USB recovery
+VENDOR = "1f3a"
+
+
+def log(linux, source, arguments):
+    chip = Path(shutil.which("xfel")).parent / "chips/v831.c"
+
+    memory.set_up(chip)
+    memory.start(linux.read_bytes(), emulator.programs(linux, source), arguments)
+    wait_until_recovery(False)
+    wait_until_recovery(True)
+
+    memory.set_up(chip)
+    return emulator.log(SimpleNamespace(kept=memory.read(memory.LOG, memory.LOG_SIZE)))
+
+
+def wait_until_recovery(wanted):
+    end = time.monotonic() + LIMIT
+    # Asking xfel instead could hang it, when the dongle leaves in the middle of its answer
+    while any(file.read_text().strip() == VENDOR for file in Path("/sys/bus/usb/devices").glob("*/idVendor")) != wanted:
+        if time.monotonic() > end:
+            raise TimeoutError(f"Waited {LIMIT} s for the dongle's USB recovery to be {wanted}")
+        time.sleep(0.5)

@@ -575,3 +575,40 @@ once our Linux has them.
  		if (IS_ERR(glue->rst))
  			return dev_err_probe(&pdev->dev, PTR_ERR(glue->rst),
  					     "Error getting reset\n");
+
+Takes 1.2 s of fixed waits out of the USB port's role changes. One of them held up every start for a second before the
+car could see the dongle. On the V831 the change worked with none at all (measured on 2026-12-22), and 10 ms stay to be
+safe (chosen).
+The MUSB block no longer starts a host session either: as a host the plug belongs to EHCI and OHCI, and that session
+ended in a VBUS_ERROR on each way back. These are ours, and they stay.
+
+--- a/drivers/phy/allwinner/phy-sun4i-usb.c
++++ b/drivers/phy/allwinner/phy-sun4i-usb.c
+@@ -614,7 +614,7 @@ static void sun4i_usb_phy0_id_vbus_det_scan(struct work_struct *work)
+ 		/* When entering host mode (id = 0) force end the session now */
+ 		if (force_session_end && id_det == 0) {
+ 			sun4i_usb_phy0_set_vbus_detect(phy0, 0);
+-			msleep(200);
++			usleep_range(10000, 11000);
+ 			sun4i_usb_phy0_set_vbus_detect(phy0, 1);
+ 		}
+ 		sun4i_usb_phy0_set_id_detect(phy0, id_det);
+@@ -637,7 +637,7 @@ static void sun4i_usb_phy0_id_vbus_det_scan(struct work_struct *work)
+ 		if (force_session_end && id_det == 1) {
+ 			mutex_lock(&phy0->mutex);
+ 			sun4i_usb_phy0_set_vbus_detect(phy0, 0);
+-			msleep(1000);
++			usleep_range(10000, 11000);
+ 			sun4i_usb_phy0_set_vbus_detect(phy0, 1);
+ 			mutex_unlock(&phy0->mutex);
+ 		}
+--- a/drivers/usb/musb/sunxi.c
++++ b/drivers/usb/musb/sunxi.c
+@@ -115,7 +115,6 @@ static void sunxi_musb_work(struct work_struct *work)
+ 			set_bit(SUNXI_MUSB_FL_VBUS_ON, &glue->flags);
+ 			musb->xceiv->otg->state = OTG_STATE_A_WAIT_VRISE;
+ 			MUSB_HST_MODE(musb);
+-			devctl |= MUSB_DEVCTL_SESSION;
+ 		} else {
+ 			clear_bit(SUNXI_MUSB_FL_VBUS_ON, &glue->flags);
+ 			musb->xceiv->otg->state = OTG_STATE_B_IDLE;

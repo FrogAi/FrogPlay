@@ -2,12 +2,15 @@
 //! `memory-test <seconds>` end in USB recovery, with what it printed in Linux's kept log.
 
 mod set_up;
+mod watchdog;
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::FileExt;
 use std::time::{Duration, Instant};
 use std::{env, thread};
+
+use watchdog::{feed, hang, open_watchdog};
 
 // Most of what Linux leaves of the dongle's 64 MB, with room for Linux and this program to work
 const WORDS: usize = (48 << 20) / 4;
@@ -26,24 +29,10 @@ fn clear_mark() {
     File::options().write(true).open(storage).unwrap().write_all_at(&[0; 4], 8).unwrap();
 }
 
-fn feed(watchdog: &mut File) {
-    watchdog.write_all(&[0]).unwrap();
-}
-
 fn fill(memory: &mut [u32], round: u32) {
     for (place, word) in memory.iter_mut().enumerate() {
         *word = value(place, round);
     }
-}
-
-fn hang() -> ! {
-    loop {
-        thread::park();
-    }
-}
-
-fn open_watchdog() -> File {
-    File::options().write(true).open("/dev/watchdog").unwrap()
 }
 
 fn run() -> ! {

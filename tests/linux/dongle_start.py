@@ -1,18 +1,13 @@
-# Starts our Linux on the dongle itself, from its memory, and reads the log it kept. Writes nothing to the flash.
-# The dongle has to be in USB recovery and attached to WSL by usbipd-win with --auto-attach, and PATH needs the folder
-# of xfel 1.4.0
+# What our Linux finds on the dongle itself. It needs what dongle.py says
 import os
 import re
-import shutil
-import time
 import unittest
 import zlib
 
 from pathlib import Path
-from types import SimpleNamespace
 
-from tests.linux import emulator
-from tools.recovery import flash, memory
+from tests.linux import dongle
+from tools.recovery import flash
 
 # Which driver takes each block, as Linux names both
 BOUND = {
@@ -34,27 +29,13 @@ BOUND = {
     "pwrseq": "pwrseq_simple",
     "spi0.0": "spi-nor",
 }
-# Seconds the dongle gets to leave recovery, and to come back. It was back after 18, seen in ten starts
-LIMIT = 90
-# Allwinner's, in USB recovery
-VENDOR = "1f3a"
 
 
 class DongleStartTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        linux = Path(os.environ["DONGLE_LINUX"])
-        source = Path(shutil.which("xfel")).parent / "chips/v831.c"
-
-        memory.set_up(source)
         cls.uboot = zlib.crc32(flash.read(*flash.SLOTS["uboot"]))
-
-        memory.start(linux.read_bytes(), emulator.programs(linux, "first_program.rs"), "hang")
-        wait_until_recovery(False)
-        wait_until_recovery(True)
-
-        memory.set_up(source)
-        cls.log = emulator.log(SimpleNamespace(kept=memory.read(memory.LOG, memory.LOG_SIZE)))
+        cls.log = dongle.log(Path(os.environ["DONGLE_LINUX"]), "first_program.rs", "hang")
         print(cls.log)
 
     def test_every_block_has_its_driver(self):
@@ -67,15 +48,6 @@ class DongleStartTest(unittest.TestCase):
 
     def test_radio_answers(self):
         self.assertRegex(self.log, r"(?m)^mmc0: new .*SDIO card")
-
-
-def wait_until_recovery(wanted):
-    end = time.monotonic() + LIMIT
-    # Asking xfel instead could hang it, when the dongle leaves in the middle of its answer
-    while any(file.read_text().strip() == VENDOR for file in Path("/sys/bus/usb/devices").glob("*/idVendor")) != wanted:
-        if time.monotonic() > end:
-            raise TimeoutError(f"The dongle didn't {'come back to' if wanted else 'leave'} USB recovery in {LIMIT} s")
-        time.sleep(0.5)
 
 
 if __name__ == "__main__":

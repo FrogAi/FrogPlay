@@ -1,12 +1,13 @@
 //! Plays the iPhone, the dongle and the car on two pretend USB ports. It's the first program of a Linux built with
 //! swap.options, run with `dummy_hcd.num=2 <the car's wait> <the dongle's wait>`, both in milliseconds.
 
+mod gadget;
 mod set_up;
 
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{env, fs, thread};
+
+use gadget::{make_gadget, wait_until};
 
 // Two made-up makers tell the ends apart
 const CAR: &str = "0002";
@@ -21,33 +22,6 @@ fn connected(maker: &str) -> bool {
         fs::read_to_string(device.join("idVendor")).is_ok_and(|text| text.trim() == maker)
             && fs::read_to_string(device.join("bConfigurationValue")).is_ok_and(|text| !text.trim().is_empty())
     })
-}
-
-fn make_gadget(maker: &str) -> PathBuf {
-    let gadget = Path::new("/sys/kernel/config/usb_gadget").join(maker);
-    let function = gadget.join("functions/Loopback.0");
-    let configuration = gadget.join("configs/c.1");
-
-    fs::create_dir(&gadget).unwrap();
-    fs::create_dir(&function).unwrap();
-    fs::create_dir(&configuration).unwrap();
-    symlink(function, configuration.join("Loopback.0")).unwrap();
-    fs::write(gadget.join("idVendor"), format!("0x{maker}")).unwrap();
-
-    gadget.join("UDC")
-}
-
-fn wait_until(limit: Duration, mut happened: impl FnMut() -> bool) -> bool {
-    let start = Instant::now();
-    while !happened() {
-        if start.elapsed() > limit {
-            return false;
-        }
-        // Chosen, not measured
-        thread::sleep(Duration::from_millis(10));
-    }
-
-    true
 }
 
 fn main() {
