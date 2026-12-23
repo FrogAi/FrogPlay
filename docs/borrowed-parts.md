@@ -6,7 +6,7 @@ Everything in our builds that we didn't write, at the newest stable version on t
 
 | Part | Version | License | In | Why |
 | :- | :- | :- | :- | :- |
-| Linux | 6.18.69 | GPL-2.0 WITH Linux-syscall-note | Our Linux | The newest long-term version on 2026-12-19; `linux/build.sh` checks it against the checksum in kernel.org's signed list, copied into the script |
+| Linux | 6.18.70 | GPL-2.0 WITH Linux-syscall-note | Our Linux | The newest long-term version on 2026-12-22; `linux/build.sh` checks it against the checksum in kernel.org's signed list, copied into the script |
 | Four fixes to Linux's USB driver, by Elvira Khabirova and Bobek Brzeczyszczykiewicz | Linux's commits a21aced0fc77 and 0a3f238ecbc5, and 15022196 and 15022197 on Linux's patchwork | As Linux | Our Linux | `linux/changes.patch` says what each is for, and when it can go |
 | musl | 1.2.5, as Rust 1.100.1 ships it | MIT | The launcher, and our programs in our Linux | The C library Rust builds into each program for the dongle |
 | Rust's standard library | 1.100.1 | MIT OR Apache-2.0 | Every Rust program | The language's own library. It builds in addr2line 0.27.1, gimli 0.34.0, hashbrown 0.17.1, miniz_oxide 0.9.1, object 0.39.1 and rustc-demangle 0.1.28 (MIT OR Apache-2.0, miniz_oxide also Zlib), for its hash maps and to say where a program failed |
@@ -34,4 +34,4 @@ These run while the launcher's programs are built and aren't in them: rustc_vers
 
 xfel 1.4.0 (MIT) talks to the dongle over USB recovery, and its program that sets up the memory runs on the dongle, from the owner's own copy.
 
-These build and test our Linux and our programs, and aren't in them: binutils 2.42 and GCC 13.3.0 for ARM, dtc 1.7.0 and squashfs-tools 4.6.1, all Ubuntu's, and QEMU 11.2.0. squashfs-tools 4.7 to 4.7.5 have a fault in duplicate checking that 4.7.6 fixes.
+These build and test our Linux and our programs, and aren't in them: for Linux, kernel.org's GCC 16.2.0 with binutils 2.47.20260726, which `linux/build.sh` checks as it does Linux itself, and for the rest, binutils 2.42 and GCC 13.3.0 for ARM, dtc 1.7.0 and squashfs-tools 4.6.1, all Ubuntu's, and QEMU 11.2.0. squashfs-tools 4.7 to 4.7.5 have a fault in duplicate checking that 4.7.6 fixes.
