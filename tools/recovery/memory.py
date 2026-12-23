@@ -8,7 +8,8 @@ from pathlib import Path
 
 from tools.recovery import flash
 
-# Where Ottocast's U-Boot puts Linux, behind the header it reads
+HERE = Path(__file__).parent
+# Where Ottocast's U-Boot puts what it starts, behind the header it reads. A Linux from here goes there too (chosen)
 LINUX = 0x4007F840
 # Where the hardware description has Linux keep its log, and how that starts, from Linux's fs/pstore/ram_core.c. The
 # memory fades until it's set up again, so a log read late can hold wrong digits
@@ -21,7 +22,7 @@ LOG_SIZE = 0x10000
 PROGRAMS = 0x43000000
 # Where the first startup stage keeps the settings of the dongle's own memory: 24 numbers, in the order xfel has them
 SETTINGS = (0x38, 96)
-# Where xfel 1.4.0's chips/v831.c puts the program that sets the memory up, and its settings. clocks.S takes its place
+# Where xfel 1.4.0's chips/v831.c puts the program that sets the memory up, and its settings. start.S takes its place
 SETUP = 0x22000
 SETUP_SETTINGS = 0x27400
 # What that program leaves behind when the memory works, and where
@@ -31,13 +32,19 @@ ZIMAGE_MARK = 0x016F2818
 ZIMAGE_MARK_PLACE = 0x24
 
 
-def build_clocks(folder):
-    for command in [
-        ["arm-linux-gnueabihf-gcc", "-c", f"-DLINUX={LINUX:#x}", "-o", "clocks.o", Path(__file__).parent / "clocks.S"],
-        ["arm-linux-gnueabihf-objcopy", "-O", "binary", "clocks.o", "clocks.bin"]]:
-        subprocess.run(command, check=True, cwd=folder)
+def assemble(source, **numbers):
+    given = [f"-D{name}={number:#x}" for name, number in numbers.items()]
+    with tempfile.TemporaryDirectory() as folder:
+        for command in [
+            ["arm-linux-gnueabihf-gcc", "-c", *given, "-o", "program.o", source],
+            ["arm-linux-gnueabihf-objcopy", "-O", "binary", "program.o", "program.bin"]]:
+            subprocess.run(command, check=True, cwd=folder)
 
-    return (folder / "clocks.bin").read_bytes()
+        return (Path(folder) / "program.bin").read_bytes()
+
+
+def build_start(next_program=LINUX):
+    return assemble(HERE / "start.S", LINUX=next_program)
 
 
 def description_text(description):
@@ -57,15 +64,15 @@ def in_order(kept):
     return log[start:] + log[:start]
 
 
-def prepared(linux, programs, arguments):
-    start_code, zimage, description = split(linux)
+def prepared(linux, programs, arguments, place=PROGRAMS):
+    zimage, description = split(linux)
 
     text, given = re.subn(
         r'bootargs = "[^"]*', lambda match: f"{match[0]} {arguments}", description_text(description))
 
-    end = PROGRAMS + len(programs)
+    end = place + len(programs)
     text, placed = re.subn(
-        r"chosen \{", f"chosen {{ linux,initrd-start = <{PROGRAMS:#x}>; linux,initrd-end = <{end:#x}>;", text)
+        r"chosen \{", f"chosen {{ linux,initrd-start = <{place:#x}>; linux,initrd-end = <{end:#x}>;", text)
 
     if given == 0 or placed == 0:
         raise ValueError("This Linux's hardware description has no place for the first programs or their arguments")
@@ -73,7 +80,7 @@ def prepared(linux, programs, arguments):
     description = subprocess.run(
         ["dtc", "-O", "dtb", "-q"], check=True, input=text.encode(), stdout=subprocess.PIPE).stdout
 
-    return start_code + zimage + description
+    return zimage + description
 
 
 def read(start, size):
@@ -100,19 +107,18 @@ def set_up(source):
 
 
 def split(linux):
-    begin = linux.index(struct.pack("<I", ZIMAGE_MARK)) - ZIMAGE_MARK_PLACE
-    first, last = struct.unpack_from("<II", linux, begin + ZIMAGE_MARK_PLACE + 4)
-    end = begin + last - first
+    mark, first, last = struct.unpack_from("<3I", linux, ZIMAGE_MARK_PLACE)
+    if mark != ZIMAGE_MARK:
+        raise ValueError("This isn't our linux.bin, a zImage with its hardware description behind it")
 
-    return linux[:begin], linux[begin:end], linux[end:]
+    return linux[:last - first], linux[last - first:]
 
 
 def start(linux, programs=None, arguments=""):
     # What can fail on the PC comes first, while the last one's log is still there
     if programs is not None:
         linux = prepared(linux, programs, arguments)
-    with tempfile.TemporaryDirectory() as folder:
-        clocks = build_clocks(Path(folder))
+    first = build_start()
 
     # Takes the last one's log away, so it can't be taken for this one's
     write(LOG, bytes(LOG_HEADER.size))
@@ -120,7 +126,7 @@ def start(linux, programs=None, arguments=""):
     if programs is not None:
         write(PROGRAMS, programs)
     write(LINUX, linux)
-    run(SETUP, clocks)
+    run(SETUP, first)
 
 
 def write(start, data):

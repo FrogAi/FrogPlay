@@ -1,5 +1,6 @@
-# The Rust that built the launcher on the dongle, since another one builds a different program
+# The Rust that built the launcher on the dongle, since another one builds a different program. The second target is for
+# the loader, which runs without a Linux
 [toolchain]
 channel = "1.100.1"
 components = ["clippy"]
-targets = ["armv7-unknown-linux-musleabihf"]
+targets = ["armv7-unknown-linux-musleabihf", "armv7a-none-eabi"]

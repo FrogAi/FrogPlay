@@ -52,9 +52,7 @@ if grep --invert-match "^#" "$source/asked" |
 fi
 
 make --directory="$source" --jobs=4 --silent "$description" modules zImage
-"${CROSS_COMPILE}gcc" -c -o "$source/start.o" "$here/start.S"
-"${CROSS_COMPILE}objcopy" -O binary "$source/start.o" "$source/start.bin"
-cat "$source/start.bin" "$source/arch/arm/boot/zImage" "$source/arch/arm/boot/dts/$description" > "$folder/linux.bin"
+cat "$source/arch/arm/boot/zImage" "$source/arch/arm/boot/dts/$description" > "$folder/linux.bin"
 
 make --directory="$source" --silent INSTALL_MOD_PATH="$folder/installed" INSTALL_MOD_STRIP=1 modules_install
 mkdir "$folder/modules"

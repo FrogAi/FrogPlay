@@ -51,7 +51,7 @@ class StartTest(unittest.TestCase):
 
         first_programs = emulator.programs(file, "first_program.rs")
         linux = file.read_bytes()
-        start_code, zimage, description = memory.split(linux)
+        zimage, description = memory.split(linux)
         cls.description = memory.description_text(description)
 
         # Without a driver for the watchdog the first program ends, and the first instruction of the stuck one jumps to
@@ -63,7 +63,7 @@ class StartTest(unittest.TestCase):
             "healthy": [linux, first_programs],
             "memory test": [linux, first_programs, "memory-test 30"],
             "radio": [linux, emulator.programs(file, "radio.rs", emulator.modules(file)), "load"],
-            "stuck": [start_code + struct.pack("<I", 0xEAFFFFFE) + zimage[4:] + description],
+            "stuck": [struct.pack("<I", 0xEAFFFFFE) + zimage[4:] + description],
         }
         with ThreadPoolExecutor() as pool:
             running = {name: pool.submit(emulator.start, *given) for name, given in starts.items()}

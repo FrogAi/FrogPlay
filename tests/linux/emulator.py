@@ -47,7 +47,7 @@ def modules(linux):
 
 
 def moved(linux):
-    start_code, zimage, description = memory.split(linux)
+    zimage, description = memory.split(linux)
 
     text = re.sub(r"(0x\w+) (0x\w+)", moved_block, memory.description_text(description))
     # Without it Linux reads how fast the emulator's timer runs
@@ -55,7 +55,7 @@ def moved(linux):
     description = subprocess.run(
         ["dtc", "-O", "dtb", "-q"], check=True, input=text.encode(), stdout=subprocess.PIPE).stdout
 
-    return replaced(start_code, {0x030090B0: 0x01C20CB0, 0x07000108: 0x67000108}) + zimage + description
+    return zimage + description
 
 
 def moved_block(pair):
@@ -100,9 +100,11 @@ def start(linux, first_programs=b"", arguments=""):
         linux = memory.prepared(linux, first_programs, arguments)
 
     with tempfile.TemporaryDirectory() as folder:
-        # The clock program waits until both PLLs say they're steady, with bit 28, and plain memory never does
-        clocks = replaced(memory.build_clocks(Path(folder)), {
+        # The start code waits until both PLLs say they're steady, with bit 28, and plain memory never does
+        first = replaced(memory.build_start(), {
             0x03001000: 0x63001000,
+            0x030090B0: 0x01C20CB0,
+            0x07000108: 0x67000108,
             0x88003100: 0x88003100 | 1 << 28,
             0x8A002100: 0x8A002100 | 1 << 28,
         })
@@ -111,7 +113,7 @@ def start(linux, first_programs=b"", arguments=""):
         with ram.open("wb") as file:
             file.truncate(1 << 30)
             for address, data in [
-                (START, clocks), (memory.LINUX, moved(linux)), (memory.PROGRAMS, first_programs)]:
+                (START, first), (memory.LINUX, moved(linux)), (memory.PROGRAMS, first_programs)]:
                 file.seek(address - RAM)
                 file.write(data)
 

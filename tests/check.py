@@ -14,8 +14,9 @@
 # info.plist, the car's answer to /info
 #
 # It needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, curl 8.5.0, dtc 1.7.0, ffmpeg
-# 6.1.1, flex 2.6.4, gdb-multiarch 15.1, iproute2 6.1.0, kmod 31, OpenSSL 3.0.13, patch 2.7.6, Python 3.12.3 with
-# cryptography 41.0.7, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and Zig 0.17.1
+# 6.1.1, flex 2.6.4, gdb-multiarch 15.1, iproute2 6.1.0, kmod 31, mkimage 2025.10, OpenSSL 3.0.13, patch 2.7.6, Python
+# 3.12.3 with cryptography 41.0.7, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and Zig
+# 0.17.1
 import hashlib
 import os
 import shutil
@@ -26,7 +27,6 @@ import unittest
 from pathlib import Path
 
 from tools.launcher import build
-from tools.recovery import flash
 
 # What the tests that begin with each word need, in the order they run
 GROUPS = {
@@ -34,8 +34,8 @@ GROUPS = {
     "dongle": "the dongle",
     "iphone": "the iPhone",
 }
-# U-Boot's own in front of Linux, image_header_t in its include/image.h
-HEADER = 64
+# What each copy's Linux gets in the flash, from docs/design.md
+LINUX_SLOT = 0x220000
 QEMU = "11.2.0"
 ZIG = "0.17.1"
 
@@ -66,11 +66,10 @@ def check(folder, groups):
     swap_linux = build_linux(folder / "swap", "tests/linux/swap.options")
     subprocess.run(["radio/build.sh", folder], check=True)
 
-    size = HEADER + linux.stat().st_size
-    slot = flash.SLOTS["boot"][1]
-    print(f"Linux and its header are {size:,} bytes, and Ottocast's boot slot holds {slot:,}")
-    if size > slot:
-        sys.exit("Linux doesn't fit the boot slot")
+    size = linux.stat().st_size
+    print(f"Linux is {size:,} bytes, and its place in the flash holds {LINUX_SLOT:,}")
+    if size > LINUX_SLOT:
+        sys.exit("Linux doesn't fit its place in the flash")
 
     os.environ |= {
         "CARGO_TARGET_DIR": str(cargo),

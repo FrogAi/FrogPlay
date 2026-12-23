@@ -22,7 +22,7 @@ def linux_with(node):
     description = subprocess.run(
         ["dtc", "-O", "dtb", "-q"], capture_output=True, check=True, input=f"/dts-v1/; / {{ {node} }};".encode()).stdout
 
-    return b"start code" + zimage + description
+    return zimage + description
 
 
 class MemoryTest(unittest.TestCase):
@@ -64,7 +64,7 @@ class MemoryTest(unittest.TestCase):
 
         description = subprocess.run(
             ["dtc", "-I", "dtb", "-O", "dts", "-q"], capture_output=True, check=True,
-            input=memory.split(memory.read(memory.LINUX, 0x1000))[2]).stdout.decode()
+            input=memory.split(memory.read(memory.LINUX, 0x1000))[1]).stdout.decode()
         self.assertEqual(memory.read(memory.PROGRAMS, 8), b"programs")
         self.assertIn('bootargs = "watchdog.stop_on_reboot=0 hang";', description)
         self.assertIn("linux,initrd-start = <0x43000000>;", description)
@@ -78,8 +78,8 @@ class MemoryTest(unittest.TestCase):
 
         memory.start(b"linux")
 
-        clocks = memory.build_clocks(self.source.parent)
-        self.assertEqual(memory.read(0x22000, len(clocks)), clocks)
+        first = memory.build_start()
+        self.assertEqual(memory.read(0x22000, len(first)), first)
         self.assertEqual((self.source.parent / "COMMANDS").read_text(), "read32 0x22000\nexec 0x22000\n")
         self.assertEqual(memory.read(memory.LINUX, 5), b"linux")
         with self.assertRaisesRegex(ValueError, "No log"):
@@ -89,7 +89,7 @@ class MemoryTest(unittest.TestCase):
         memory.write(memory.LOG, kept(4, b"old\n"))
 
         with self.assertRaises(ValueError):
-            memory.start(b"not a Linux", b"programs")
+            memory.start(b"not a Linux".ljust(0x40), b"programs")
 
         self.assertEqual(memory.in_order(memory.read(memory.LOG, 16)), b"old\n")
 

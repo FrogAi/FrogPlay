@@ -114,7 +114,7 @@ class RecoveryMarkTest(unittest.TestCase):
     def test_first_startup_stage_looks_for_the_same_mark(self):
         boot0 = (self.firmware / "factory/boot0_spinor.fex").read_bytes()
 
-        for source in [build.FOLDER / "recovery_mark.c", REPOSITORY / "linux/start.S"]:
+        for source in [build.FOLDER / "recovery_mark.c", REPOSITORY / "tools/recovery/start.S"]:
             values = re.findall(r"#define\s+RECOVERY_\w+\s+(0x\w+)", source.read_text())
 
             self.assertEqual(len(values), 2)
