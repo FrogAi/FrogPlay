@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- What a made-up car says about itself, for the tests -->
+<plist version="1.0">
+<dict>
+	<key>audioFormats</key>
+	<array>
+		<dict>
+			<key>audioOutputFormats</key>
+			<integer>32768</integer>
+			<key>audioType</key>
+			<string>media</string>
+			<key>type</key>
+			<integer>100</integer>
+		</dict>
+		<dict>
+			<key>audioInputFormats</key>
+			<integer>64</integer>
+			<key>audioOutputFormats</key>
+			<integer>64</integer>
+			<key>audioType</key>
+			<string>speechRecognition</string>
+			<key>type</key>
+			<integer>100</integer>
+		</dict>
+	</array>
+	<key>deviceID</key>
+	<string>02:00:00:00:00:01</string>
+	<key>displays</key>
+	<array>
+		<dict>
+			<key>uuid</key>
+			<string>screen</string>
+		</dict>
+	</array>
+	<key>features</key>
+	<integer>73588229205</integer>
+	<key>firmwareRevision</key>
+	<string>1.2.3</string>
+	<key>hardwareRevision</key>
+	<string>4.5.6</string>
+	<key>hidDevices</key>
+	<array>
+		<dict>
+			<key>hidProductID</key>
+			<integer>2</integer>
+			<key>hidVendorID</key>
+			<integer>1</integer>
+			<key>name</key>
+			<string>SingleTouch Touchpad</string>
+			<key>uuid</key>
+			<string>touchpad</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>Touchpad Button</string>
+			<key>uuid</key>
+			<string>button</string>
+		</dict>
+		<dict>
+			<key>name</key>
+			<string>MediaButtons</string>
+			<key>uuid</key>
+			<string>media</string>
+		</dict>
+	</array>
+	<key>hidLanguages</key>
+	<array>
+		<string>en</string>
+	</array>
+	<key>keepAliveSendStatsAsBody</key>
+	<true/>
+	<key>manufacturer</key>
+	<string>Nobody</string>
+	<key>model</key>
+	<string>MADE-UP</string>
+	<key>modes</key>
+	<dict>
+		<key>resources</key>
+		<array>
+			<dict>
+				<key>resourceID</key>
+				<integer>1</integer>
+				<key>transferPriority</key>
+				<integer>7</integer>
+				<key>transferType</key>
+				<integer>3</integer>
+				<key>unborrowConstraint</key>
+				<integer>8</integer>
+			</dict>
+			<dict>
+				<key>borrowConstraint</key>
+				<integer>5</integer>
+				<key>resourceID</key>
+				<integer>2</integer>
+				<key>takeConstraint</key>
+				<integer>6</integer>
+				<key>transferPriority</key>
+				<integer>4</integer>
+				<key>transferType</key>
+				<integer>1</integer>
+			</dict>
+		</array>
+	</dict>
+	<key>name</key>
+	<string>Pretend car</string>
+	<key>oemIconLabel</key>
+	<string>MADE UP</string>
+	<key>pi</key>
+	<string>00000000-0000-4000-8000-000000000001</string>
+	<key>sourceVersion</key>
+	<string>9.8.7</string>
+	<key>statusFlags</key>
+	<integer>10</integer>
+</dict>
+</plist>
