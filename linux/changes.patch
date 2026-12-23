@@ -46,6 +46,206 @@ Builds the V831's clock driver. It can go once Linux knows the V831 itself.
  sun8i-r-ccu-y			+= ccu-sun8i-r.o
  sun9i-a80-ccu-y			+= ccu-sun9i-a80.o
 
+Stops the Wi-Fi driver's receive loop when reading from the radio fails. Linux counted the data as read and went on,
+while it still lay in the radio. It's Alastair D'Silva's (2fc87b00daf2), without its part for a check that Linux 6.18
+doesn't have, and goes once our Linux has it.
+
+--- a/drivers/net/wireless/realtek/rtw88/sdio.c
++++ b/drivers/net/wireless/realtek/rtw88/sdio.c
+@@ -980,7 +980,7 @@ static void rtw_sdio_rx_skb(struct rtw_d
+ 	ieee80211_rx_irqsafe(rtwdev->hw, skb);
+ }
+ 
+-static void rtw_sdio_rxfifo_recv(struct rtw_dev *rtwdev, u32 rx_len)
++static int rtw_sdio_rxfifo_recv(struct rtw_dev *rtwdev, u32 rx_len)
+ {
+ 	struct rtw_sdio *rtwsdio = (struct rtw_sdio *)rtwdev->priv;
+ 	const struct rtw_chip_info *chip = rtwdev->chip;
+@@ -997,12 +997,12 @@ static void rtw_sdio_rxfifo_recv(struct
+ 
+ 	skb = dev_alloc_skb(bufsz);
+ 	if (!skb)
+-		return;
++		return -ENOMEM;
+ 
+ 	ret = rtw_sdio_read_port(rtwdev, skb->data, bufsz);
+ 	if (ret) {
+ 		dev_kfree_skb_any(skb);
+-		return;
++		return ret;
+ 	}
+ 
+ 	while (true) {
+@@ -1011,7 +1011,7 @@ static void rtw_sdio_rxfifo_recv(struct
+ 					   &pkt_stat, &rx_status);
+ 		if (ret) {
+ 			dev_kfree_skb_any(skb);
+-			return;
++			return ret;
+ 		}
+ 
+ 		pkt_offset = pkt_desc_sz + pkt_stat.drv_info_sz +
+@@ -1047,11 +1047,14 @@ static void rtw_sdio_rxfifo_recv(struct
+ 		skb_reserve(skb, curr_pkt_len);
+ 		rx_len -= curr_pkt_len;
+ 	}
++
++	return 0;
+ }
+ 
+ static void rtw_sdio_rx_isr(struct rtw_dev *rtwdev)
+ {
+ 	u32 rx_len, hisr, total_rx_bytes = 0;
++	int ret;
+ 
+ 	do {
+ 		if (rtw_chip_wcpu_8051(rtwdev))
+@@ -1062,7 +1065,9 @@ static void rtw_sdio_rx_isr(struct rtw_d
+ 		if (!rx_len)
+ 			break;
+ 
+-		rtw_sdio_rxfifo_recv(rtwdev, rx_len);
++		ret = rtw_sdio_rxfifo_recv(rtwdev, rx_len);
++		if (ret)
++			break;
+ 
+ 		total_rx_bytes += rx_len;
+ 
+
+Tells the radio that its "data is waiting" was seen, and does so before the data is read. Linux left that one out, so
+the radio could go on asking without end and hang the whole system, seen by others on this very chip. Alastair D'Silva's
+fix (a468dc94161a) also switches the radio's interrupts off meanwhile, under a lock that Linux 6.18 doesn't have.
+Linux's driver for the V831's card slots already does that on its side, so this short form is ours. It leaves out the
+rule for radios built around an 8051, where software must not do this. Ours isn't one, and no other is built. It goes
+once our Linux has the full one.
+
+--- a/drivers/net/wireless/realtek/rtw88/sdio.c
++++ b/drivers/net/wireless/realtek/rtw88/sdio.c
+@@ -1104,15 +1104,12 @@ static void rtw_sdio_handle_interrupt(st
+ 	rtwsdio->irq_thread = current;
+ 
+ 	hisr = rtw_read32(rtwdev, REG_SDIO_HISR);
++	rtw_write32(rtwdev, REG_SDIO_HISR, hisr);
+ 
+ 	if (hisr & REG_SDIO_HISR_TXERR)
+ 		rtw_sdio_tx_err_isr(rtwdev);
+-	if (hisr & REG_SDIO_HISR_RX_REQUEST) {
+-		hisr &= ~REG_SDIO_HISR_RX_REQUEST;
++	if (hisr & REG_SDIO_HISR_RX_REQUEST)
+ 		rtw_sdio_rx_isr(rtwdev);
+-	}
+-
+-	rtw_write32(rtwdev, REG_SDIO_HISR, hisr);
+ 
+ 	rtwsdio->irq_thread = NULL;
+ }
+
+Sends a broadcast at once, unless a phone on the hotspot dozes. Then 16 may wait for it to wake, and one more every
+tenth of a second, and the rest still go at once. Linux let all of them wait, and a pile of them held up everything else
+for seconds. Both are Luka Gejak's and in Linux 7.4 (0bc4a591d152 and ff4d3699bf38), without the half for USB radios.
+Theirs also lets only the key exchange, ARP and DHCP wait. That's left out, since a dozing iPhone would miss the
+messages CarPlay is found by. They go with the move to 7.4, and that rule then needs another look.
+
+--- a/drivers/net/wireless/realtek/rtw88/main.c
++++ b/drivers/net/wireless/realtek/rtw88/main.c
+@@ -2165,6 +2165,9 @@ int rtw_core_init(struct rtw_dev *rtwdev
+ 
+ 	spin_lock_init(&rtwdev->txq_lock);
+ 	spin_lock_init(&rtwdev->tx_report.q_lock);
++	spin_lock_init(&rtwdev->hiq_lock);
++	rtwdev->hiq_budget = RTW_TX_HIQ_BUDGET_MAX;
++	rtwdev->hiq_refill = jiffies;
+ 
+ 	mutex_init(&rtwdev->mutex);
+ 	mutex_init(&rtwdev->hal.tx_power_mutex);
+--- a/drivers/net/wireless/realtek/rtw88/main.h
++++ b/drivers/net/wireless/realtek/rtw88/main.h
+@@ -2095,6 +2095,11 @@ struct rtw_dev {
+ 
+ 	struct rtw_tx_report tx_report;
+ 
++	/* protects hiq_budget and hiq_refill */
++	spinlock_t hiq_lock;
++	u32 hiq_budget;
++	unsigned long hiq_refill;
++
+ 	struct {
+ 		/* indicate the mail box to use with fw */
+ 		u8 last_box_num;
+--- a/drivers/net/wireless/realtek/rtw88/sdio.c
++++ b/drivers/net/wireless/realtek/rtw88/sdio.c
+@@ -942,6 +942,9 @@ static int rtw_sdio_tx_write(struct rtw_
+ 	enum rtw_tx_queue_type queue = rtw_tx_queue_mapping(skb);
+ 	struct rtw_sdio_tx_data *tx_data;
+ 
++	if (queue == RTW_TX_QUEUE_HI0 && !rtw_tx_bmc_use_hiq(rtwdev, skb))
++		queue = rtw_tx_ac_to_hwq(skb_get_queue_mapping(skb));
++
+ 	rtw_sdio_tx_skb_prepare(rtwdev, pkt_info, skb, queue);
+ 
+ 	tx_data = rtw_sdio_get_tx_data(skb);
+--- a/drivers/net/wireless/realtek/rtw88/tx.c
++++ b/drivers/net/wireless/realtek/rtw88/tx.c
+@@ -757,3 +757,38 @@ enum rtw_tx_queue_type rtw_tx_queue_mapp
+ 	return queue;
+ }
+ EXPORT_SYMBOL(rtw_tx_queue_mapping);
++
++static bool rtw_tx_hiq_take_budget(struct rtw_dev *rtwdev)
++{
++	unsigned long flags, elapsed, add;
++	bool ok;
++
++	spin_lock_irqsave(&rtwdev->hiq_lock, flags);
++
++	elapsed = jiffies - rtwdev->hiq_refill;
++	add = elapsed / RTW_TX_HIQ_REFILL_INTERVAL;
++	if (add) {
++		rtwdev->hiq_budget = min_t(unsigned long, rtwdev->hiq_budget + add,
++					   RTW_TX_HIQ_BUDGET_MAX);
++
++		/* keep the unfinished part of the interval for the next unit */
++		rtwdev->hiq_refill = jiffies - elapsed % RTW_TX_HIQ_REFILL_INTERVAL;
++	}
++
++	ok = rtwdev->hiq_budget > 0;
++	if (ok)
++		rtwdev->hiq_budget--;
++
++	spin_unlock_irqrestore(&rtwdev->hiq_lock, flags);
++
++	return ok;
++}
++
++bool rtw_tx_bmc_use_hiq(struct rtw_dev *rtwdev, struct sk_buff *skb)
++{
++	struct ieee80211_tx_info *info = IEEE80211_SKB_CB(skb);
++
++	return (info->flags & IEEE80211_TX_CTL_SEND_AFTER_DTIM) &&
++	       rtw_tx_hiq_take_budget(rtwdev);
++}
++EXPORT_SYMBOL(rtw_tx_bmc_use_hiq);
+--- a/drivers/net/wireless/realtek/rtw88/tx.h
++++ b/drivers/net/wireless/realtek/rtw88/tx.h
+@@ -10,6 +10,9 @@
+ #define RTW_TX_PROBE_TIMEOUT_SHORT	msecs_to_jiffies(500)
+ #define RTW_TX_PROBE_TIMEOUT_LONG	msecs_to_jiffies(2500)
+ 
++#define RTW_TX_HIQ_REFILL_INTERVAL	(HZ / 10)
++#define RTW_TX_HIQ_BUDGET_MAX		16
++
+ struct rtw_tx_desc {
+ 	__le32 w0;
+ 	__le32 w1;
+@@ -115,6 +118,7 @@ rtw_tx_write_data_h2c_get(struct rtw_dev
+ 
+ enum rtw_tx_queue_type rtw_tx_ac_to_hwq(enum ieee80211_ac_numbers ac);
+ enum rtw_tx_queue_type rtw_tx_queue_mapping(struct sk_buff *skb);
++bool rtw_tx_bmc_use_hiq(struct rtw_dev *rtwdev, struct sk_buff *skb);
+ 
+ static inline
+ void fill_txdesc_checksum_common(u8 *txdesc, size_t words)
+
 Builds the V831's pin driver. It can go once Linux knows the V831 itself.
 
 --- a/drivers/pinctrl/sunxi/Kconfig
