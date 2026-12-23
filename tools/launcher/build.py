@@ -13,8 +13,8 @@ CRATE = Path(__file__).parent
 DONGLE = "armv7-unknown-linux-musleabihf"
 
 
-def cargo(*arguments):
-    environment = os.environ | {"RUSTFLAGS": f"--remap-path-prefix={CARGO_HOME}=/cargo"}
+def cargo(*arguments, flags=""):
+    environment = os.environ | {"RUSTFLAGS": f"--remap-path-prefix={CARGO_HOME}=/cargo {flags}"}
     subprocess.run(
         ["cargo", "build", "--locked", "--quiet", "--release", *arguments], check=True, cwd=CRATE, env=environment)
 
@@ -22,7 +22,9 @@ def cargo(*arguments):
 
 
 def launcher():
-    return (cargo("--bin", "launch", "--target", DONGLE) / DONGLE / "release/launch").read_bytes()
+    folder = cargo("--bin", "launch", "--target", DONGLE, flags="-Ctarget-cpu=cortex-a7")
+
+    return (folder / DONGLE / "release/launch").read_bytes()
 
 
 def tools():

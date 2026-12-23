@@ -52,7 +52,9 @@ class LauncherTest(unittest.TestCase):
         # Without PATH, Python takes /usr/bin's qemu-arm and not the one tests/check.py looked at
         environment = {"CONTENT_LENGTH": str(length), "PATH": os.environ["PATH"], "REQUEST_METHOD": method}
 
-        launch = ["qemu-arm", self.folder / "launch", self.folder / "pc-public", self.launch_folder]
+        # The dongle's processor, which lacks some of what qemu-arm's own can do
+        launch = [
+            "qemu-arm", "-cpu", "cortex-a7", self.folder / "launch", self.folder / "pc-public", self.launch_folder]
 
         # As the page runs it, with its errors in the answer
         result = subprocess.run(launch, env=environment, input=body, stderr=subprocess.STDOUT, stdout=subprocess.PIPE)
