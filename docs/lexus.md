@@ -63,7 +63,7 @@ The phone's side asks, the car answers. The same messages in the same order in a
 | `1D01` | car | 336 | `3:574` | What it can do, below |
 | `1D02` | phone | 6 | `3:611` | Accepted |
 | `AA00` | phone | 6 | `3:612` | Your certificate? |
-| `AA01` | car | 918 | `3:613`, `3:619` | The certificate, 912 bytes |
+| `AA01` | car | 918 | `3:613`, `3:619` | The certificate, 908 bytes behind its part's 4 |
 | `AA02` | phone | 30 | `3:620` | Sign this: 20 bytes, by its length |
 | `AA03` | car | 138 | `3:633` | The signature: 128 bytes, by its length. It takes 0.26 s |
 | `AA05` | phone | 6 | `3:646` | Signed in |
@@ -193,7 +193,7 @@ What the numbers mean comes from public projects, not from the logs, and so does
   - Starts 1 and 3: it takes the screen (`transferType` 1) and leaves the sound as it is, at 11.57 and 11.82 (`1:1121`, `3:1122`). CarPlay's picture has to wait for `requestUI`.
   - Start 2: it gives the screen back (`transferType` 4) and borrows the main sound (`transferType` 3), at 10.31 (`2:1120`). `requestUI` comes at once.
 - **`requestUI`, without an address, asks for CarPlay's picture:** at 26.06 / 10.32 / 20.78 (`1:1246`, `2:1135`, `3:1431`).
-- **The phone's side says who has what before it opens anything.** A `modesChanged` goes out first each time: with the screen on the phone before each of the 5 pictures (`1:1258`, `2:1147`, `2:2270`, `3:1443`, `3:1984`), and with the main sound on the phone before each of the 15 sounds, for Siri with speech on too (`2:2430`, `2:2579`). In the log's numbers, 1 is the phone and 2 the car.
+- **The phone's side says who has what before it opens anything.** A `modesChanged` goes out first: with the screen on the phone before each of the 5 pictures (`1:1258`, `2:1147`, `2:2270`, `3:1443`, `3:1984`), and with the main sound on the phone before each of the 15 sounds, for Siri with speech on too (`2:2430`, `2:2579`). Four of the sounds follow the last one's `TEARDOWN` without a new message, since the sound is still the phone's (`2:2719`, `2:3030`, `2:3325`, `2:3633`). In the log's numbers, 1 is the phone and 2 the car.
 - When a picture ends, `TEARDOWN` goes first and the `modesChanged` that gives the screen to the car right behind it (`2:2159`, `2:2170`).
 - The car answers each `modesChanged` with `200`, 89 of them in start 2.
 - That `changeModes` and `requestUI` come over the connection to `eventPort` is from public projects too. The logs don't say.
