@@ -10,8 +10,8 @@
 #   root              unsquashfs -d root <unpacked>/factory/rootfs.fex
 #
 # It needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, curl 8.5.0, dtc 1.7.0, flex
-# 2.6.4, gdb-multiarch 15.1, patch 2.7.6, Python 3.12.3 with its own library only, QEMU 11.2.0, Rust 1.100.1 by
-# rust-toolchain.toml, and squashfs-tools 4.6.1
+# 2.6.4, gdb-multiarch 15.1, kmod 31, OpenSSL 3.0.13, patch 2.7.6, Python 3.12.3 with its own library only, QEMU
+# 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and Zig 0.17.1
 import hashlib
 import os
 import shutil
@@ -33,6 +33,7 @@ GROUPS = {
 # U-Boot's own in front of Linux, image_header_t in its include/image.h
 HEADER = 64
 QEMU = "11.2.0"
+ZIG = "0.17.1"
 
 
 def build_linux(folder, *options):
@@ -43,12 +44,12 @@ def build_linux(folder, *options):
 
 
 def check(folder, groups):
-    for emulator in ["qemu-arm", "qemu-system-arm"]:
+    for command, wanted in [("qemu-arm --version", QEMU), ("qemu-system-arm --version", QEMU), ("zig version", ZIG)]:
         version = subprocess.run(
-            [emulator, "--version"], check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines()[0]
-        print(version)
-        if QEMU not in version.split():
-            sys.exit(f"{emulator} has to be version {QEMU}")
+            command.split(), check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines()[0]
+        print(f"{command}: {version}")
+        if wanted not in version.split():
+            sys.exit(f"{command} has to say {wanted}")
 
     # An older program in them could pass for this one
     cargo = folder / "cargo"
@@ -59,6 +60,7 @@ def check(folder, groups):
 
     linux = build_linux(folder / "linux")
     swap_linux = build_linux(folder / "swap", "tests/linux/swap.options")
+    subprocess.run(["radio/build.sh", folder], check=True)
 
     size = HEADER + linux.stat().st_size
     slot = flash.SLOTS["boot"][1]
@@ -69,6 +71,7 @@ def check(folder, groups):
     os.environ |= {
         "CARGO_TARGET_DIR": str(cargo),
         "DONGLE_LINUX": str(linux),
+        "DONGLE_RADIO": str(folder / "radio"),
         "DONGLE_SWAP_LINUX": str(swap_linux),
     }
 

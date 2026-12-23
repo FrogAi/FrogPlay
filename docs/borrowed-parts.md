@@ -8,9 +8,14 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | :- | :- | :- | :- | :- |
 | Linux | 6.18.70 | GPL-2.0 WITH Linux-syscall-note | Our Linux | The newest long-term version on 2026-12-22; `linux/build.sh` checks it against the checksum in kernel.org's signed list, copied into the script |
 | Four fixes to Linux's USB driver, by Elvira Khabirova and Bobek Brzeczyszczykiewicz | Linux's commits a21aced0fc77 and 0a3f238ecbc5, and 15022196 and 15022197 on Linux's patchwork | As Linux | Our Linux | `linux/changes.patch` says what each is for, and when it can go |
-| musl | 1.2.5, as Rust 1.100.1 ships it | MIT | The launcher, and our programs in our Linux | The C library Rust builds into each program for the dongle |
+| hostapd | 2.12.2 | BSD-3-Clause | The radio's parts | Opens the dongle's hotspot. `radio/build.sh` builds it with its own encryption code and only what WPA2 with AES needs |
+| libnl-tiny, by the OpenWrt project | Commit 40493a655d8c, the newest on 2026-12-22. It has no releases | LGPL-2.1 | hostapd | How hostapd talks to Linux's Wi-Fi. A build we share needs its source and `radio/build.sh`, so that anyone can build hostapd with a changed one |
+| Realtek's firmware for the RTL8821CS | 24.11.0 for Wi-Fi and 0x75b8f098 for Bluetooth, from linux-firmware 20261124 | Its own, in linux-firmware's `LICENCE.rtlwifi_firmware.txt`: it can be shared unchanged, with that text | The radio's parts | Runs in the radio itself, which keeps none of its own |
+| wireless-regdb | 2026.09.03 | ISC | The radio's parts | Each country's Wi-Fi rules. Without them Linux allows no hotspot on the fast channels |
+| musl | 1.2.5, as Rust 1.100.1 and Zig 0.17.1 ship it | MIT | The launcher, our programs in our Linux, and hostapd | The C library Rust and Zig build into each program for the dongle |
 | Rust's standard library | 1.100.1 | MIT OR Apache-2.0 | Every Rust program | The language's own library. It builds in addr2line 0.27.1, gimli 0.34.0, hashbrown 0.17.1, miniz_oxide 0.9.1, object 0.39.1 and rustc-demangle 0.1.28 (MIT OR Apache-2.0, miniz_oxide also Zlib), for its hash maps and to say where a program failed |
 | LLVM's libunwind, crtbegin and crtend, and compiler-rt's builtins | As Rust 1.100.1 ships them, from LLVM 23.1.5 | Apache-2.0 WITH LLVM-exception | The launcher, and our programs in our Linux | What Rust builds into each program for the dongle for unwinding, a program's start and end, and arithmetic the processor lacks |
+| Zig's compiler-rt | 0.17.1 | MIT | hostapd | The same arithmetic, for what Zig builds |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | The launcher, `key` and `sign` | Ed25519 signatures. Writing our own would be a security risk |
 | curve25519-dalek | 5.1.0 | BSD-3-Clause | The same | Used by ed25519-dalek |
 | subtle | 2.6.1 | BSD-3-Clause | The same | Used by curve25519-dalek, for comparisons that take the same time whatever the values |
@@ -34,4 +39,4 @@ These run while the launcher's programs are built and aren't in them: rustc_vers
 
 xfel 1.4.0 (MIT) talks to the dongle over USB recovery, and its program that sets up the memory runs on the dongle, from the owner's own copy.
 
-These build and test our Linux and our programs, and aren't in them: for Linux, kernel.org's GCC 16.2.0 with binutils 2.47.20260726, which `linux/build.sh` checks as it does Linux itself, and for the rest, binutils 2.42 and GCC 13.3.0 for ARM, dtc 1.7.0 and squashfs-tools 4.6.1, all Ubuntu's, and QEMU 11.2.0. squashfs-tools 4.7 to 4.7.5 have a fault in duplicate checking that 4.7.6 fixes.
+These build and test our Linux and our programs, and aren't in them: for Linux, kernel.org's GCC 16.2.0 with binutils 2.47.20260726, which `linux/build.sh` checks as it does Linux itself, for hostapd Zig 0.17.1, and for the rest, binutils 2.42 and GCC 13.3.0 for ARM, dtc 1.7.0, kmod 31, OpenSSL 3.0.13 and squashfs-tools 4.6.1, all Ubuntu's, and QEMU 11.2.0. squashfs-tools 4.7 to 4.7.5 have a fault in duplicate checking that 4.7.6 fixes.

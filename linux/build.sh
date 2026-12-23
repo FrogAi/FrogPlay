@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds linux.bin, our Linux for the dongle, in a folder that exists: linux/build.sh <folder> [<options file>...]
+# Builds linux.bin, our Linux for the dongle, and the folder modules, its radio's drivers, in a folder that exists:
+# linux/build.sh <folder> [<options file>...]
 set -eu
 
 here=$(dirname "$0")
@@ -7,8 +8,7 @@ folder=$(realpath "$1")
 shift
 
 # A name for all that goes into this build. An update tells two builds apart by it
-version=$({ (cd "$here" && find . -type f -exec sha256sum {} + | sort); cat /dev/null "$@"; } |
-	sha256sum | cut --characters=-12)
+version=$("$here/../tools/name.sh" "$here" "$@")
 if [ "$(cat "$folder/version" 2>/dev/null)" = "$version" ]; then
 	echo "$folder/linux.bin is up to date"
 	exit
@@ -23,23 +23,19 @@ export KBUILD_BUILD_USER=FrogAi
 export LOCALVERSION="-$version"
 
 description=allwinner/sun8i-v831-ottocast-u2-air.dtb
-source=$folder/linux-6.18.70
+release=6.18.70
+source=$folder/linux-$release
 
 # <file under kernel.org's pub> <checksum>
 unpack() {
 	archive=$folder/${1##*/}
-	if [ ! -e "$archive" ] && ! curl --fail --output "$archive" --show-error --silent \
-		"https://cdn.kernel.org/pub/$1"; then
-		rm -f "$archive"
-		exit 1
-	fi
-	echo "$2  $archive" | sha256sum --check --quiet
+	"$here/../tools/fetch.sh" "https://cdn.kernel.org/pub/$1" "$2" "$archive"
 	tar --directory="$folder" --extract --file="$archive"
 }
 
-rm -rf "$folder/linux.bin" "$folder/version" "$source"
+rm -rf "$folder/installed" "$folder/linux.bin" "$folder/modules" "$folder/version" "$source"
 # The newest on 2026-12-22, Linux's long-term version. The checksums are from kernel.org's signed lists, sha256sums.asc
-unpack linux/kernel/v6.x/linux-6.18.70.tar.xz \
+unpack "linux/kernel/v6.x/linux-$release.tar.xz" \
 	92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c
 unpack tools/crosstool/files/bin/x86_64/16.2.0/x86_64-gcc-16.2.0-nolibc-arm-linux-gnueabi.tar.xz \
 	c28250ae47fb5fb40ddbdfe509fc3c281d2a58fa71f28004bfb985eaec473981
@@ -55,8 +51,21 @@ if grep --invert-match "^#" "$source/asked" |
 	exit 1
 fi
 
-make --directory="$source" --jobs=4 --silent "$description" zImage
+make --directory="$source" --jobs=4 --silent "$description" modules zImage
 "${CROSS_COMPILE}gcc" -c -o "$source/start.o" "$here/start.S"
 "${CROSS_COMPILE}objcopy" -O binary "$source/start.o" "$source/start.bin"
 cat "$source/start.bin" "$source/arch/arm/boot/zImage" "$source/arch/arm/boot/dts/$description" > "$folder/linux.bin"
+
+make --directory="$source" --silent INSTALL_MOD_PATH="$folder/installed" INSTALL_MOD_STRIP=1 modules_install
+mkdir "$folder/modules"
+# In the order they load, each behind what it needs. The drivers ask for the encryption by its name while they run, and
+# Linux can't load it then without a modprobe. In a variable first, since a pipe would hide that one is missing
+modules=$(for name in aes_generic ccm cmac ctr rtw88_8821cs ecdh_generic hci_uart; do
+	modprobe --config=/dev/null --dirname="$folder/installed" --set-version="$release$LOCALVERSION" --show-depends "$name"
+done)
+number=10
+for module in $(echo "$modules" | sed --quiet "s/^insmod //p" | awk '!seen[$0]++'); do
+	cp "$module" "$folder/modules/$number-${module##*/}"
+	number=$((number + 1))
+done
 echo "$version" > "$folder/version"

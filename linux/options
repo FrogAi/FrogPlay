@@ -1,10 +1,16 @@
 # What the dongle needs on top of Linux's allnoconfig. linux/build.sh ends when Linux leaves one of these out
 
+# Without EXPERT Linux keeps a lot that nothing here uses, such as screens and keyboards. With it, whatever isn't in this
+# file is out, so what it would have by itself and does need is named too
+CONFIG_EXPERT=y
+
 # The chip. NEON is for our programs' encryption and sound, 814220 is a fault in Cortex-A7, and IDIV uses its divider
+CONFIG_ARCH_MULTIPLATFORM=y
 CONFIG_ARCH_MULTI_V7=y
 CONFIG_ARCH_SUNXI=y
 CONFIG_ARM_ERRATA_814220=y
 CONFIG_ARM_PATCH_IDIV=y
+CONFIG_ARM_THUMB=y
 CONFIG_MACH_SUN8I=y
 CONFIG_MMU=y
 CONFIG_NEON=y
@@ -25,18 +31,28 @@ CONFIG_BLK_DEV_INITRD=y
 CONFIG_DEVTMPFS=y
 CONFIG_KERNEL_XZ=y
 
-# Programs. Rust's sleep crashes without COMPAT_32BIT_TIME. The others are on anyway until EXPERT is
+# Programs. Rust's sleep crashes without COMPAT_32BIT_TIME
+CONFIG_BLOCK=y
 CONFIG_COMPAT_32BIT_TIME=y
 CONFIG_EPOLL=y
+CONFIG_EVENTFD=y
+CONFIG_FILE_LOCKING=y
 CONFIG_FUTEX=y
 CONFIG_MULTIUSER=y
+CONFIG_POSIX_TIMERS=y
 CONFIG_PRINTK=y
 CONFIG_PROC_FS=y
+CONFIG_PROC_SYSCTL=y
 CONFIG_SHMEM=y
+CONFIG_SIGNALFD=y
 CONFIG_SYSFS=y
+CONFIG_TIMERFD=y
 CONFIG_TTY=y
 
-# A crash ends in a restart at once
+# A crash ends in a restart at once. Its addresses in the log are named in System.map, in the folder of Linux's source:
+# with KALLSYMS the log would name them itself, for 164 KB
+CONFIG_BUG=y
+CONFIG_DEBUG_BUGVERBOSE=y
 CONFIG_PANIC_ON_OOPS=y
 CONFIG_PANIC_TIMEOUT=-1
 
@@ -71,9 +87,31 @@ CONFIG_PSTORE=y
 CONFIG_PSTORE_CONSOLE=y
 CONFIG_PSTORE_RAM=y
 
+# The radio. Its drivers are modules, beside their firmware, since they don't fit the slot that Linux starts from.
+# CERTIFICATION_ONUS lets Linux take the country rules without the code that checks their signature: they come in our own
+# update, which is signed as a whole
+CONFIG_BT=m
+CONFIG_BT_BREDR=y
+CONFIG_BT_HCIUART=m
+CONFIG_BT_HCIUART_RTL=y
+CONFIG_CFG80211=m
+CONFIG_CFG80211_CERTIFICATION_ONUS=y
+CONFIG_INET=y
+CONFIG_MAC80211=m
+CONFIG_MODULES=y
+CONFIG_NET=y
+CONFIG_NETDEVICES=y
+CONFIG_PACKET=y
+CONFIG_RTW88=m
+CONFIG_RTW88_8821CS=m
+CONFIG_WLAN=y
+CONFIG_WLAN_VENDOR_REALTEK=y
+
 # Bluetooth's serial port
 CONFIG_SERIAL_8250=y
 CONFIG_SERIAL_8250_DW=y
+CONFIG_SERIAL_DEV_BUS=y
+CONFIG_SERIAL_DEV_CTRL_TTYPORT=y
 
 # The flash
 CONFIG_MTD=y

@@ -22,6 +22,11 @@
 	model = "Ottocast U2-Air";
 	compatible = "ottocast,u2-air", "allwinner,sun8i-v831";
 
+	/* Linux would call it 0 otherwise, the first one that it finds */
+	aliases {
+		i2c2 = &i2c2;
+	};
+
 	/*
 	 * Linux stops the watchdog right before a restart otherwise, and stays
 	 * stuck when it hangs there.
