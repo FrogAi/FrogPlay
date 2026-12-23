@@ -77,7 +77,7 @@ class WifiTest(unittest.TestCase):
 
         result = run(NETWORK, "10", *PYTHON, code, *arguments)
 
-        self.assertEqual(result.returncode, 3)
+        self.assertEqual(result.returncode, 3, result.stderr)
         self.assertEqual(result.stderr, "The PC is offline until this is done\nerror\n")
         self.assertEqual(result.stdout, f"{NETWORK} {arguments}\n")
         self.assertEqual((self.folder / "network-at-the-end").read_text(), HOME)
@@ -98,7 +98,7 @@ class WifiTest(unittest.TestCase):
     def test_a_log_that_cant_be_read_costs_the_longest_wait(self):
         result = run(NETWORK, "10", *PYTHON, "import sys; sys.exit(3)", NO_LOG="1")
 
-        self.assertEqual(result.returncode, 3)
+        self.assertEqual(result.returncode, 3, result.stderr)
         self.assertGreaterEqual(since_home(), 20)
         self.assertLess(since_home(), 25)
 
