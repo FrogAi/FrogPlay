@@ -76,7 +76,7 @@ def check(folder, groups):
     }
 
     # The made-up path keeps LLVM's own part of them from being built
-    for fuzz in sorted(Path().glob("*/*/fuzz")):
+    for fuzz in sorted([*Path().glob("*/fuzz"), *Path().glob("*/*/fuzz")]):
         print(f"Checking {fuzz}")
         subprocess.run(["cargo", "check", "--locked"], check=True, cwd=fuzz,
                        env=os.environ | {"CUSTOM_LIBFUZZER_PATH": "/not/built"})
@@ -87,7 +87,7 @@ def check(folder, groups):
     release = cargo / build.DONGLE / "release"
     passed.write_text("".join(
         f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n"
-        for file in [linux, release / "launch"]))
+        for file in [release / "carplay", release / "launch", linux]))
     print(f"Every test passed. The programs they passed on are in {passed}")
 
 

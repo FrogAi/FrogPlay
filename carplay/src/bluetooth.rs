@@ -1,0 +1,290 @@
+//! The connection to the paired iPhone: calls it, takes its own call, and answers questions about our service.
+
+use std::ffi::c_short;
+use std::fs::File;
+use std::io::{self, ErrorKind, Read, Write};
+use std::mem;
+use std::time::{Duration, Instant};
+
+use crate::iap2::{Link, Message};
+use crate::linux::{self, Kind, READABLE, WRITABLE};
+use crate::pairing::{ADDRESS, KEY, Pairing};
+use crate::services;
+
+/// How long the iPhone gets to say where its service is, as in BlueZ's lib/sdp.c
+const ANSWER_LIMIT: Duration = Duration::from_secs(20);
+/// How long it gets to sign in, as in DiPlay. In its log an iPhone needed 5.7 s at most, or never said a word
+const SIGN_IN_LIMIT: Duration = Duration::from_secs(12);
+/// Between two calls. Longer than one looks for the iPhone, which may not get through to us meanwhile (chosen)
+const REST: Duration = Duration::from_secs(6);
+
+const ANYONE: [u8; ADDRESS] = [0; ADDRESS];
+// Where every iPhone had its service when somebody looked
+const USUAL_CHANNEL: u8 = 1;
+
+pub struct Bluetooth {
+    call: Call,
+    connection: Option<Connection>,
+    pairing: Pairing,
+
+    calls: File,
+    control: File,
+    questions: File,
+
+    // Those that ask about our service, with the longest answer each takes
+    guests: Vec<(File, usize)>,
+}
+
+enum Call {
+    Resting(Instant),
+    Reaching(File),
+    // Which of the names of its service it was asked for, and until when it can answer
+    Asking(File, usize, Instant),
+    Calling(File),
+}
+
+struct Connection {
+    file: File,
+    limit: Option<Instant>,
+    link: Link,
+}
+
+impl Bluetooth {
+    pub fn new(iphone: Option<[u8; KEY]>) -> Self {
+        Self {
+            call: Call::Resting(Instant::now()),
+            connection: None,
+            pairing: Pairing::new(iphone),
+
+            // Both are open before the power goes on, so nobody calls too early
+            calls: linux::listener(Kind::Serial, &serial_address(ANYONE, services::CHANNEL)),
+            control: linux::open_at(Kind::Management, &linux::MANAGEMENT),
+            questions: linux::listener(Kind::Services, &services_address(ANYONE)),
+
+            guests: Vec::new(),
+        }
+    }
+
+    /// This dongle's own address, once Bluetooth is ready
+    pub fn address(&self) -> [u8; ADDRESS] {
+        self.pairing.address
+    }
+
+    /// The iPhone has signed in, so its connection may last
+    pub fn keep(&mut self) {
+        if let Some(connection) = &mut self.connection {
+            connection.limit = None;
+        }
+    }
+
+    pub fn send(&mut self, message: &[u8]) {
+        if let Some(connection) = &mut self.connection {
+            connection.link.send(message);
+            if let Err(error) = connection.write() {
+                self.end(error);
+            }
+        }
+    }
+
+    /// Until `work` has something to do
+    pub fn wait(&self) {
+        let mut files: Vec<(&File, c_short)> = vec![
+            (&self.calls, READABLE), (&self.control, READABLE), (&self.questions, READABLE)];
+        files.extend(self.guests.iter().map(|(guest, _)| (guest, READABLE)));
+
+        let mut limits = Vec::new();
+        if let Some(connection) = &self.connection {
+            files.push((&connection.file, READABLE));
+            limits.extend(connection.limit);
+            limits.extend(connection.link.due());
+        } else {
+            match &self.call {
+                Call::Resting(end) => limits.extend(self.pairing.callable().map(|_| *end)),
+                Call::Reaching(file) | Call::Calling(file) => files.push((file, WRITABLE)),
+                Call::Asking(file, _, limit) => {
+                    files.push((file, READABLE));
+                    limits.push(*limit);
+                }
+            }
+        }
+
+        linux::wait(&files, limits.into_iter().min());
+    }
+
+    /// Does all that can be done without waiting, and gives back the iPhone's messages
+    pub fn work(&mut self) -> Vec<Message> {
+        let now = Instant::now();
+        // First, since it says who has paired
+        self.work_on_pairing();
+        self.answer_questions();
+        self.take_calls(now);
+
+        if self.connection.is_none() && let Err(error) = self.work_on_call(now) {
+            println!("the call failed: {error}");
+        }
+        // Also one that just came about, since we speak first
+        if let Some(connection) = &mut self.connection {
+            match connection.work(now) {
+                Ok(messages) => return messages,
+                Err(error) => self.end(error),
+            }
+        }
+
+        Vec::new()
+    }
+
+    fn answer_questions(&mut self) {
+        while let Some((guest, _)) = linux::accepted(&self.questions) {
+            let longest = linux::largest(&guest);
+            self.guests.push((guest, longest));
+        }
+
+        self.guests.retain_mut(|(guest, longest)| answer_guest(guest, *longest).is_ok());
+    }
+
+    fn connect(&mut self, file: File, now: Instant) {
+        self.connection = Some(Connection { file, limit: Some(now + SIGN_IN_LIMIT), link: Link::new(now) });
+        // One of ours that's still on its way ends with this
+        self.call = Call::Resting(now);
+    }
+
+    fn end(&mut self, error: io::Error) {
+        println!("the connection to the iPhone ended: {error}");
+        self.connection = None;
+        self.call = Call::Resting(Instant::now() + REST);
+    }
+
+    fn take_calls(&mut self, now: Instant) {
+        while let Some((file, address)) = linux::accepted(&self.calls) {
+            if !self.pairing.iphone().is_some_and(|iphone| address[2..].starts_with(&iphone)) {
+                println!("another device called");
+            } else if self.connection.as_ref().is_some_and(|connection| connection.link.answered()) {
+                println!("the iPhone called once more");
+            } else {
+                println!("the iPhone called");
+                self.connect(file, now);
+            }
+        }
+    }
+
+    fn work_on_call(&mut self, now: Instant) -> io::Result<()> {
+        // What goes wrong on the way leaves it at a rest
+        self.call = match mem::replace(&mut self.call, Call::Resting(now + REST)) {
+            Call::Resting(end) => match self.pairing.callable() {
+                Some(iphone) if end <= now => {
+                    println!("calling the iPhone");
+                    Call::Reaching(linux::call(Kind::Services, &services_address(iphone))?)
+                }
+                _ => Call::Resting(end),
+            },
+            Call::Reaching(file) => match linux::called(&file) {
+                Some(result) => {
+                    result?;
+                    ask(file, 0, now)?
+                }
+                None => Call::Reaching(file),
+            },
+            Call::Asking(mut file, place, limit) => match read(&mut file)? {
+                Some(answer) => match services::channel(&answer) {
+                    None if place + 1 < services::IPHONE.len() => ask(file, place + 1, now)?,
+                    channel => {
+                        println!("the iPhone's service is on channel {channel:?}");
+                        let address = serial_address(
+                            self.pairing.iphone().unwrap(), channel.unwrap_or(USUAL_CHANNEL));
+                        // The first connection only closes behind this, so the iPhone stays there
+                        Call::Calling(linux::call(Kind::Serial, &address)?)
+                    }
+                },
+                None if limit <= now => return Err(ErrorKind::TimedOut.into()),
+                None => Call::Asking(file, place, limit),
+            },
+            Call::Calling(file) => match linux::called(&file) {
+                Some(result) => {
+                    result?;
+                    println!("the iPhone took the call");
+                    self.connect(file, now);
+                    return Ok(());
+                }
+                None => Call::Calling(file),
+            },
+        };
+
+        Ok(())
+    }
+
+    fn work_on_pairing(&mut self) {
+        while let Some(message) = read(&mut self.control).unwrap() {
+            self.pairing.take(&message);
+        }
+        if let Some(message) = self.pairing.next() {
+            // It takes a message whole or not at all, and then says 0 bytes and answers why
+            let _ = self.control.write(&message).unwrap();
+        }
+    }
+}
+
+impl Connection {
+    fn work(&mut self, now: Instant) -> io::Result<Vec<Message>> {
+        if self.limit.is_some_and(|limit| limit <= now) {
+            return Err(ErrorKind::TimedOut.into());
+        }
+
+        let mut messages = Vec::new();
+        while let Some(data) = read(&mut self.file)? {
+            messages.extend(self.link.receive(now, &data).map_err(io::Error::other)?);
+        }
+        self.link.repeat(now);
+        self.write()?;
+
+        Ok(messages)
+    }
+
+    fn write(&mut self) -> io::Result<()> {
+        self.file.write_all(&self.link.outgoing())
+    }
+}
+
+// Until there's nothing more to answer. An error is one that has hung up
+fn answer_guest(guest: &mut File, longest: usize) -> io::Result<()> {
+    while let Some(question) = read(guest)? {
+        println!("asked about our service: {question:02x?}");
+        guest.write_all(&services::answer(&question, longest))?;
+    }
+
+    Ok(())
+}
+
+fn ask(mut file: File, place: usize, now: Instant) -> io::Result<Call> {
+    file.write_all(&services::question(services::IPHONE[place]))?;
+
+    Ok(Call::Asking(file, place, now + ANSWER_LIMIT))
+}
+
+// What's there by now, for all but the serial connection exactly one message
+fn read(file: &mut File) -> io::Result<Option<Vec<u8>>> {
+    // More than the longest message of any kind here
+    let mut data = vec![0; 4096];
+    match file.read(&mut data) {
+        Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
+        Ok(size) => {
+            data.truncate(size);
+            Ok(Some(data))
+        }
+        Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+// Linux's sockaddr_rc
+fn serial_address(device: [u8; ADDRESS], channel: u8) -> [u8; 10] {
+    let [a, b, c, d, e, f] = device;
+
+    [linux::BLUETOOTH, 0, a, b, c, d, e, f, channel, 0]
+}
+
+// Linux's sockaddr_l2, for the port where every device answers about its services, 1
+fn services_address(device: [u8; ADDRESS]) -> [u8; 14] {
+    let [a, b, c, d, e, f] = device;
+
+    [linux::BLUETOOTH, 0, 1, 0, a, b, c, d, e, f, 0, 0, 0, 0]
+}

@@ -34,7 +34,7 @@ These run while the launcher's programs are built and aren't in them: rustc_vers
 
 ## Used only for testing
 
-`tools/launcher/fuzz` feeds random input to the launcher's check, with cargo-fuzz, on the PC only. It adds libfuzzer-sys 0.4.13 ((MIT OR Apache-2.0) AND NCSA), which builds LLVM's libFuzzer into the fuzzing program, and arbitrary 1.5.0, cc 1.15.0, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192 and shlex 2.0.1 (all MIT OR Apache-2.0). `tools/launcher/fuzz/Cargo.lock` pins them, beside crates that only other systems build (`cargo tree`, 2026-12-21).
+`carplay/fuzz` and `tools/launcher/fuzz` feed random input to the code that reads an iPhone's bytes and to the launcher's check, with cargo-fuzz, on the PC only. They add libfuzzer-sys 0.4.13 ((MIT OR Apache-2.0) AND NCSA), which builds LLVM's libFuzzer into the fuzzing program, and arbitrary 1.5.0, cc 1.15.0, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192 and shlex 2.0.1 (all MIT OR Apache-2.0). Their `Cargo.lock` files pin them, beside crates that only other systems build (`cargo tree`, 2026-12-21).
 
 ## Tools
 

@@ -1,4 +1,5 @@
-# Builds the launcher's programs with cargo, in the folder CARGO_TARGET_DIR names, or else in the crate's own
+# Builds the launcher's programs with cargo, and any other crate's for the dongle, in the folder CARGO_TARGET_DIR names,
+# or else in the crate's own
 import os
 import subprocess
 
@@ -13,20 +14,24 @@ CRATE = Path(__file__).parent
 DONGLE = "armv7-unknown-linux-musleabihf"
 
 
-def cargo(*arguments, flags=""):
+def cargo(crate, *arguments, flags=""):
     environment = os.environ | {"RUSTFLAGS": f"--remap-path-prefix={CARGO_HOME}=/cargo {flags}"}
     subprocess.run(
-        ["cargo", "build", "--locked", "--quiet", "--release", *arguments], check=True, cwd=CRATE, env=environment)
+        ["cargo", "build", "--locked", "--quiet", "--release", *arguments], check=True, cwd=crate, env=environment)
 
-    return CRATE / os.environ.get("CARGO_TARGET_DIR", "target")
+    return crate / os.environ.get("CARGO_TARGET_DIR", "target")
+
+
+def for_dongle(crate, name):
+    folder = cargo(crate, "--bin", name, "--target", DONGLE, flags="-Ctarget-cpu=cortex-a7")
+
+    return folder / DONGLE / "release" / name
 
 
 def launcher():
-    folder = cargo("--bin", "launch", "--target", DONGLE, flags="-Ctarget-cpu=cortex-a7")
-
-    return (folder / DONGLE / "release/launch").read_bytes()
+    return for_dongle(CRATE, "launch").read_bytes()
 
 
 def tools():
     # The folder with key and sign, for this PC
-    return cargo("--bin", "key", "--bin", "sign") / "release"
+    return cargo(CRATE, "--bin", "key", "--bin", "sign") / "release"

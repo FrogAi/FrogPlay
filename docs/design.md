@@ -28,15 +28,18 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | File | Job |
 | :- | :- |
 | `apple_chip.rs` | Has the Apple chip sign, and reads its certificate once in each start |
-| `bluetooth.rs` | Pairing, calling the iPhone, the connection to it |
+| `bluetooth.rs` | Calls the iPhone, takes its call, and holds the connection to it |
 | `car.rs` | The car's half: be an iPhone on a cable, swap roles, the wired CarPlay session |
 | `dongle.rs` | Everything that's special to the U2-Air |
 | `iap2.rs` | Apple's accessory messages, which both halves speak, from either end |
 | `init.rs` | The program `init` |
+| `linux.rs` | What Rust's library doesn't have of Linux: Bluetooth's connections, and waiting for several things at once |
 | `main.rs` | The main loop, and the order of a start |
 | `network.rs` | Gives out addresses, and finds and answers names |
 | `page.rs` | The settings page and its icon |
+| `pairing.rs` | Bluetooth's settings, and who may pair and connect |
 | `phone.rs` | The iPhone's half: the wireless CarPlay session |
+| `services.rs` | Tells an iPhone what the dongle offers over Bluetooth, and finds the same on the iPhone |
 | `session.rs` | What both CarPlay sessions share: sign-in, encryption, requests, streams |
 | `sound.rs` | The sound thread |
 | `storage.rs` | Settings, pairing, the log of starts, and the records of both copies, which `init` uses too |

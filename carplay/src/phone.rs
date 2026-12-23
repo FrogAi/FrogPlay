@@ -1,0 +1,123 @@
+//! The iPhone's half: signs in with it, as a car that has wireless CarPlay.
+
+use crate::iap2::{self, Message, parameter, text};
+use crate::pairing::{ADDRESS, NAME};
+
+// The messages' numbers, and what's in them, are from CatPlay, LIVI and xcertplay, which agree on them
+const CERTIFICATE: u16 = 0xaa01;
+const CERTIFICATE_WANTED: u16 = 0xaa00;
+const CHALLENGE: u16 = 0xaa02;
+const IDENTIFICATION: u16 = 0x1d01;
+const IDENTIFICATION_REFUSED: u16 = 0x1d03;
+const IDENTIFICATION_WANTED: u16 = 0x1d00;
+const SIGNATURE: u16 = 0xaa03;
+const SIGNATURE_REFUSED: u16 = 0xaa04;
+const SIGNED_IN: u16 = 0xaa05;
+
+// All that wireless CarPlay needs, as mhi2 has it: we send the hotspot's details, with CarPlay's start and alone
+const SENT: [u16; 2] = [0x4301, 0x5703];
+// And the iPhone sends whether CarPlay can start, its name, language, time and ID, whether it does CarPlay without a
+// cable, its addresses, and its question for the hotspot's details
+const TAKEN: [u16; 8] = [0x4300, 0x4e09, 0x4e0a, 0x4e0b, 0x4e0c, 0x4e0d, 0x4e0e, 0x5702];
+
+#[derive(Debug, PartialEq)]
+pub enum Next {
+    Nothing,
+    Send(Vec<u8>),
+    SignedIn,
+}
+
+/// What a `message` from the iPhone calls for. `address` is this dongle's, and `sign` has the Apple chip do it
+pub fn answer(
+    message: &Message, address: [u8; ADDRESS], certificate: &[u8], sign: impl FnOnce(&[u8]) -> Vec<u8>) -> Next {
+    match message.id {
+        CERTIFICATE_WANTED => return Next::Send(iap2::message(CERTIFICATE, &[parameter(0, certificate)])),
+        CHALLENGE => {
+            if let Some(challenge) = message.parameter(0) {
+                return Next::Send(iap2::message(SIGNATURE, &[parameter(0, &sign(challenge))]));
+            }
+        }
+        // It names the parts that it didn't like, which are ours
+        IDENTIFICATION_REFUSED => println!("the iPhone refused what we are: {:02x?}", message.parameters),
+        IDENTIFICATION_WANTED => return Next::Send(iap2::message(IDENTIFICATION, &identification(address))),
+        SIGNATURE_REFUSED => println!("the iPhone refused the signature"),
+        SIGNED_IN => return Next::SignedIn,
+        id => println!("the iPhone sent {id:#06x} with {} bytes", message.parameters.len()),
+    }
+
+    Next::Nothing
+}
+
+fn identification(mut address: [u8; ADDRESS]) -> Vec<Vec<u8>> {
+    // Linux has it backwards
+    address.reverse();
+    let bluetooth = [parameter(0, &[0, 0]), text(1, "Bluetooth"), parameter(2, &[]), parameter(3, &address)];
+    // Its name has to be the hotspot's. A fifth part would claim the CarPlay that fills all of a car's screens
+    let carplay = [parameter(0, &[0, 1]), text(1, NAME), parameter(2, &[]), parameter(4, &[])];
+
+    vec![
+        text(0, NAME),
+        // Model, maker, number and versions
+        text(1, "U2-Air"),
+        text(2, NAME),
+        text(3, &address.map(|byte| format!("{byte:02x}")).concat()),
+        text(4, env!("CARGO_PKG_VERSION")),
+        text(5, "1"),
+        numbers(6, &SENT),
+        numbers(7, &TAKEN),
+        // It gives the iPhone no power, and takes none from it
+        parameter(8, &[0]),
+        parameter(9, &[0, 0]),
+        // The language now, and the only one there is
+        text(12, "en"),
+        text(13, "en"),
+        parameter(17, &bluetooth.concat()),
+        parameter(24, &carplay.concat()),
+    ]
+}
+
+fn numbers(id: u16, values: &[u16]) -> Vec<u8> {
+    parameter(id, &values.iter().flat_map(|value| value.to_be_bytes()).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BACKWARDS: [u8; ADDRESS] = [6, 5, 4, 3, 2, 1];
+
+    fn asked(id: u16, parameters: Vec<u8>) -> Next {
+        answer(&Message { id, parameters }, BACKWARDS, &[7; 3], |challenge| [challenge, challenge].concat())
+    }
+
+    #[test]
+    fn has_the_challenge_signed() {
+        assert_eq!(
+            asked(CHALLENGE, vec![0, 6, 0, 0, 8, 9]),
+            Next::Send(vec![0x40, 0x40, 0, 14, 0xaa, 3, 0, 8, 0, 0, 8, 9, 8, 9]));
+        assert_eq!(asked(CHALLENGE, vec![]), Next::Nothing);
+    }
+
+    #[test]
+    fn says_what_it_is() {
+        let Next::Send(data) = asked(IDENTIFICATION_WANTED, vec![]) else {
+            panic!("it said nothing");
+        };
+        let said = Message { id: IDENTIFICATION, parameters: data[6..].to_vec() };
+
+        // The address, the right way round
+        let bluetooth = Message { id: 0, parameters: said.parameter(17).unwrap().to_vec() };
+        assert_eq!(bluetooth.parameter(3), Some([1, 2, 3, 4, 5, 6].as_slice()));
+        assert_eq!(said.parameter(3), Some(b"010203040506\0".as_slice()));
+
+        // CarPlay without a cable, and not the kind for all of a car's screens
+        let carplay = Message { id: 0, parameters: said.parameter(24).unwrap().to_vec() };
+        assert_eq!((carplay.parameter(4), carplay.parameter(5)), (Some([].as_slice()), None));
+    }
+
+    #[test]
+    fn sends_the_certificate() {
+        assert_eq!(
+            asked(CERTIFICATE_WANTED, vec![]), Next::Send(vec![0x40, 0x40, 0, 13, 0xaa, 1, 0, 7, 0, 0, 7, 7, 7]));
+    }
+}

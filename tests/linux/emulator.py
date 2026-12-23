@@ -29,6 +29,12 @@ START = 0x40001000
 LIMIT = 60
 
 
+def firmware(radio):
+    # As programs() takes it. radio/build.sh puts it beside hostapd
+    folder = radio / "firmware"
+    return {f"/lib/firmware/{file.relative_to(folder)}": file for file in folder.rglob("*") if file.is_file()}
+
+
 def log(start):
     # Without the seconds that Linux puts in front of each line. The dongle's can hold wrong digits
     return re.sub(

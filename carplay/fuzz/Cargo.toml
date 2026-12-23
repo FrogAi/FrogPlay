@@ -1,0 +1,19 @@
+[package]
+name = "carplay-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "outside"
+path = "outside.rs"
+bench = false
+doc = false
+test = false

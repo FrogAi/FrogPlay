@@ -25,11 +25,9 @@ class DongleRadioTest(unittest.TestCase):
                 f"{(RADIO / 'hostapd.conf').read_text()}country_code=US\nssid=DongleTest\n"
                 f"wpa_psk={secrets.token_hex(32)}\n")
 
-            firmware = built / "firmware"
-            files = {f"/lib/firmware/{file.relative_to(firmware)}": file
-                     for file in firmware.rglob("*") if file.is_file()}
+            files = emulator.firmware(built) | emulator.modules(linux)
             files |= {"/hostapd": built / "hostapd", "/hostapd.conf": settings}
-            cls.log = dongle.log(linux, "radio.rs", str(COMMANDS), emulator.modules(linux) | files)
+            cls.log = dongle.log(linux, "radio.rs", str(COMMANDS), files)
         print(cls.log)
 
     def test_bluetooth_answers(self):

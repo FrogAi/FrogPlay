@@ -60,7 +60,7 @@ make --directory="$source" --silent INSTALL_MOD_PATH="$folder/installed" INSTALL
 mkdir "$folder/modules"
 # In the order they load, each behind what it needs. The drivers ask for the encryption by its name while they run, and
 # Linux can't load it then without a modprobe. In a variable first, since a pipe would hide that one is missing
-modules=$(for name in aes_generic ccm cmac ctr rtw88_8821cs ecdh_generic hci_uart; do
+modules=$(for name in aes_generic ccm cmac ctr rtw88_8821cs ecdh_generic hci_uart rfcomm; do
 	modprobe --config=/dev/null --dirname="$folder/installed" --set-version="$release$LOCALVERSION" --show-depends "$name"
 done)
 number=10
