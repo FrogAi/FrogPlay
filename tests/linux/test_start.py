@@ -62,6 +62,7 @@ class StartTest(unittest.TestCase):
             "hang": [linux, first_programs, "hang"],
             "healthy": [linux, first_programs],
             "memory test": [linux, first_programs, "memory-test 30"],
+            "radio": [linux, emulator.programs(file, "radio.rs", emulator.modules(file)), "load"],
             "stuck": [start_code + struct.pack("<I", 0xEAFFFFFE) + zimage[4:] + description],
         }
         with ThreadPoolExecutor() as pool:
@@ -144,6 +145,12 @@ class StartTest(unittest.TestCase):
     def test_radio_clock(self):
         # Linux switches off a clock that nothing uses, and this one is off at bit 31
         self.assertEqual(self.starts["hang"].registers[0x07000160], 1 << 31)
+
+    def test_radio_drivers_load(self):
+        start = self.starts["radio"]
+
+        self.assertIn("every driver is loaded", emulator.log(start))
+        self.assertEqual(ending(start), IN_RECOVERY)
 
     def test_usb_port_starts_as_a_device(self):
         start = self.starts["hang"]

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import time
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 from tools.launcher import build
@@ -35,6 +35,11 @@ def log(start):
         r"^\[ *\d+\.\d+\] ", "", memory.in_order(start.kept).decode(errors="replace"), flags=re.MULTILINE)
 
 
+def modules(linux):
+    # As programs() takes them. linux/build.sh puts them beside its Linux
+    return {f"/modules/{file.name}": file for file in (linux.parent / "modules").iterdir()}
+
+
 def moved(linux):
     start_code, zimage, description = memory.split(linux)
 
@@ -55,8 +60,9 @@ def moved_block(pair):
     return f"{address:#x} {pair[2]}"
 
 
-def programs(linux, source):
-    # As the first program of a Linux, in the archive that Linux unpacks. Its own tool for that is built beside it
+def programs(linux, source, files={}):
+    # As the first program of a Linux, in the archive that Linux unpacks, with the files that go beside it, by their
+    # paths there. Linux's own tool for that is built beside it
     with tempfile.TemporaryDirectory() as folder:
         program = Path(folder) / "init"
         # Stripped it's 0.4 MB and not 5, and it stays in the memory that the memory test needs
@@ -64,8 +70,11 @@ def programs(linux, source):
             "rustc", "-C", "linker=rust-lld", "-C", "strip=symbols", "-O", "--edition=2024",
             f"--target={build.DONGLE}", "-o", program, Path(__file__).parent / source], check=True)
 
+        folders = {str(folder) for path in files for folder in PurePosixPath(path).parents} - {"/"}
         entries = "\n".join([
-            "dir /dev 755 0 0", "dir /proc 755 0 0", "dir /sys 755 0 0", f"file /init {program} 755 0 0",
+            # In order, so that each comes before what's in it
+            *(f"dir {folder} 755 0 0" for folder in sorted({"/dev", "/proc", "/sys"} | folders)),
+            *(f"file {path} {file} 755 0 0" for path, file in sorted({"/init": program, **files}.items())),
             # Rust opens it at a program's start in place of the console, which this Linux doesn't have
             "nod /dev/null 666 0 0 c 1 3"])
         tool = next(linux.parent.glob("linux-*/usr/gen_init_cpio"))

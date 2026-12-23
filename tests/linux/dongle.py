@@ -16,11 +16,11 @@ LIMIT = 90
 VENDOR = "1f3a"
 
 
-def log(linux, source, arguments):
+def log(linux, source, arguments, files={}):
     chip = Path(shutil.which("xfel")).parent / "chips/v831.c"
 
     memory.set_up(chip)
-    memory.start(linux.read_bytes(), emulator.programs(linux, source), arguments)
+    memory.start(linux.read_bytes(), emulator.programs(linux, source, files), arguments)
     wait_until_recovery(False)
     wait_until_recovery(True)
 
