@@ -193,12 +193,14 @@ What the numbers mean comes from public projects, not from the logs, and so does
   - Starts 1 and 3: it takes the screen (`transferType` 1) and leaves the sound as it is, at 11.57 and 11.82 (`1:1121`, `3:1122`). CarPlay's picture has to wait for `requestUI`.
   - Start 2: it gives the screen back (`transferType` 4) and borrows the main sound (`transferType` 3), at 10.31 (`2:1120`). `requestUI` comes at once.
 - **`requestUI`, without an address, asks for CarPlay's picture:** at 26.06 / 10.32 / 20.78 (`1:1246`, `2:1135`, `3:1431`).
-- It answers each `modesChanged` with `200`, 89 of them in start 2.
+- **The phone's side says who has what before it opens anything.** A `modesChanged` goes out first each time: with the screen on the phone before each of the 5 pictures (`1:1258`, `2:1147`, `2:2270`, `3:1443`, `3:1984`), and with the main sound on the phone before each of the 15 sounds, for Siri with speech on too (`2:2430`, `2:2579`). In the log's numbers, 1 is the phone and 2 the car.
+- When a picture ends, `TEARDOWN` goes first and the `modesChanged` that gives the screen to the car right behind it (`2:2159`, `2:2170`).
+- The car answers each `modesChanged` with `200`, 89 of them in start 2.
 - That `changeModes` and `requestUI` come over the connection to `eventPort` is from public projects too. The logs don't say.
 
 ## 10. CarPlay: picture
 
-- The phone's side opens it right after `requestUI`, with a `SETUP` for a stream of `type` 110 with `latencyMs` 25, the screen's `uuid` and a `streamConnectionID` (`3:1446` to `3:1457`).
+- The phone's side opens it right after `requestUI` and the `modesChanged` for the screen, with a `SETUP` for a stream of `type` 110 with `latencyMs` 25, the screen's `uuid` and a `streamConnectionID` (`3:1446` to `3:1457`).
 - The car answers with a `dataPort` within 20 ms (`1:1277`, `2:1165`, `3:1462`) and takes a TCP connection there (`3:1465`, `3:1467`).
 - It plays H.264, High profile. The original software's own waiting picture was level 3.1 (`3:1472`), the iPhone's level 3.2 (`2:2335`).
 - `TEARDOWN` with that stream's `uuid` and `type` ends it, and the session goes on (`2:2159` to `2:2168`, `3:1834` to `3:1843`). A new `SETUP` 0.4 to 1.3 s later gets a new `dataPort`, and the car takes the new picture with its new settings (`2:2307` to `2:2335`, `3:2029`).
