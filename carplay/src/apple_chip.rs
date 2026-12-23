@@ -64,9 +64,11 @@ impl Chip {
 
     pub fn sign(&mut self, challenge: &[u8]) -> Vec<u8> {
         let old = self.read(PROTOCOL, 1) == [2];
-        let mut size = 32;
+        let size;
         if old {
             size = 20;
+        } else {
+            size = 32;
         }
         // Linux cuts a very long write in pieces, and each piece would go to a register of its own
         assert!(challenge.len() == size, "a challenge of {} bytes isn't for this chip", challenge.len());

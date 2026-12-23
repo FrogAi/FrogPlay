@@ -5,6 +5,10 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[lints.clippy]
+# A choice between two values is written out, each in its branch
+needless_late_init = "allow"
+
 [profile.release]
 codegen-units = 1
 lto = true
