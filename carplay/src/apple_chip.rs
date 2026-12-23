@@ -63,9 +63,17 @@ impl Chip {
     }
 
     pub fn sign(&mut self, challenge: &[u8]) -> Vec<u8> {
-        if self.read(PROTOCOL, 1) == [2] {
+        let old = self.read(PROTOCOL, 1) == [2];
+        let mut size = 32;
+        if old {
+            size = 20;
+        }
+        // Linux cuts a very long write in pieces, and each piece would go to a register of its own
+        assert!(challenge.len() == size, "a challenge of {} bytes isn't for this chip", challenge.len());
+
+        if old {
             // Version 3 has fixed lengths, which can't be written
-            self.write(CHALLENGE_LENGTH, &(challenge.len() as u16).to_be_bytes());
+            self.write(CHALLENGE_LENGTH, &(size as u16).to_be_bytes());
             self.write(SIGNATURE_LENGTH, &(PART as u16).to_be_bytes());
         }
         self.write(CHALLENGE, challenge);
