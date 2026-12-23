@@ -7,12 +7,11 @@ import os
 import socket
 import struct
 import subprocess
-import time
 
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-from tests.lexus import iap2, mdns, web
+from tests.lexus import clock, iap2, mdns, web
 
 ADDRESS = "fe80::1"
 PORT = 5000
@@ -89,7 +88,7 @@ class Phone:
 
             while True:
                 question, car = await loop.sock_recvfrom(end, 100)
-                now = struct.pack(">Q", int((time.time() + 2208988800) * 2**32))
+                now = struct.pack(">Q", clock.stamp())
                 await loop.sock_sendto(end, bytes.fromhex("80d3000700000000") + question[24:] + now + now, car)
 
     async def ask(self, method, path, body=b""):
@@ -173,7 +172,7 @@ class Phone:
         packets = [struct.pack("<IBxBx8xff104x", len(body), 1, 4, 320, 120) + body]
         for unit in picture:
             body = cipher.update(struct.pack(">I", len(unit)) + unit)
-            packets.append(struct.pack("<IB3xQ112x", len(body), 0, int(time.time() * 2**32)) + body)
+            packets.append(struct.pack("<IB3xQ112x", len(body), 0, int(clock.now() * 2**32)) + body)
         body = web.properties({"sentFramesAvg": len(picture)})
         packets.append(struct.pack("<IB123x", len(body), 5) + body)
 

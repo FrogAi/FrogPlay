@@ -48,6 +48,7 @@ class WifiTest(unittest.TestCase):
         (self.folder / "events").write_text("[]")
         (self.folder / "failures").touch()
         (self.folder / "network").write_text(HOME)
+        os.utime(self.folder / "network", (0, 0))
 
         self.page = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(self.page.close)
@@ -152,7 +153,7 @@ class WifiTest(unittest.TestCase):
         network = self.folder / "network"
         self.assertEqual(wifi.connected_profile(), HOME)
 
-        os.utime(network, (time.time() + 60, time.time() + 60))
+        os.utime(network, (0, time.monotonic() + 60))
         self.assertIsNone(wifi.connected_profile())
 
         network.write_text("")
@@ -213,6 +214,7 @@ class WifiTest(unittest.TestCase):
                 (HOME, command, {"PYTHON": "/none"}, no_way_home)]:
             with self.subTest(arguments=arguments, network=network, options=options):
                 (self.folder / "network").write_text(network)
+                os.utime(self.folder / "network", (0, 0))
 
                 result = run(*arguments, **options)
 
@@ -247,7 +249,7 @@ def settling(since):
 
 
 def since_home():
-    return time.time() - Path(os.environ["PC"], "network").stat().st_mtime
+    return time.monotonic() - Path(os.environ["PC"], "network").stat().st_mtime
 
 
 if __name__ == "__main__":

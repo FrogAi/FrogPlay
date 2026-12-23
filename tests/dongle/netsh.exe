@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 # Stands in for Windows' netsh.exe, with the folder in PC as the PC. Its files hold the networks asked for, the
-# adapter's events, what the next looks run into, and the network it's on, or joins until that file's time
+# adapter's events, what the next looks run into, and the network it's on, or joins until that file's time, which counts
+# from when this PC started, since WSL sets its own clock back at times
 import json
 import os
 import sys
@@ -26,10 +27,10 @@ match sys.argv[1:]:
             print("The network is not available to connect.")
             sys.exit(1)
 
-        joined = time.time() + float(os.environ["JOIN"])
+        takes = float(os.environ["JOIN"])
         NETWORK.write_text(network)
-        os.utime(NETWORK, (joined, joined))
-        events = [[joined + wait, event, "WSL"] for wait, event in json.loads(os.environ["EVENTS"])]
+        os.utime(NETWORK, (0, time.monotonic() + takes))
+        events = [[time.time() + takes + wait, event, "WSL"] for wait, event in json.loads(os.environ["EVENTS"])]
         (PC / "events").write_text(json.dumps(events))
         print("Connection request was completed successfully.")
     case ["wlan", "show", "interfaces"]:
@@ -45,7 +46,7 @@ match sys.argv[1:]:
         print("\nThere is 1 interface on the system:\n")
         print("    Name                   : Wi-Fi")
         if network:
-            if NETWORK.stat().st_mtime > time.time():
+            if NETWORK.stat().st_mtime > time.monotonic():
                 print("    State                  : associating")
             else:
                 print("    State                  : connected")

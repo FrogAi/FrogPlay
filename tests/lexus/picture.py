@@ -5,9 +5,10 @@ import contextlib
 import hashlib
 import struct
 import subprocess
-import time
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+from tests.lexus import clock
 
 # How long the body is, the kind, flags, the time as seconds and their fraction, and the size. From catplay, which sends
 # it to real cars
@@ -86,7 +87,7 @@ class Film:
             if self.frames == 1 and WHOLE not in [unit[0] & 0x1F for unit in units]:
                 self.report("The first picture isn't a whole one")
             if self.clock.ahead is not None:
-                late = time.time() + self.clock.ahead - shown_at / 2**32
+                late = clock.now() + self.clock.ahead - shown_at / 2**32
                 self.late = max(late, self.late or late)
         else:
             raise ValueError(f"No packet of the picture is of kind {kind}")

@@ -20,6 +20,10 @@ ASKS_FIRST_EVERY = 0.05
 ASKS_THEN_EVERY = 1
 GIVES_UP_AFTER = 10
 
+# The wall clock as this one was 0. WSL sets its wall clock back by up to 0.7 s, twice a minute at times, and a car's
+# goes on
+BEGAN = time.time() - time.monotonic()
+
 
 class Clock:
     def __init__(self, end, phone, kept):
@@ -37,7 +41,7 @@ class Clock:
 
         with self.end:
             for number in itertools.count(1):
-                question = now()
+                question = stamp()
                 self.asked.add(question)
                 await loop.sock_sendto(self.end, PACKET.pack(0x80, QUESTION, 7, 0, 0, 0, question), self.phone)
 
@@ -56,7 +60,7 @@ class Clock:
                     raise TimeoutError("The phone doesn't answer the clock")
 
     def take(self, packet):
-        arrived = now()
+        arrived = stamp()
         version, kind, length, _, asked, received, answered = PACKET.unpack(packet)
 
         # The phone counts from 1900 here, though not in the times of its pictures, as UxPlay reads real iPhones
@@ -70,4 +74,8 @@ class Clock:
 
 
 def now():
-    return int((time.time() + SECONDS_TO_1970) * 2**32)
+    return BEGAN + time.monotonic()
+
+
+def stamp():
+    return int((now() + SECONDS_TO_1970) * 2**32)
