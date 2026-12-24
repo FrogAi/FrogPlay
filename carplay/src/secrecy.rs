@@ -10,10 +10,14 @@ use aws_lc_rs::hkdf::{HKDF_SHA512, Salt};
 pub const KEY: usize = 32;
 
 const COUNT: usize = 8;
+// The name of the key for what the iPhone sends in a stream
+const FROM_IPHONE: &str = "DataStream-Output-Encryption-Key";
 const LENGTH: usize = 2;
 // The most in a piece of ours, as Apple's own code has it (HAP/HAPIPSecurityProtocol.h)
 const PIECE: usize = 1024;
-const TAG: usize = 16;
+
+/// What's behind everything that's encrypted
+pub const TAG: usize = 16;
 
 /// What goes one way. Each part has a number, and only opens as the one it was
 pub struct Cipher {
@@ -60,10 +64,12 @@ impl Cipher {
 impl Pieces {
     /// For the connection that the iPhone asks on
     pub fn asked(secret: &[u8]) -> Self {
-        let [incoming, outgoing] = ["Control-Write-Encryption-Key", "Control-Read-Encryption-Key"]
-            .map(|name| Cipher::new(key(secret, "Control-Salt", name), [0; COUNT]));
+        Self::new(secret, "Control-Salt", ["Control-Write-Encryption-Key", "Control-Read-Encryption-Key"])
+    }
 
-        Self { incoming, outgoing }
+    /// For the one that we ask on
+    pub fn events(secret: &[u8]) -> Self {
+        Self::new(secret, "Events-Salt", ["Events-Read-Encryption-Key", "Events-Write-Encryption-Key"])
     }
 
     /// Takes the whole pieces out of `data`, and gives what was in them
@@ -96,6 +102,18 @@ impl Pieces {
 
         sealed
     }
+
+    /// For a stream with this number, both ways
+    pub fn stream(secret: &[u8], number: i64) -> Self {
+        Self::new(secret, &salt(number), [FROM_IPHONE, "DataStream-Input-Encryption-Key"])
+    }
+
+    // The names are of the key for what comes in, and of the other
+    fn new(secret: &[u8], salt: &str, names: [&str; 2]) -> Self {
+        let [incoming, outgoing] = names.map(|name| Cipher::new(key(secret, salt, name), [0; COUNT]));
+
+        Self { incoming, outgoing }
+    }
 }
 
 pub fn key(secret: &[u8], salt: &str, name: &str) -> [u8; KEY] {
@@ -107,13 +125,21 @@ pub fn key(secret: &[u8], salt: &str, name: &str) -> [u8; KEY] {
     key
 }
 
+/// For what the iPhone sends in the stream with this number
+pub fn stream_key(secret: &[u8], number: i64) -> [u8; KEY] {
+    key(secret, &salt(number), FROM_IPHONE)
+}
+
+// The number counts as one without a sign
+fn salt(number: i64) -> String {
+    format!("DataStream-Salt{}", number as u64)
+}
+
 #[cfg(test)]
 impl Pieces {
-    /// The iPhone's end of it
-    pub fn asking(secret: &[u8]) -> Self {
-        let Self { incoming, outgoing } = Self::asked(secret);
-
-        Self { incoming: outgoing, outgoing: incoming }
+    /// The iPhone's end
+    pub fn turned(self) -> Self {
+        Self { incoming: self.outgoing, outgoing: self.incoming }
     }
 }
 
@@ -136,7 +162,7 @@ pub mod tests {
         let mut sealed = ours.seal(ANSWER);
         sealed[LENGTH] ^= 1;
 
-        assert!(Pieces::asking(&hex(SECRET)).open(&mut sealed).is_err());
+        assert!(Pieces::asked(&hex(SECRET)).turned().open(&mut sealed).is_err());
     }
 
     #[test]
@@ -149,11 +175,15 @@ pub mod tests {
         assert_eq!(
             key(&secret, "Pair-Verify-Encrypt-Salt", "Pair-Verify-Encrypt-Info").to_vec(),
             hex("4088b4ce1491e289da3f5462e5faee3d061d2c3f8734cefeb0216982a7eb32a7"));
+        // The iPhone writes half of the numbers as negative ones
+        assert_eq!(
+            stream_key(&secret, 16383638551771759633_u64 as i64).to_vec(),
+            hex("2fd26ad3ea352e8fec259b4f60d802c57014b9dd64b9aeeac117368119ec39f0"));
     }
 
     #[test]
     fn long_answers_come_whole_from_any_parts() {
-        let (mut ours, mut theirs) = (Pieces::asked(&hex(SECRET)), Pieces::asking(&hex(SECRET)));
+        let (mut ours, mut theirs) = (Pieces::asked(&hex(SECRET)), Pieces::asked(&hex(SECRET)).turned());
         let answer = vec![7; 3 * PIECE + 1];
 
         let (mut data, mut opened) = (Vec::new(), Vec::new());

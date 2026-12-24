@@ -6,18 +6,28 @@
 // Only a part of each is used here
 #![allow(dead_code)]
 
+#[path = "../src/accessory.rs"]
+mod accessory;
 #[path = "../src/addresses.rs"]
 mod addresses;
 #[path = "../src/iap2.rs"]
 mod iap2;
+#[path = "../src/line.rs"]
+mod line;
+#[path = "../src/linux.rs"]
+mod linux;
 #[path = "../src/names.rs"]
 mod names;
 #[path = "../src/pairing.rs"]
 mod pairing;
 #[path = "../src/password.rs"]
 mod password;
+#[path = "../src/plist.rs"]
+mod plist;
 #[path = "../src/requests.rs"]
 mod requests;
+#[path = "../src/screen.rs"]
+mod screen;
 #[path = "../src/secrecy.rs"]
 mod secrecy;
 #[path = "../src/services.rs"]
@@ -25,12 +35,15 @@ mod services;
 #[path = "../src/sign_in.rs"]
 mod sign_in;
 
+use std::io::Write;
+use std::net::{Ipv4Addr, TcpStream};
 use std::time::Instant;
 
 use libfuzzer_sys::fuzz_target;
 
 use addresses::Addresses;
 use iap2::Link;
+use screen::Screen;
 use secrecy::{KEY, Pieces};
 use sign_in::{Iphone, SignIn, Steps};
 
@@ -71,8 +84,23 @@ fuzz_target!(|data: &[u8]| {
 
     let mut asked = data.to_vec();
     while let Ok(Some(_)) = requests::take(&mut asked) {}
+    let mut parts = data.to_vec();
+    while let Ok(Some(_)) = accessory::take(&mut parts) {}
+    if let Some(value) = plist::read(data) {
+        // What we write we can read
+        let written = plist::write(&value);
+        assert_eq!(plist::read(&written).map(|value| plist::write(&value)), Some(written));
+    }
     // None of them opens without the key
     assert!(Pieces::asked(&[1; KEY]).open(&mut data.to_vec()).unwrap_or_default().is_empty());
+
+    let mut screen = Screen::new(&[1; KEY], 1);
+    TcpStream::connect((Ipv4Addr::LOCALHOST, screen.port())).unwrap().write_all(data).unwrap();
+    while screen.work(Ipv4Addr::LOCALHOST.into()).is_ok() {
+        while let Some(packet) = screen.take() {
+            screen::time(&packet);
+        }
+    }
 
     let mut sign_in = SignIn::new("", &[1; KEY], Iphone::new(&[2; KEY + 1]));
     let mut steps = Steps::new(true);

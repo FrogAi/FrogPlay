@@ -21,6 +21,9 @@ const LONG: u8 = 0xf;
 const FALSE: u8 = 8;
 const TRUE: u8 = 9;
 
+// How many lists and maps can be inside each other (chosen)
+const DEEPEST: usize = 20;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Bool(bool),
@@ -37,7 +40,9 @@ pub enum Value {
 
 struct Reader<'data> {
     data: &'data [u8],
-    // How many objects may still be read. A small list can name itself over and over
+    // How many lists may still begin inside the one that's being read, and how many objects may still be read. A small
+    // list can name itself over and over
+    deeper: usize,
     left: usize,
     name_size: usize,
     places: &'data [u8],
@@ -104,7 +109,11 @@ impl<'data> Reader<'data> {
     fn all(&mut self, from: usize, size: usize) -> Option<Vec<Value>> {
         let names = self.data.get(from..)?.get(..size.checked_mul(self.name_size)?)?;
 
-        names.chunks(self.name_size).map(|name| self.object(unsigned(name)?)).collect()
+        self.deeper = self.deeper.checked_sub(1)?;
+        let all = names.chunks(self.name_size).map(|name| self.object(unsigned(name)?)).collect();
+        self.deeper += 1;
+
+        all
     }
 
     // How long the object at `place` is, and where what's in it begins
@@ -190,7 +199,7 @@ pub fn read(data: &[u8]) -> Option<Value> {
     }
     let places = data.get(unsigned(&end[24..])?..data.len() - END)?;
 
-    Reader { data, left: data.len(), name_size, places, place_size }.object(unsigned(&end[16..24])?)
+    Reader { data, deeper: DEEPEST, left: data.len(), name_size, places, place_size }.object(unsigned(&end[16..24])?)
 }
 
 pub fn write(value: &Value) -> Vec<u8> {
@@ -291,16 +300,13 @@ fn write_number(number: i64, object: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::secrecy::tests::hex;
 
     // Python's plistlib made it: {"a": [True, -2, 300, 1.5], "b": {"c": b"\x01\x02"}, "d": "x" * 20, "e": "é"}
     const PYTHONS: &str = "\
         62706c6973743030d401020304050a0d0e5161516251645165a4060708090913fffffffffffffffe11012c233ff8000000000000d10b0c\
         51634201025f101478787878787878787878787878787878787878786100e90811131517191e1f282b3437393c53000000000000010100\
         0000000000000f00000000000000000000000000000056";
-
-    fn hex(text: &str) -> Vec<u8> {
-        (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap()).collect()
-    }
 
     fn sample() -> Value {
         map([
@@ -313,10 +319,12 @@ mod tests {
 
     #[test]
     fn a_list_in_itself_ends() {
-        // The only object is a list of itself, twice
-        let mut data = [BEGIN, &[LIST | 2, 0, 0, 8]].concat();
+        // The only object is a list of itself. So many bytes let it go on until there's no more stack
+        let unused = vec![0; 1 << 17];
+        let mut data = [BEGIN, &[LIST | 1, 0], &unused, &[8]].concat();
+        let places = data.len() as u64 - 1;
         data.extend([0, 0, 0, 0, 0, 0, 1, 1]);
-        data.extend([1, 0, 11].map(u64::to_be_bytes).concat());
+        data.extend([1, 0, places].map(u64::to_be_bytes).concat());
 
         assert_eq!(read(&data), None);
     }

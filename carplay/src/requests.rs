@@ -2,6 +2,9 @@
 
 use std::io;
 
+/// What a property list is called
+pub const PLIST: &str = "application/x-apple-binary-plist";
+
 const END: &[u8] = b"\r\n\r\n";
 // The longest that's taken (chosen). An accessory message of 64 KB comes with a wrapper around it
 const BODY: usize = 128 << 10;
@@ -13,6 +16,15 @@ pub struct Request {
     pub method: String,
     pub number: String,
     pub path: String,
+}
+
+/// One of ours, with a property list
+pub fn ask(method: &str, path: &str, number: u32, body: &[u8]) -> Vec<u8> {
+    let head = format!(
+        "{method} {path} RTSP/1.0\r\nCSeq: {number}\r\nContent-Type: {PLIST}\r\nContent-Length: {}\r\n\r\n",
+        body.len());
+
+    [head.as_bytes(), body].concat()
 }
 
 /// `kind` says what's in the body, where there is one

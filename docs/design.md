@@ -27,28 +27,34 @@ How the software on the dongle is put together. It isn't built yet: this is what
 
 | File | Job |
 | :- | :- |
+| `accessory.rs` | The accessory messages inside a CarPlay session, where they go on without Bluetooth |
 | `addresses.rs` | Gives each device on the hotspot an address |
 | `apple_chip.rs` | Has the Apple chip sign, and reads its certificate once in each start |
 | `bluetooth.rs` | Calls the iPhone, takes its call, and holds the connection to it |
 | `car.rs` | The car's half: be an iPhone on a cable, swap roles, the wired CarPlay session |
+| `clock.rs` | The iPhone's clock, which every time in its session is by |
+| `description.rs` | What the iPhone is told about the car |
 | `dongle.rs` | Everything that's special to the U2-Air |
 | `hotspot.rs` | Opens the hotspot, and answers there who asks for an address or for our CarPlay |
 | `iap2.rs` | Apple's accessory messages, which both halves speak, from either end |
 | `init.rs` | The program `init` |
+| `line.rs` | A connection that nobody ever waits for, encrypted or not |
 | `linux.rs` | What Rust's library doesn't have of Linux: Bluetooth's connections, news about networks, some settings of connections, and waiting for several things at once |
 | `main.rs` | The main loop, and the order of a start |
 | `names.rs` | Says on the network where our CarPlay is |
 | `page.rs` | The settings page and its icon |
 | `pairing.rs` | Bluetooth's settings, and who may pair and connect |
 | `password.rs` | The password step of the iPhone's first pairing |
-| `phone.rs` | What the iPhone is told over Bluetooth: who we are, the hotspot, and where our CarPlay is |
+| `phone.rs` | What the iPhone is told in the accessory protocol: who we are, the hotspot, and where our CarPlay is |
+| `plist.rs` | Reads and writes Apple's property lists |
 | `requests.rs` | The form of what's asked and answered on a CarPlay connection |
+| `screen.rs` | The iPhone's screen, picture by picture |
 | `secrecy.rs` | The keys that come from a shared secret, and the encrypted pieces of a connection |
 | `services.rs` | Tells an iPhone what the dongle offers over Bluetooth, and finds the same on the iPhone |
-| `session.rs` | What both CarPlay sessions share beyond that: their setup and streams |
 | `sign_in.rs` | Signs the iPhone in on its CarPlay connection: the pairing, the short check, and the chip's proof |
 | `sound.rs` | The sound thread |
 | `storage.rs` | Settings, pairing, the log of starts, and the records of both copies, which `init` uses too |
+| `streams.rs` | What a session has beside the connection where the iPhone asks: one where we do, the clock, the streams |
 | `update.rs` | Fetches, checks and writes an update |
 | `wireless.rs` | The iPhone's half: the wireless CarPlay session |
 
@@ -215,7 +221,7 @@ A piece that goes over its limit fails the tests, so nobody finds out in the car
 | Linux with `init`, on its own 2,176 | 2,176 | 1,817, measured with all that the later steps turn on, and about 140 for `init`, estimated |
 | Drivers, firmware, country rules, `hostapd` | 1,900 | 1,716, measured, packed |
 | `wpa_supplicant` | 500 | estimated from `hostapd` |
-| `carplay` | 1,400 | 405 for its libraries, measured with XZ: encryption 50, Opus 177, music 44, Rust's own part 134. About 12% more the way they'll be packed. Not in it: the secure download, pairing's password step, and all of ours |
+| `carplay` | 1,400 | 768, measured, packed with Zstandard as the flash has it: the sign-in, the session and the screen, with encryption and Rust's own part. Opus and music add about 250, measured with XZ and 12% more for Zstandard. Not in it: the car's side, the secure download, and the settings page |
 | Font and pictures of the settings page | 300 | estimated |
 | **All but Linux, on 4,352** | **4,100** | |
 

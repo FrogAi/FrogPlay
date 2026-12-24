@@ -10,11 +10,11 @@ pub const EVERYONE: (Ipv4Addr, u16) = (Ipv4Addr::new(224, 0, 0, 251), 5353);
 
 /// Where our CarPlay is. DiPlay's log shows an iPhone with iOS 27.2.1 coming to this port
 pub const PORT: u16 = 7000;
+/// What our CarPlay can do. The Lexus says the same by cable, and mhi2 without one to an iPhone with iOS 27
+pub const FEATURES: i64 = 0x61_4454_0380;
 /// Which one of Apple's it's like, from LIVI and mhi2 too
 pub const VERSION: &str = "950.7.1";
 
-// What our CarPlay can do, as a number's lower half and its upper one: LIVI's and mhi2's, which work with iOS 27
-const FEATURES: &str = "0x44540380,0x61";
 const HOST: &str = "carplay-dongle";
 const SERVICE: [&str; 3] = ["_airplay", "_tcp", "local"];
 
@@ -60,8 +60,13 @@ pub fn records(device: &str, id: &str) -> Vec<u8> {
     place.extend(PORT.to_be_bytes());
     place.extend(host());
     let texts = [
-        format!("deviceid={device}"), format!("features={FEATURES}"), "flags=0x4".into(), format!("pi={id}"),
-        format!("srcvers={VERSION}")];
+        format!("deviceid={device}"),
+        // The lower half comes first
+        format!("features={:#x},{:#x}", FEATURES as u32, FEATURES >> 32),
+        "flags=0x4".into(),
+        format!("pi={id}"),
+        format!("srcvers={VERSION}"),
+    ];
     let texts: Vec<_> = texts.iter().flat_map(|text| label(text)).collect();
 
     // An answer that's sure of what it says, with four records

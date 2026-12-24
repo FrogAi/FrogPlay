@@ -1,31 +1,41 @@
 //! Our software on the dongle. So far it opens the hotspot, pairs with an iPhone, calls it, signs in with it over
-//! Bluetooth, has it come to our CarPlay on the hotspot, and signs in with it there. Its argument names a folder with
-//! the settings: `carplay`, `country`, `id`, `iphone`, `key` and `password`. `id` and `key` are the ones that our
-//! CarPlay pairs with, a UUID and 32 random bytes. `iphone` is the paired iPhone's key, as Linux gave it, and `carplay`
-//! what the iPhone gave when it paired for CarPlay. Without `iphone` one may pair, and the log gets its key. When an
-//! iPhone pairs for CarPlay, the log gets that too.
+//! Bluetooth, has it come to our CarPlay on the hotspot, and runs a session with it there. Its first argument names a
+//! folder with the settings: `car`, `carplay`, `country`, `id`, `iphone`, `key` and `password`. `car` is what the car
+//! says about itself, as a property list. `id` and `key` are the ones that our CarPlay pairs with, a UUID and 32 random
+//! bytes. `iphone` is the paired iPhone's key, as Linux gave it, and `carplay` what the iPhone gave when it paired for
+//! CarPlay. Without `iphone` one may pair, and the log gets its key. When an iPhone pairs for CarPlay, the log gets
+//! that too. The second argument, where there is one, names the socket of a program that stands in for the car.
 
+mod accessory;
 mod addresses;
 mod apple_chip;
 mod bluetooth;
+mod car;
+mod clock;
+mod description;
 mod hotspot;
 mod iap2;
+mod line;
 mod linux;
 mod names;
 mod pairing;
 mod password;
 mod phone;
+mod plist;
 mod requests;
+mod screen;
 mod secrecy;
 mod services;
 mod sign_in;
+mod streams;
 mod wireless;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use apple_chip::Chip;
 use bluetooth::Bluetooth;
+use car::Car;
 use hotspot::Hotspot;
 use linux::Waits;
 use phone::Next;
@@ -36,6 +46,7 @@ fn main() {
     let settings = PathBuf::from(env::args().nth(1).unwrap());
     let [country, id, password] =
         ["country", "id", "password"].map(|name| fs::read_to_string(settings.join(name)).unwrap());
+    let car_says = plist::read(&fs::read(settings.join("car")).unwrap()).unwrap();
     let iphone = fs::read(settings.join("iphone")).ok().map(|key| key.try_into().unwrap());
     let key = fs::read(settings.join("key")).unwrap();
     let paired = fs::read(settings.join("carplay")).ok().and_then(|kept| Iphone::new(&kept));
@@ -44,25 +55,55 @@ fn main() {
     let certificate = chip.certificate();
     let old = chip.is_old();
     let mut hotspot = Hotspot::new(&country, &password, &id);
-    let mut session = Session::new(SignIn::new(&id, &key, paired));
+    let mut session = Session::new(SignIn::new(&id, &key, paired), certificate.clone());
     let mut bluetooth = Bluetooth::new(iphone);
+    let mut car = env::args().nth(2).map(|socket| Car::new(Path::new(&socket)));
     // What the iPhone gets once the hotspot is open
     let mut wanted = Vec::new();
 
     loop {
         hotspot.work();
-        if session.work(&certificate, |data| chip.sign(&sign_in::hashed(data, old))) {
+        if session.work(|data| chip.sign(&sign_in::hashed(data, old))) {
             bluetooth.end();
+        }
+        if let Some(car) = &mut car {
+            car.work(&mut session).unwrap();
+        } else {
+            while session.picture().is_some() {}
         }
 
         bluetooth.may_call = hotspot.device().is_some() && session.is_idle();
-        for message in bluetooth.work() {
+        bluetooth.listen(session.needs_bluetooth());
+        if !session.needs_bluetooth() && bluetooth.is_connected() {
+            println!("Bluetooth ends");
+            bluetooth.end();
+        }
+
+        let mut messages: Vec<_> = bluetooth.work().into_iter().map(|message| (false, message)).collect();
+        messages.extend(session.messages().into_iter().map(|message| (true, message)));
+        for (inside, message) in messages {
+            if inside {
+                println!("inside CarPlay the iPhone sends message {:#06x}", message.id);
+            }
             match phone::answer(&message, bluetooth.address(), &certificate, |challenge| chip.sign(challenge)) {
                 Next::Nothing => {}
+                Next::Send(answer) if inside => {
+                    println!("inside CarPlay the iPhone gets an answer");
+                    session.send(&answer);
+                }
                 Next::Send(answer) => bluetooth.send(&answer),
+                Next::SignedIn if inside => println!("the iPhone is signed in inside CarPlay too"),
                 Next::SignedIn => {
                     println!("the iPhone is signed in");
                     bluetooth.keep();
+                }
+                next if inside => {
+                    // It's on the hotspot already, and still wants both answers
+                    if next == Next::Hotspot {
+                        session.send(&phone::hotspot(&password));
+                    } else if let Some(device) = hotspot.device() {
+                        session.send(&phone::start(&password, device, &id));
+                    }
                 }
                 next => wanted.push(next),
             }
@@ -78,13 +119,19 @@ fn main() {
                 } else if session.is_idle() {
                     println!("the iPhone may start CarPlay");
                     bluetooth.send(&phone::start(&password, device, &id));
-                    session.expect();
+                    // Linux has it backwards
+                    let [a, b, c, d, e, f] = bluetooth.address();
+                    let address = [f, e, d, c, b, a].map(|byte| format!("{byte:02X}")).join(":");
+                    session.expect(&description::tell(&car_says, device, &address, &id));
                 }
             }
         }
 
         let mut waits = Waits::default();
         bluetooth.wait(&mut waits);
+        if let Some(car) = &car {
+            car.wait(&mut waits);
+        }
         hotspot.wait(&mut waits);
         session.wait(&mut waits);
         waits.wait();

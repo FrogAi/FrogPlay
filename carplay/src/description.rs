@@ -3,11 +3,7 @@
 
 use crate::names::{FEATURES, VERSION};
 use crate::plist::{Value, map};
-
-// The kinds of sound streams: the main one, one that plays over it, and music over Wi-Fi
-const MAIN: i64 = 100;
-const MUSIC: i64 = 102;
-const OVER: i64 = 101;
+use crate::streams::{MAIN, MUSIC, OVER};
 
 // Formats, one bit for each: unpacked ones that every iPhone of long ago has too, Opus with 16, 24 and 48 kHz, and
 // AAC-LC with 48. The numbers are LIVI's, and CatPlay's and xcertplay's lists of the bits agree
@@ -16,6 +12,10 @@ const OPUS: i64 = 0x7000_0000;
 const UNPACKED: i64 = 0xc3fc;
 const UNPACKED_SPEECH: i64 = 0x4154;
 const UNPACKED_MUSIC: i64 = 0x8000;
+
+// What goes with abilities that streams.rs never agrees to. An iPhone that finds one of them here ends the session
+// (LIVI's issue 484)
+const NEVER_AGREED: [&str; 3] = ["hevcInfo", "mainBufferedInfo", "vehicleStateProtocolInfo"];
 
 /// `car` is its own answer to the same question. `device` is our Wi-Fi's address and `bluetooth` our Bluetooth's, both
 /// in letters, and `id` is the one that we pair with
@@ -43,6 +43,12 @@ pub fn tell(car: &Value, device: &str, bluetooth: &str, id: &str) -> Value {
     ]);
     if let Value::Map(ours) = ours {
         said.extend(ours);
+    }
+
+    said.retain(|name, _| !NEVER_AGREED.contains(&name.as_str()));
+    // A second screen is one of those abilities too
+    if let Some(Value::List(displays)) = said.get_mut("displays") {
+        displays.truncate(1);
     }
 
     Value::Map(said)
@@ -104,13 +110,14 @@ fn modes() -> Value {
 mod tests {
     use super::*;
 
+    fn told(car: &Value) -> Value {
+        tell(car, "02:00:00:00:00:01", "02:00:00:00:00:02", "id")
+    }
+
     #[test]
     fn every_kind_of_sound_has_a_packed_format() {
-        let car = map([("audioFormats", vec![].into()), ("displays", "kept".into()), ("limitedUI", true.into())]);
-        let said = tell(&car, "02:00:00:00:00:01", "02:00:00:00:00:02", "id");
+        let said = told(&map([("audioFormats", vec![].into())]));
 
-        assert_eq!(said.get("displays"), Some(&"kept".into()));
-        assert_eq!(said.get("limitedUI"), Some(&false.into()));
         for format in said.get("audioFormats").unwrap().list() {
             let (kind, name) = (format.get("type").unwrap(), format.get("audioType").unwrap().text().unwrap());
             let out = format.get("audioOutputFormats").unwrap().number().unwrap();
@@ -118,5 +125,17 @@ mod tests {
             let is_other_way = name == "compatibility" || (kind, name) == (&MAIN.into(), "media");
             assert!(is_other_way || out & (AAC | OPUS) != 0, "{format:?}");
         }
+    }
+
+    #[test]
+    fn it_says_only_what_the_iphone_may_know() {
+        let said = told(&map([
+            ("displays", vec!["first".into(), "second".into()].into()), ("hevcInfo", map([])),
+            ("limitedUI", true.into()), ("oemIconLabel", "kept".into()), ("vehicleStateProtocolInfo", map([]))]));
+
+        assert_eq!(said.get("displays"), Some(&vec!["first".into()].into()));
+        assert_eq!(said.get("limitedUI"), Some(&false.into()));
+        assert_eq!(said.get("oemIconLabel"), Some(&"kept".into()));
+        assert_eq!(said.get("hevcInfo").or(said.get("vehicleStateProtocolInfo")), None);
     }
 }

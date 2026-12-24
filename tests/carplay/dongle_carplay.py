@@ -1,5 +1,6 @@
 # Has carplay open the dongle's hotspot, set up its Bluetooth, and call an iPhone that isn't there. It needs what
 # tests/linux/dongle.py says
+import plistlib
 import re
 import tempfile
 import unittest
@@ -29,6 +30,7 @@ class DongleCarplayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             settings = Path(folder)
             carplay.complete_settings(settings)
+            (settings / "car").write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
             if iphone:
                 (settings / "iphone").write_bytes(iphone)
             log, _ = carplay.run(SECONDS, settings)

@@ -58,6 +58,7 @@ const POWERED: u8 = 1;
 type Command = (u16, Vec<u8>);
 
 pub struct Pairing {
+    listens: bool,
     ready: bool,
     refused: bool,
 
@@ -72,6 +73,7 @@ pub struct Pairing {
 impl Pairing {
     pub fn new(iphone: Option<[u8; KEY]>) -> Self {
         Self {
+            listens: true,
             ready: false,
             refused: false,
 
@@ -95,6 +97,21 @@ impl Pairing {
     /// The paired iPhone's address
     pub fn iphone(&self) -> Option<[u8; ADDRESS]> {
         self.iphone.and_then(|key| key.first_chunk().copied())
+    }
+
+    /// Whether Linux listens for calls, which takes the radio away from the Wi-Fi each time
+    pub fn listen(&mut self, wanted: bool) {
+        if self.listens == wanted {
+            return;
+        }
+
+        self.listens = wanted;
+        let calls = self.callers();
+        if !wanted {
+            // As long as one is allowed to call, Linux goes on
+            self.waiting.push_back((REMOVE_DEVICE, vec![0; 7]));
+        }
+        self.waiting.extend(calls);
     }
 
     /// The next message to Linux. It takes one at a time
@@ -144,12 +161,26 @@ impl Pairing {
         }
     }
 
+    // Who may call
+    fn callers(&self) -> Vec<Command> {
+        let callable = (SET_CALLABLE, vec![self.listens.into()]);
+
+        self.iphone.filter(|_| self.listens).map(|key| allow(&key)).into_iter().chain([callable]).collect()
+    }
+
+    // Whether new devices find the dongle. Linux refuses that while nobody may call, and then none finds it either
+    fn findable(&self) -> Option<Command> {
+        let wanted = u8::from(self.iphone.is_none());
+
+        self.listens.then(|| (SET_FOUND, vec![wanted, 0, 0]))
+    }
+
     // `data` begins with an address
     fn is_iphone(&self, data: &[u8]) -> bool {
         self.iphone().is_some_and(|iphone| data.starts_with(&iphone))
     }
 
-    // All of it but the last two is sent before the power goes on, and then it goes to the chip at once
+    // What's sent before the power goes on goes to the chip at once then
     fn start(&mut self) {
         let pairing = u8::from(self.iphone.is_none());
         let known = u8::from(self.iphone.is_some());
@@ -178,8 +209,9 @@ impl Pairing {
             (SET_DEFAULTS, vec![7, 0, 2, 0, 0x20]),
             (LOAD_KEYS, keys),
         ].into();
-        self.waiting.extend(self.iphone.map(|key| allow(&key)));
-        self.waiting.extend([(SET_CALLABLE, vec![1]), (SET_POWER, vec![1]), (SET_FOUND, vec![pairing, 0, 0])]);
+        self.waiting.extend(self.callers());
+        self.waiting.extend(self.findable());
+        self.waiting.push_back((SET_POWER, vec![1]));
     }
 
     fn start_over(&mut self) {
@@ -197,10 +229,10 @@ impl Pairing {
                 self.address = *data.first_chunk().unwrap();
                 self.start();
             }
-            // The last one of a start, and again when nobody else may pair
-            0 if command == SET_FOUND => {
+            // A start begins with it, where it goes off, and ends with it
+            0 if command == SET_POWER && data[0] & POWERED != 0 => {
                 println!("Bluetooth is ready, with settings {:#x}", u32::from_le_bytes(*data.first_chunk().unwrap()));
-                self.ready = data[0] & POWERED != 0;
+                self.ready = true;
             }
             0 => {}
             NOT_SUPPORTED if command == SET_NEWER_ENCRYPTION => println!("the chip lacks the newer encryption"),
@@ -227,7 +259,8 @@ impl Pairing {
         self.iphone = Some(key);
         self.refused = false;
         if first {
-            self.waiting.extend([(SET_PAIRABLE, vec![0]), allow(&key), (SET_FOUND, vec![0; 3])]);
+            self.waiting.extend([(SET_PAIRABLE, vec![0]), allow(&key)]);
+            self.waiting.extend(self.findable());
         }
     }
 
@@ -339,6 +372,36 @@ mod tests {
     }
 
     #[test]
+    fn nobody_can_call_while_it_doesnt_listen() {
+        let mut pairing = started(Some(IPHONE));
+        pairing.listen(true);
+        assert_eq!(run(&mut pairing), Vec::<Vec<u8>>::new());
+
+        pairing.listen(false);
+        assert_eq!(run(&mut pairing), [event(REMOVE_DEVICE, &[0; 7]), event(SET_CALLABLE, &[0])]);
+
+        pairing.listen(true);
+        let [again, callable] = run(&mut pairing).try_into().unwrap();
+        assert!(again.starts_with(&ADD_DEVICE.to_le_bytes()));
+        assert_eq!(callable, event(SET_CALLABLE, &[1]));
+    }
+
+    #[test]
+    fn nobody_can_call_after_a_restart_of_the_chip_either() {
+        let mut pairing = started(Some(IPHONE));
+        pairing.listen(false);
+        run(&mut pairing);
+
+        pairing.take(&event(CHIP_THERE, &[]));
+
+        let asked = run(&mut pairing);
+        assert!(asked.contains(&event(SET_CALLABLE, &[0])));
+        for refused in [ADD_DEVICE, SET_FOUND] {
+            assert!(!asked.iter().any(|message| message.starts_with(&refused.to_le_bytes())));
+        }
+    }
+
+    #[test]
     fn sets_all_before_the_power_goes_on() {
         // As the protocol's own layouts have them, for no iPhone and for one
         let open = run(&mut Pairing::new(None));
@@ -355,11 +418,11 @@ mod tests {
             b"\x12\0\0\0\x03\0\0\0\0"] {
             assert!(open.iter().any(|message| message == wanted), "{wanted:02x?}");
         }
-        assert_eq!(open[open.len() - 2..], [vec![5, 0, 0, 0, 1, 0, 1], vec![6, 0, 0, 0, 3, 0, 1, 0, 0]]);
+        assert_eq!(open[open.len() - 2..], [vec![6, 0, 0, 0, 3, 0, 1, 0, 0], vec![5, 0, 0, 0, 1, 0, 1]]);
 
         assert!(paired.contains(&event(LOAD_KEYS, &[[0, 1, 0].as_slice(), &IPHONE].concat())));
         assert!(paired.contains(&event(SET_PAIRABLE, &[0])));
-        assert_eq!(paired[paired.len() - 2..], [vec![5, 0, 0, 0, 1, 0, 1], vec![6, 0, 0, 0, 3, 0, 0, 0, 0]]);
+        assert_eq!(paired[paired.len() - 2..], [vec![6, 0, 0, 0, 3, 0, 0, 0, 0], vec![5, 0, 0, 0, 1, 0, 1]]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! What Rust's library doesn't have of Linux: waiting for several files at once, and the sockets of Bluetooth and for
-//! news about networks. The numbers are from Linux's include/net/bluetooth and include/uapi.
+//! What Rust's library doesn't have of Linux: waiting for several files at once, when a packet came, and the sockets of
+//! Bluetooth and for news about networks. The numbers are from Linux's include/net/bluetooth and include/uapi.
 
 use std::ffi::{c_int, c_short, c_ulong};
 use std::fs::File;
@@ -20,6 +20,8 @@ const L2CAP_OPTIONS: (c_int, c_int) = (6, 1);
 const NETWORK: (c_int, c_int) = (1, 25);
 const SECURITY: (c_int, c_int) = (274, 4);
 const SOCKET_ERROR: (c_int, c_int) = (1, 4);
+// SIOCGSTAMPNS_NEW, which gives two numbers of 64 bits on every processor
+const ARRIVAL: c_int = 0x8010_8907u32 as c_int;
 // SOCK_CLOEXEC and SOCK_NONBLOCK
 const FLAGS: c_int = 0o2004000;
 const IN_PROGRESS: i32 = 115;
@@ -60,6 +62,7 @@ unsafe extern "C" {
     fn bind(socket: c_int, address: *const u8, size: u32) -> c_int;
     fn connect(socket: c_int, address: *const u8, size: u32) -> c_int;
     fn getsockopt(socket: c_int, level: c_int, option: c_int, value: *mut u8, size: *mut u32) -> c_int;
+    fn ioctl(file: c_int, what: c_int, ...) -> c_int;
     fn listen(socket: c_int, waiting: c_int) -> c_int;
     fn poll(files: *mut Watched, count: c_ulong, milliseconds: c_int) -> c_int;
     fn setsockopt(socket: c_int, level: c_int, option: c_int, value: *const u8, size: u32) -> c_int;
@@ -127,6 +130,16 @@ pub fn called(file: &File) -> Option<io::Result<()>> {
         0 => Ok(()),
         code => Err(io::Error::from_raw_os_error(code)),
     })
+}
+
+/// When the last packet that `received` gave came to Linux, by its clock. It only takes note from the first time on
+/// that it's asked
+pub fn came(socket: &UdpSocket) -> Option<Duration> {
+    let mut time = [0u64; 2];
+    // Linux fills both numbers in
+    let result = unsafe { ioctl(socket.as_raw_fd(), ARRIVAL, &mut time) };
+
+    (result == 0).then(|| Duration::new(time[0], time[1] as u32))
 }
 
 fn check(result: c_int) -> c_int {

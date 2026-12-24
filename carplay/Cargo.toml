@@ -9,6 +9,10 @@ publish = false
 aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
 crypto-bigint = { version = "0.7.12", default-features = false }
 
+[lints.clippy]
+# A choice between two values is written out, each in its branch
+needless_late_init = "allow"
+
 [profile.release]
 codegen-units = 1
 lto = true

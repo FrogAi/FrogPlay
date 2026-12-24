@@ -1,8 +1,9 @@
-//! Apple's accessory protocol (iAP2), from the accessory's end: the link over Bluetooth's serial connection, and the
-//! messages in it. Bluetooth loses nothing on the way, so nothing but the link's start is sent twice.
+//! Apple's accessory protocol (iAP2), from the accessory's end: the link over Bluetooth's serial connection or inside
+//! CarPlay, and the messages in it. Neither loses anything on the way, so nothing but the link's start is sent twice.
 
 use std::collections::VecDeque;
 use std::mem;
+use std::ops::Range;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,8 @@ const CONTROL: u8 = 10;
 // in one, sent again after 4000 ms and answered within 500, at most 4 times and after 3 packets, and then what's
 // carried, each with its number, kind and version: control, an app's data, and files
 const VALUES: [u8; 19] = [1, 4, 0xff, 0xff, 0x0f, 0xa0, 1, 0xf4, 4, 3, CONTROL, 0, 2, 11, 2, 1, 12, 1, 2];
+// The times and counts among them. Where they're all zero nobody acknowledges anything
+const TIMES: Range<usize> = 4..10;
 
 const MESSAGE: [u8; 2] = [0x40, 0x40];
 const MESSAGE_HEADER: usize = 6;
@@ -35,6 +38,8 @@ enum State {
 }
 
 pub struct Link {
+    is_quiet: bool,
+
     acknowledged: u8,
     number: u8,
     theirs: u8,
@@ -47,7 +52,8 @@ pub struct Link {
 
     incoming: Vec<u8>,
     message: Vec<u8>,
-    outgoing: Vec<u8>,
+    outgoing: Vec<Vec<u8>>,
+    values: [u8; VALUES.len()],
     waiting: VecDeque<Vec<u8>>,
 }
 
@@ -68,6 +74,8 @@ struct Packet {
 impl Link {
     pub fn new(now: Instant) -> Self {
         Self {
+            is_quiet: false,
+
             acknowledged: 0,
             number: 0,
             theirs: 0,
@@ -80,9 +88,18 @@ impl Link {
 
             incoming: Vec::new(),
             message: Vec::new(),
-            outgoing: MARKER.to_vec(),
+            outgoing: vec![MARKER.to_vec()],
+            values: VALUES,
             waiting: VecDeque::new(),
         }
+    }
+
+    /// One inside a CarPlay session, where LIVI and xcertplay leave the acknowledging to TCP
+    pub fn quiet(now: Instant) -> Self {
+        let mut link = Self::new(now);
+        link.values[TIMES].fill(0);
+
+        link
     }
 
     /// Whether the iPhone has said anything yet
@@ -95,8 +112,8 @@ impl Link {
         (self.state != State::Up).then_some(self.again)
     }
 
-    /// What has to be written to the iPhone now
-    pub fn outgoing(&mut self) -> Vec<u8> {
+    /// What has to be written to the iPhone now, packet by packet
+    pub fn outgoing(&mut self) -> Vec<Vec<u8>> {
         mem::take(&mut self.outgoing)
     }
 
@@ -136,7 +153,7 @@ impl Link {
         }
 
         if self.state == State::Marking {
-            self.outgoing.extend(MARKER);
+            self.outgoing.push(MARKER.to_vec());
             self.again = now + MARKER_PAUSE;
         } else {
             self.start(now);
@@ -150,7 +167,7 @@ impl Link {
     }
 
     fn acknowledge(&mut self) {
-        self.outgoing.extend(packet(ACKNOWLEDGED, self.number, self.theirs, 0, &[]));
+        self.outgoing.push(packet(ACKNOWLEDGED, self.number, self.theirs, 0, &[]));
     }
 
     // The packet at the front, once all of it is there, or none if it isn't one
@@ -185,12 +202,15 @@ impl Link {
         while self.number.wrapping_sub(self.acknowledged) < self.window
             && let Some(data) = self.waiting.pop_front() {
             self.number = self.number.wrapping_add(1);
-            self.outgoing.extend(packet(ACKNOWLEDGED, self.number, self.theirs, CONTROL, &data));
+            self.outgoing.push(packet(ACKNOWLEDGED, self.number, self.theirs, CONTROL, &data));
+            if self.is_quiet {
+                self.acknowledged = self.number;
+            }
         }
     }
 
     fn start(&mut self, now: Instant) {
-        self.outgoing.extend(packet(START, self.number, 0, 0, &VALUES));
+        self.outgoing.push(packet(START, self.number, 0, 0, &self.values));
         self.again = now + START_PAUSE;
     }
 
@@ -207,6 +227,7 @@ impl Link {
             if self.largest <= HEADER + 1 {
                 return Err("the iPhone takes no data");
             }
+            self.is_quiet = packet.data.get(TIMES).is_some_and(|times| times.iter().all(|&time| time == 0));
             self.window = window;
             self.theirs = packet.number;
             self.state = State::Up;
@@ -235,7 +256,9 @@ impl Link {
                 messages = self.whole_messages()?;
             }
         }
-        self.acknowledge();
+        if !self.is_quiet {
+            self.acknowledge();
+        }
 
         Ok(messages)
     }
@@ -314,10 +337,23 @@ pub fn text(id: u16, value: &str) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     const ASK: [u8; 6] = [0x40, 0x40, 0, 6, 0x1d, 0];
+
+    /// What an iPhone says inside a session, and what it gets for it. The last one is a message, and so is its answer
+    pub fn iphone_inside() -> [(Vec<u8>, Vec<Vec<u8>>); 3] {
+        let mut values = VALUES;
+        values[TIMES].fill(0);
+        let message = packet(ACKNOWLEDGED, 0xf6, 0, CONTROL, &[0x40, 0x40, 0, 6, 0x4e, 0x0d]);
+
+        [
+            (MARKER.to_vec(), vec![MARKER.to_vec(), packet(START, 0, 0, 0, &values)]),
+            (packet(START | ACKNOWLEDGED, 0xf5, 0, 0, &values), vec![packet(ACKNOWLEDGED, 0, 0xf5, 0, &[])]),
+            (message, vec![packet(ACKNOWLEDGED, 1, 0xf6, CONTROL, b"answer")]),
+        ]
+    }
 
     // An iPhone's end: what it takes at most, its start, and its numbers go on from 0xf6
     fn started(window: u8, largest: u16) -> Link {
@@ -346,7 +382,7 @@ mod tests {
 
         assert_eq!(receive(&mut link, &ask), [(0x1d00, vec![])]);
         assert_eq!(receive(&mut link, &ask), []);
-        assert_eq!(link.outgoing(), packet(ACKNOWLEDGED, 0, 0xf6, 0, &[]).repeat(2));
+        assert_eq!(link.outgoing().concat(), packet(ACKNOWLEDGED, 0, 0xf6, 0, &[]).repeat(2));
     }
 
     #[test]
@@ -357,11 +393,11 @@ mod tests {
 
         let start = packet(START | ACKNOWLEDGED, 144, 0, 0, &VALUES);
         receive(&mut link, &start);
-        let answer = link.outgoing();
+        let answer = link.outgoing().concat();
         receive(&mut link, &start);
 
         assert_eq!(answer, packet(ACKNOWLEDGED, 0, 144, 0, &[]));
-        assert_eq!(link.outgoing(), answer);
+        assert_eq!(link.outgoing().concat(), answer);
         assert!(link.due().is_none());
     }
 
@@ -424,21 +460,38 @@ mod tests {
     }
 
     #[test]
+    fn nobody_acknowledges_inside_a_session() {
+        let mut link = Link::quiet(Instant::now());
+        for (says, answer) in iphone_inside() {
+            if !receive(&mut link, &says).is_empty() {
+                link.send(b"answer");
+            }
+            assert_eq!(link.outgoing(), answer);
+        }
+
+        // More than fit in the window
+        for _ in 0..6 {
+            link.send(&[1]);
+        }
+        assert_eq!(link.outgoing(), [2, 3, 4, 5, 6, 7].map(|number| packet(ACKNOWLEDGED, number, 0xf6, CONTROL, &[1])));
+    }
+
+    #[test]
     fn repeats_its_start_until_its_answered() {
         let begin = Instant::now();
         let mut link = Link::new(begin);
         let start = packet(START, 0, 0, 0, &VALUES);
-        assert_eq!(link.outgoing(), MARKER);
+        assert_eq!(link.outgoing().concat(), MARKER);
 
         link.repeat(begin + MARKER_PAUSE - Duration::from_millis(1));
-        assert_eq!(link.outgoing(), []);
+        assert_eq!(link.outgoing().concat(), []);
         link.repeat(begin + MARKER_PAUSE);
-        assert_eq!(link.outgoing(), MARKER);
+        assert_eq!(link.outgoing().concat(), MARKER);
 
         link.receive(begin, &MARKER).unwrap();
-        assert_eq!(link.outgoing(), start);
+        assert_eq!(link.outgoing().concat(), start);
         link.repeat(begin + START_PAUSE);
-        assert_eq!(link.outgoing(), start);
+        assert_eq!(link.outgoing().concat(), start);
     }
 
     #[test]
@@ -448,9 +501,9 @@ mod tests {
         // Ten bytes fit in a packet of 20
         link.send(&[1; 25]);
         let first = [1, 2].map(|number| packet(ACKNOWLEDGED, number, 0xf5, CONTROL, &[1; 10]));
-        assert_eq!(link.outgoing(), first.concat());
+        assert_eq!(link.outgoing().concat(), first.concat());
 
         receive(&mut link, &packet(ACKNOWLEDGED, 0xf5, 1, 0, &[]));
-        assert_eq!(link.outgoing(), packet(ACKNOWLEDGED, 3, 0xf5, CONTROL, &[1; 5]));
+        assert_eq!(link.outgoing().concat(), packet(ACKNOWLEDGED, 3, 0xf5, CONTROL, &[1; 5]));
     }
 }

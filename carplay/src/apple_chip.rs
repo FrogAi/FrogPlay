@@ -30,7 +30,7 @@ const RETRY: Duration = Duration::from_micros(500);
 const TRIES: u32 = 1000;
 
 unsafe extern "C" {
-    fn ioctl(file: c_int, what: c_int, value: c_ulong) -> c_int;
+    fn ioctl(file: c_int, what: c_int, ...) -> c_int;
 }
 
 pub struct Chip(File);
@@ -68,9 +68,19 @@ impl Chip {
     }
 
     pub fn sign(&mut self, challenge: &[u8]) -> Vec<u8> {
-        if self.is_old() {
+        let old = self.is_old();
+        let size;
+        if old {
+            size = 20;
+        } else {
+            size = 32;
+        }
+        // Linux cuts a very long write in pieces, and each piece would go to a register of its own
+        assert!(challenge.len() == size, "a challenge of {} bytes isn't for this chip", challenge.len());
+
+        if old {
             // Version 3 has fixed lengths, which can't be written
-            self.write(CHALLENGE_LENGTH, &(challenge.len() as u16).to_be_bytes());
+            self.write(CHALLENGE_LENGTH, &(size as u16).to_be_bytes());
             self.write(SIGNATURE_LENGTH, &(PART as u16).to_be_bytes());
         }
         self.write(CHALLENGE, challenge);

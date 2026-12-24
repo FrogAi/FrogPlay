@@ -91,6 +91,11 @@ impl Bluetooth {
         }
     }
 
+    /// Whether the iPhone can call, and is heard then
+    pub fn listen(&mut self, wanted: bool) {
+        self.pairing.listen(wanted);
+    }
+
     pub fn send(&mut self, message: &[u8]) {
         if let Some(connection) = &mut self.connection {
             connection.link.send(message);
@@ -235,7 +240,8 @@ impl Bluetooth {
             self.pairing.take(&message);
         }
         if let Some(message) = self.pairing.next() {
-            self.control.write_all(&message).unwrap();
+            // It takes a message whole or not at all, and then says 0 bytes and answers why
+            let _ = self.control.write(&message).unwrap();
         }
     }
 }
@@ -257,7 +263,7 @@ impl Connection {
     }
 
     fn write(&mut self) -> io::Result<()> {
-        self.file.write_all(&self.link.outgoing())
+        self.file.write_all(&self.link.outgoing().concat())
     }
 }
 

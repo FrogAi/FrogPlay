@@ -1,4 +1,4 @@
-//! What the iPhone is told over Bluetooth: who we are, the hotspot, and where our CarPlay is.
+//! What the iPhone is told in the accessory protocol: who we are, the hotspot, and where our CarPlay is.
 
 use crate::addresses::DONGLE;
 use crate::hotspot;

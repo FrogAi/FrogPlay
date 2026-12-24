@@ -1,6 +1,7 @@
 # Starts carplay on the dongle, from its memory, for some seconds. It needs what tests/linux/dongle.py says, Zig 0.17.1
 # on the PATH, and a folder with the settings that carplay/src/main.rs names. With an iPhone's key among them it calls
-# that one, and without it one may pair
+# that one, and without it one may pair. Where the PC plays the car it needs the path of a Linux with
+# tests/linux/swap.options too, in DONGLE_SWAP_LINUX
 import os
 import re
 import secrets
@@ -28,17 +29,23 @@ def complete_settings(folder):
             (folder / name).write_bytes(value)
 
 
-def run(seconds, settings):
+def run(seconds, settings, car=None):
     # The log with its times and without anyone's address, and apart from it the settings that an iPhone gave when it
-    # paired, since whoever has its key could pass for the iPhone
+    # paired, since whoever has its key could pass for the iPhone. `car` is a stand_in.StandIn
+    arguments = f"{seconds} /settings"
+    beside = None
     linux = Path(os.environ["DONGLE_LINUX"])
     radio = Path(os.environ["DONGLE_RADIO"])
+    if car:
+        arguments += " /car"
+        beside = car.run
+        linux = Path(os.environ["DONGLE_SWAP_LINUX"])
 
     files = emulator.firmware(radio) | emulator.modules(linux)
     files |= {"/carplay": build.for_dongle(CRATE, "carplay"), "/hostapd": radio / "hostapd"}
     files |= {f"/settings/{file.name}": file for file in settings.iterdir()}
 
-    log = emulator.log_with_times(dongle.start(linux, "start_carplay.rs", f"{seconds} /settings", files, seconds))
+    log = emulator.log_with_times(dongle.start(linux, "start_carplay.rs", arguments, files, seconds, beside))
     paired = {}
     for for_carplay, value in PAIRED.findall(log):
         if for_carplay:
