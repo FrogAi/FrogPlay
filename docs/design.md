@@ -94,7 +94,7 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 | :- | :- |
 | Show the car an iPhone on a cable | Linux |
 | Read the settings and the pairing | Linux |
-| Load the Wi-Fi driver, then the Bluetooth driver | Linux |
+| Load the Bluetooth driver, then the Wi-Fi driver, which can't start its half of the radio while Bluetooth's is held off | Linux |
 | Open the hotspot | Wi-Fi driver, settings |
 | Call the paired iPhone | Hotspot open, Bluetooth ready, pairing, and a car that has asked us to swap (`0x51`) |
 | Send the hotspot's details | The iPhone asks for them over Bluetooth, and the hotspot is open |

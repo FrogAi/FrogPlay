@@ -133,6 +133,7 @@ def start(linux, first_programs=b"", arguments="", there={}):
         first = replaced(memory.build_start(), {
             0x03001000: 0x63001000,
             0x030090B0: 0x01C20CB0,
+            0x0300B000: 0x6300B000,
             0x07000108: 0x67000108,
             0x88003100: 0x88003100 | 1 << 28,
             0x8A002100: 0x8A002100 | 1 << 28,

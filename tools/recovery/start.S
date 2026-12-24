@@ -28,6 +28,13 @@
 #define LOCK_ENABLE	(1 << 29)
 #define LOCKED		(1 << 28)
 
+/* The same datasheet, chapter 11.6 */
+#define PINS		0x0300b000
+#define PG_CONFIG	0x0d8
+#define PH_CONFIG_0	0x0fc
+#define PH_CONFIG_1	0x100
+#define PH_DATA		0x10c
+
 	.arm
 	.syntax	unified
 
@@ -94,5 +101,17 @@
 	divide	AHB, 0x2
 	divide	AHB3, 0x2
 	divide	APB1, 0x102
+
+	@ The radio's pins as Ottocast's U-Boot leaves them, read on the dongle: its power and its
+	@ Bluetooth are off, and its data lines are low
+	ldr	r0, =PINS
+	mov	r1, #0x30
+	str	r1, [r0, #PH_DATA]
+	ldr	r1, =0x77111111
+	str	r1, [r0, #PG_CONFIG]
+	ldr	r1, =0x71111111
+	str	r1, [r0, #PH_CONFIG_0]
+	ldr	r1, =0x77777551
+	str	r1, [r0, #PH_CONFIG_1]
 
 	ldr	pc, =LINUX

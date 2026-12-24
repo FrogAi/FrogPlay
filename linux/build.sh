@@ -58,9 +58,10 @@ cat "$source/arch/arm/boot/zImage" "$source/arch/arm/boot/dts/$description" > "$
 
 make --directory="$source" --silent INSTALL_MOD_PATH="$folder/installed" INSTALL_MOD_STRIP=1 modules_install
 mkdir "$folder/modules"
-# In the order they load, each behind what it needs. The drivers ask for the encryption by its name while they run, and
+# In the order they load, each behind what it needs. Ottocast's U-Boot holds the radio's Bluetooth off, and its Wi-Fi
+# can't start until hci_uart has turned that on. The drivers ask for the encryption by its name while they run, and
 # Linux can't load it then without a modprobe. In a variable first, since a pipe would hide that one is missing
-modules=$(for name in aes_generic ccm cmac ctr rtw88_8821cs ecdh_generic hci_uart rfcomm; do
+modules=$(for name in aes_generic ccm cmac ctr ecdh_generic hci_uart rfcomm rtw88_8821cs; do
 	modprobe --config=/dev/null --dirname="$folder/installed" --set-version="$release$LOCALVERSION" --show-depends "$name"
 done)
 number=10
