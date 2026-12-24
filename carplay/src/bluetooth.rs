@@ -14,8 +14,11 @@ use crate::services;
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// How long it gets to sign in, as in DiPlay. In its log an iPhone needed 5.7 s at most, or never said a word
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(12);
-/// Between two calls. Longer than one looks for the iPhone, which may not get through to us meanwhile (chosen)
+/// After a connection that ended or a call that went wrong, before the next call (chosen)
 const REST: Duration = Duration::from_secs(6);
+/// After a call that the iPhone didn't hear. Untouched it heard half of them, and locked too only one in twenty, so
+/// there's hardly a rest between them (measured at the desk, with this one)
+const SHORT_REST: Duration = Duration::from_millis(500);
 
 const ANYONE: [u8; ADDRESS] = [0; ADDRESS];
 // Where every iPhone had its service when somebody looked
@@ -38,8 +41,9 @@ pub struct Bluetooth {
 }
 
 enum Call {
-    Resting(Instant),
-    Reaching(File),
+    // Until when, and how many calls in a row the iPhone didn't hear
+    Resting(Instant, usize),
+    Reaching(File, usize),
     // Which of the names of its service it was asked for, and until when it can answer
     Asking(File, usize, Instant),
     Calling(File),
@@ -56,7 +60,7 @@ impl Bluetooth {
         Self {
             may_call: false,
 
-            call: Call::Resting(Instant::now()),
+            call: Call::Resting(Instant::now(), 0),
             connection: None,
             pairing: Pairing::new(iphone),
 
@@ -77,7 +81,7 @@ impl Bluetooth {
     /// Starts over with the iPhone, after a rest
     pub fn end(&mut self) {
         self.connection = None;
-        self.call = Call::Resting(Instant::now() + REST);
+        self.call = Call::Resting(Instant::now() + REST, 0);
     }
 
     pub fn is_connected(&self) -> bool {
@@ -130,12 +134,12 @@ impl Bluetooth {
             }
         } else {
             match &self.call {
-                Call::Resting(end) => {
+                Call::Resting(end, _) => {
                     if self.may_call && self.pairing.callable().is_some() {
                         waits.until(*end);
                     }
                 }
-                Call::Reaching(file) | Call::Calling(file) => waits.writable(file),
+                Call::Reaching(file, _) | Call::Calling(file) => waits.writable(file),
                 Call::Asking(file, _, limit) => {
                     waits.readable(file);
                     waits.until(*limit);
@@ -178,7 +182,7 @@ impl Bluetooth {
     fn connect(&mut self, file: File, now: Instant) {
         self.connection = Some(Connection { file, limit: Some(now + SIGN_IN_LIMIT), link: Link::new(now) });
         // One of ours that's still on its way ends with this
-        self.call = Call::Resting(now);
+        self.call = Call::Resting(now, 0);
     }
 
     fn fail(&mut self, error: io::Error) {
@@ -201,20 +205,30 @@ impl Bluetooth {
 
     fn work_on_call(&mut self, now: Instant) -> io::Result<()> {
         // What goes wrong on the way leaves it at a rest
-        self.call = match mem::replace(&mut self.call, Call::Resting(now + REST)) {
-            Call::Resting(end) => match self.pairing.callable() {
+        self.call = match mem::replace(&mut self.call, Call::Resting(now + REST, 0)) {
+            Call::Resting(end, missed) => match self.pairing.callable() {
                 Some(iphone) if self.may_call && end <= now => {
-                    println!("calling the iPhone");
-                    Call::Reaching(linux::call(Kind::Services, &services_address(iphone))?)
+                    if missed == 0 {
+                        println!("calling the iPhone");
+                    }
+                    Call::Reaching(linux::call(Kind::Services, &services_address(iphone))?, missed)
                 }
-                _ => Call::Resting(end),
+                _ => Call::Resting(end, missed),
             },
-            Call::Reaching(file) => match linux::called(&file) {
+            Call::Reaching(file, missed) => match linux::called(&file) {
+                Some(Err(error)) if error.raw_os_error() == Some(linux::NOT_HEARD) => {
+                    let missed = missed + 1;
+                    // An iPhone that isn't there would fill the log
+                    if missed.is_power_of_two() {
+                        println!("calls that the iPhone didn't hear: {missed}");
+                    }
+                    Call::Resting(now + SHORT_REST, missed)
+                }
                 Some(result) => {
                     result?;
                     ask(file, 0, now)?
                 }
-                None => Call::Reaching(file),
+                None => Call::Reaching(file, missed),
             },
             Call::Asking(mut file, place, limit) => match read(&mut file)? {
                 Some(answer) => match services::channel(&answer) {

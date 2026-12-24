@@ -2,8 +2,8 @@
 # and says how long each step took. It needs what tests/carplay/carplay.py says, an iPhone beside the dongle, and in
 # DONGLE_SETTINGS the path of the folder that carplay.py wants, outside the repository, with `serial` in it as
 # tests/linux/dongle_swap.py says, and what a car says about itself as `car`. The first time the iPhone pairs: "CarPlay
-# Dongle" is then in its Bluetooth settings for three minutes. Run it twice for ten starts, five with
-# the iPhone locked and five with it unlocked
+# Dongle" is then in its Bluetooth settings for three minutes. The iPhone has to stay unlocked, since a locked one hears
+# only one of twenty calls and may need minutes. Untouched, even an unlocked one misses half
 import os
 import re
 import tempfile

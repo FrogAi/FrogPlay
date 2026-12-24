@@ -169,8 +169,8 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 | The driver ends CarPlay | The same, and the iPhone isn't called until the car asks to swap (`0x51`) |
 | The car has been gone for 5 minutes and the power is still on | The radio goes off until a car asks, or for an update on |
 | The iPhone drops out | Ask it over Wi-Fi first, then call it over Bluetooth |
-| The iPhone isn't there | Call again when the last call is reported over, with one named rest between rounds |
-| The iPhone was told where our CarPlay is, and it hasn't signed in there within 10 s (chosen) | Hang up, and call it again after the same rest |
+| The iPhone isn't there, or is locked and doesn't hear the call | Call again half a second after the last call is reported over. An iPhone in use hears every call in about a second, an untouched one half of them, and one that's locked too one in twenty (measured at the desk), so a longer rest only loses time |
+| The iPhone was told where our CarPlay is, and it hasn't signed in there within 10 s (chosen) | Hang up, and call it again after 6 s (chosen) |
 | The storage takes no more | CarPlay goes on with the new value until the power goes, and the log says so |
 | The storage has lost what the dongle makes itself, or the pairing | The dongle makes it again, and the iPhone has to pair again |
 | The storage has lost the country | `carplay` ends at every start, since the radio may not send without one, and the dongle ends up in USB recovery. There the PC can write it again |

@@ -20,9 +20,11 @@ FOUND = 1 << 3
 PAIRABLE = 1 << 4
 # On, open to calls, pairs without a number, and Bluetooth's older kind, which CarPlay uses
 SET_UP = 1 << 0 | 1 << 1 | 1 << 6 | 1 << 7
+# How long one call looks for the iPhone
+CALL = 5.12
 # Chosen
 RECOVERIES = 10
-# Room for two calls: one looks for 5.12 seconds, and then it rests for 6
+# Room for two calls
 SECONDS = 20
 
 
@@ -76,9 +78,12 @@ class DongleCarplayTest(unittest.TestCase):
         log = self.run_carplay(iphone, lambda: lexus_by_usb.drive(test_drive.INFO, folder, f"{SECONDS - 3} leave\n"))
 
         self.assertSettings(log, SET_UP)
-        self.assertEqual(log.count("calling the iPhone"), 2)
         self.assertLess(log.index("the hotspot is open"), log.index("calling the iPhone"))
-        self.assertIn("the call failed: Host is down", log)
+        # One right behind the other, with half a second between them
+        first, second = (
+            float(re.search(rf"\[ *([0-9.]+)\] {line}", log)[1])
+            for line in ["calling the iPhone", "calls that the iPhone didn't hear: 2"])
+        self.assertAlmostEqual(second - first, 2 * CALL + 0.5, delta=0.5)
 
 
 if __name__ == "__main__":

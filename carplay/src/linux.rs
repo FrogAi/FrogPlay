@@ -29,6 +29,8 @@ const FLAGS: c_int = 0o2000000 | NONBLOCK;
 const IN_PROGRESS: i32 = 115;
 /// Opens a file that nobody ever waits for
 pub const NONBLOCK: c_int = 0o4000;
+/// What Linux says when a Bluetooth device didn't hear a call (EHOSTDOWN)
+pub const NOT_HEARD: i32 = 112;
 
 /// The family that each of Bluetooth's addresses begins with
 pub const BLUETOOTH: u8 = 31;
