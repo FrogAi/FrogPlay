@@ -2,7 +2,10 @@
 //! its copy of our software and starts `carplay`. From then on it keeps the log of starts, says when the start was a
 //! good one, and starts `carplay` again when that ends. It never feeds the watchdog.
 
+// `carplay` uses the rest of both
+#[allow(dead_code)]
 mod clock_chip;
+#[allow(dead_code)]
 mod copies;
 mod flash;
 mod log;
@@ -19,7 +22,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clock_chip::{COUNTED, ClockChip, PLANNED, RECOVERY, START};
+use clock_chip::{COUNTED, ClockChip, PLACE, PLANNED, RECOVERY, START};
 use copies::Copies;
 use flash::Part;
 use log::Log;
@@ -32,9 +35,6 @@ const TICKS: u64 = 3;
 // The lower half of START, beside PLANNED
 const FIRST_TRY: u32 = 1;
 const GOOD: u32 = 3;
-
-// Where docs/design.md has the Linux of each copy, and the name of its files
-const COPIES: [(u32, &str); 2] = [(0xb_0000, "files-a"), (0x2d_0000, "files-b")];
 
 // Until the start has to be good. That took 2 seconds on the dongle, so with a lot of room (chosen)
 const LIMIT: Duration = Duration::from_secs(20);
@@ -94,6 +94,11 @@ fn light(on: bool) {
     for light in fs::read_dir("/sys/class/leds").unwrap() {
         fs::write(light.unwrap().path().join("brightness"), u8::from(on).to_string()).unwrap();
     }
+}
+
+/// Changes the newest record, which an update may have written since
+fn change(start: u32, how: fn(&mut Copies<Part>) -> io::Result<()>) -> io::Result<()> {
+    how(&mut Copies::open(Part::open("records"), start)?)
 }
 
 /// CarPlay goes on without the record
@@ -179,14 +184,15 @@ fn main() {
     let chip = ClockChip::open();
     let start = chip.get(START);
     let found = chip.get(FOUND);
-    let mut copies = Copies::open(Part::open("records"), start & 0xffff_0000).unwrap()
-        .expect("the loader didn't start this Linux");
+    let mut copies = Copies::open(Part::open("records"), start).unwrap();
     let failed = copies.failed();
-    let hung = found & 0xffff == FIRST_TRY && found & 0xffff_0000 != start & 0xffff_0000;
+    let hung = found & !PLACE == FIRST_TRY && found & PLACE != start & PLACE;
     noted(copies.count(hung && found != chip.get(COUNTED)));
+    let version = copies.version();
+    let [_, files] = copies.parts();
+    drop(copies);
     chip.set(COUNTED, start);
 
-    let (_, files) = COPIES.into_iter().find(|(place, _)| *place == start & 0xffff_0000).unwrap();
     let device = CString::new(format!("/dev/mtdblock{}", flash::number(files))).unwrap();
     set_up::mount_from(&device, c"/files", c"squashfs", READ_ONLY);
 
@@ -196,8 +202,8 @@ fn main() {
     let mut log = Log::open(Part::open("log")).inspect_err(|error| println!("there's no log of starts: {error}")).ok();
     let number = log.as_ref().map_or(0, |log| log.start);
     let mut waiting = format!(
-        "{number} 0 version {} from {files}, after {failed} failed starts in a row. The loader began at {} ms. Before \
-         it, {}\n", copies.version(), chip.get(TICKS) / 24_000, ending(found));
+        "{number} 0 version {version} from {files}, after {failed} failed starts in a row. The loader began at {} ms. \
+         Before it, {}\n", chip.get(TICKS) / 24_000, ending(found));
     let listener = tell.clone();
     thread::spawn(move || listen(listener));
 
@@ -228,7 +234,7 @@ fn main() {
 
         match news {
             Err(_) if ready => {
-                noted(copies.ready());
+                noted(change(start, Copies::ready));
                 until = None;
             }
             Err(_) => clock_chip::restart(),
@@ -250,7 +256,7 @@ fn main() {
                 if text == states::READY {
                     // It's something else once this start was good, or when the PC has just asked for USB recovery
                     if chip.get(START) == start {
-                        chip.set(START, start & 0xffff_0000 | GOOD);
+                        chip.set(START, start & PLACE | GOOD);
                         chip.set(COUNTED, 0);
                         // Last, so a cut in between leaves the way into recovery
                         chip.set(RECOVERY, 0);
@@ -260,7 +266,7 @@ fn main() {
                     waiting += &format!("{number} {time} {}\n", load());
                 // The car can take its screen back and give it again, many times in one session
                 } else if text == states::RUNS && !busy {
-                    noted(copies.ran());
+                    noted(change(start, Copies::ran));
                     // The car may take the power without a session's end, and this is when the first picture came
                     waiting += &format!("{number} {time} {}\n", load());
                     write_down(&mut log, &mut waiting);

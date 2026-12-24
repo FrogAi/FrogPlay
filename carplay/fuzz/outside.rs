@@ -1,6 +1,6 @@
-//! Fuzzes what reads bytes from an iPhone, from anyone near over Bluetooth, and from any device on the hotspot, with
-//! cargo-fuzz: nothing fails on any input, no answer is longer than the other end takes, a message is the same whatever
-//! pieces it came in, and nobody is signed in by chance.
+//! Fuzzes what reads bytes from an iPhone, from anyone near over Bluetooth, from any device on the hotspot or at home,
+//! and from a web server, with cargo-fuzz: nothing fails on any input, no answer is longer than the other end takes, a
+//! message is the same whatever pieces it came in, and nobody is signed in by chance.
 
 #![no_main]
 // Only a part of each is used here
@@ -10,6 +10,8 @@
 mod accessory;
 #[path = "../src/addresses.rs"]
 mod addresses;
+#[path = "../src/fetch.rs"]
+mod fetch;
 #[path = "../src/iap2.rs"]
 mod iap2;
 #[path = "../src/line.rs"]
@@ -87,6 +89,8 @@ fuzz_target!(|data: &[u8]| {
     for request in data.chunks(300) {
         addresses.answer(request);
     }
+    addresses::given([first; 4], data);
+    let _ = fetch::moved(&mut &*data);
     names::asked(data, &names::dongle());
     names::car_port(data);
 

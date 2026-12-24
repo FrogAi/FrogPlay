@@ -1,0 +1,11 @@
+# What wpa_supplicant is built with: WPA2 with AES on the network that carplay/src/home.rs names, and nothing else
+CONFIG_DEBUG_FILE=y
+CONFIG_DRIVER_NL80211=y
+CONFIG_ELOOP_EPOLL=y
+CONFIG_GETRANDOM=y
+CONFIG_INTERNAL_LIBTOMMATH=y
+CONFIG_LIBNL_TINY=y
+CONFIG_NO_CONFIG_BLOBS=y
+CONFIG_NO_CONFIG_WRITE=y
+CONFIG_NO_TKIP=y
+CONFIG_TLS=internal

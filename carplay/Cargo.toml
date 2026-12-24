@@ -18,6 +18,7 @@ aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-
 crypto-bigint = { version = "0.7.12", default-features = false }
 # Without no-simd it doesn't link for the dongle: Opus leaves out a part of its own that fixed-point asks for
 opusic-sys = { version = "0.7.9", features = ["fixed-point", "no-simd"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 symphonia-codec-aac = "0.6.1"
 symphonia-core = "0.6.1"
 

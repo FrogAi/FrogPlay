@@ -10,6 +10,8 @@ pub const RECOVERY: u64 = 2;
 /// START as long as init.rs has counted a start that isn't good yet
 pub const COUNTED: u64 = 5;
 
+/// START's upper half, which says where the running copy's Linux lies in the flash
+pub const PLACE: u32 = 0xffff_0000;
 /// In START's lower half
 pub const PLANNED: u32 = 4;
 
@@ -34,6 +36,12 @@ impl ClockChip {
         let mut value = [0; 4];
         self.0.read_exact_at(&mut value, word * 4).unwrap();
         u32::from_le_bytes(value)
+    }
+
+    /// So that the restart right behind this doesn't count as a failed start
+    pub fn plan_restart(&self) {
+        self.set(START, self.get(START) & PLACE | PLANNED);
+        self.set(COUNTED, 0);
     }
 
     pub fn set(&self, word: u64, value: u32) {

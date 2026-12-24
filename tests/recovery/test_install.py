@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from loader import build
-from tools.recovery import flash, forget, install, memory, records, second_stage
+from tools.recovery import flash, forget, install, memory, records, second_stage, settings
 
 
 class Dongle:
@@ -152,8 +152,9 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.in_part("log")[:5], b"a log")
         self.assertEqual(records.settings(self.in_part("settings")), kept | {"country": b"DE"})
 
-        forget.forget()
-        self.assertEqual(records.settings(self.in_part("settings")), {"country": b"DE", "key": b"3"})
+        settings.change(forget.IPHONE, {"home": b"4"})
+        self.assertEqual(
+            records.settings(self.in_part("settings")), {"country": b"DE", "home": b"4", "key": b"3"})
 
         # One with another loader is tried again
         dongle.cuts.clear()
@@ -271,7 +272,7 @@ class InstallTest(unittest.TestCase):
         self.dongle.now[start] ^= 1
 
         with self.assertRaisesRegex(ValueError, "our software's settings"):
-            forget.forget()
+            settings.change(forget.IPHONE, {})
 
         for value, reason in [("FLASH", "flash chip"), ("STARTUP_STAGES", "startup stages")]:
             with mock.patch.object(install, value, ""), self.assertRaisesRegex(ValueError, reason):

@@ -5,8 +5,9 @@
 //! which has the `country` from the install. The other names are what the iPhone gave when it paired, `iphone` over
 //! Bluetooth and `carplay` for CarPlay, and what the dongle makes up at its first start: `id` and `key`, which our
 //! CarPlay pairs with, the hotspot's `password`, and `serial`, the number that the car knows our iPhone by. Without
-//! `iphone` one may pair. The second argument, where there is one, names a file with the accessory protocol of a
-//! program that stands in for the car, in place of the cable.
+//! `iphone` one may pair. With `home`, the home Wi-Fi's key and name, it looks there for an update while no car is
+//! there. The second argument, where there is one, names a file with the accessory protocol of a program that stands in
+//! for the car, in place of the cable. With the one argument `update` it's the program that updater.rs starts.
 
 mod accessory;
 mod addresses;
@@ -16,13 +17,18 @@ mod cable;
 mod car;
 mod clock;
 mod clock_chip;
+// `init` uses the rest
+#[allow(dead_code)]
+mod copies;
 mod description;
 mod display;
 mod dongle;
 #[cfg(test)]
 mod drive;
 mod drivers;
+mod fetch;
 mod flash;
+mod home;
 mod hotspot;
 mod iap2;
 mod invite;
@@ -50,6 +56,8 @@ mod states;
 mod storage;
 mod streams;
 mod turn;
+mod update;
+mod updater;
 mod usb;
 mod wired;
 mod wireless;
@@ -71,12 +79,22 @@ use phone::Next;
 use sign_in::{Iphone, SignIn};
 use storage::Storage;
 use turn::Turn;
+use updater::Updater;
 use wireless::Session;
 
+// How long no car has to be there before it looks for an update (chosen)
+const ALONE: Duration = Duration::from_secs(60);
 // The watchdog waits for 16 seconds at most (chosen)
 const FEED: Duration = Duration::from_secs(5);
 
 fn main() {
+    if env::args().nth(1).as_deref() == Some("update") {
+        if let Err(error) = updater::run() {
+            println!("no update: {error}");
+        }
+        return;
+    }
+
     let mut storage = Storage::open(Part::open(&env::args().nth(1).unwrap())).unwrap();
     // Linux has no random numbers yet, so only the first start waits for some
     storage.fill("id", || random::uuid().into());
@@ -87,6 +105,7 @@ fn main() {
         let setting = storage.get(name).unwrap_or_else(|| panic!("the storage has no {name}"));
         String::from_utf8(setting.into()).unwrap()
     });
+    let home = storage.get("home").map(<[u8]>::to_vec);
     let stand_in = env::args().nth(2);
     networks::use_addresses_at_once();
     // First of all, since a car asks at once. A stand-in may have the same port, so there's no iPhone on it then
@@ -97,7 +116,7 @@ fn main() {
     let mut chip = Chip::open();
     let certificate = chip.certificate();
     let old = chip.is_old();
-    let mut hotspot = Hotspot::new(&country, &password, &id);
+    let mut hotspot = Some(Hotspot::new(&country, &password, &id));
     let sign_in = SignIn::new(&id, storage.get("key").unwrap(), storage.get("carplay").and_then(Iphone::new));
     let mut session = Session::new(sign_in, certificate.clone());
     drivers.join().unwrap();
@@ -111,18 +130,25 @@ fn main() {
     // The cable has its iPhone already
     let mut ready = false;
     let mut with_proof = false;
+    // When it looks for an update, once after each start and after each car
+    let mut look = Some(Instant::now() + ALONE);
+    // While it's there the hotspot isn't
+    let mut updater: Option<Updater> = None;
     // What the iPhone gets once the hotspot is open
     let mut wanted = Vec::new();
 
     loop {
-        hotspot.work();
+        if let Some(hotspot) = &mut hotspot {
+            hotspot.work();
+        }
+        let device = hotspot.as_ref().and_then(Hotspot::device);
         let describe = || {
             let (car, claims) = turn.as_ref()?.car()?;
             // Linux has it backwards
             let [a, b, c, d, e, f] = bluetooth.address();
             let address = [f, e, d, c, b, a].map(|byte| format!("{byte:02X}")).join(":");
 
-            Some(plist::write(&description::tell(car, claims, hotspot.device()?, &address, &id)))
+            Some(plist::write(&description::tell(car, claims, device?, &address, &id)))
         };
         if session.work(|data| chip.sign(&sign_in::hashed(data, old)), describe) {
             bluetooth.end();
@@ -139,10 +165,11 @@ fn main() {
             turn = None;
             session.end();
             bluetooth.end();
+            look = Some(Instant::now() + ALONE);
         }
 
         // Without a car there's nothing to come for
-        bluetooth.may_call = turn.is_some() && hotspot.device().is_some() && session.is_idle();
+        bluetooth.may_call = turn.is_some() && device.is_some() && session.is_idle();
         bluetooth.listen(session.needs_bluetooth());
         if !session.needs_bluetooth() && bluetooth.is_connected() {
             println!("Bluetooth ends");
@@ -174,7 +201,7 @@ fn main() {
                     // It's on the hotspot already, and still wants both answers
                     if next == Next::Hotspot {
                         session.send(&phone::hotspot(&password));
-                    } else if let Some(device) = hotspot.device() {
+                    } else if let Some(device) = device {
                         session.send(&phone::start(&password, device, &id));
                     }
                 }
@@ -184,7 +211,7 @@ fn main() {
 
         if !bluetooth.is_connected() {
             wanted.clear();
-        } else if let Some(device) = hotspot.device() {
+        } else if let Some(device) = device {
             // The iPhone hears about this car first of all, so it only comes once the car has said it
             let is_known = turn.as_ref().is_some_and(|turn| turn.car().is_some());
             for next in wanted.extract_if(.., |next| is_known || *next == Next::Hotspot) {
@@ -205,9 +232,19 @@ fn main() {
         if let Some(kept) = session.paired() {
             storage.set("carplay", &kept);
         }
-        if !ready && bluetooth.is_ready() && hotspot.device().is_some() {
+        if !ready && bluetooth.is_ready() && device.is_some() {
             println!("{}", states::READY);
             ready = true;
+        }
+        if updater.as_mut().is_some_and(|updater| turn.is_some() || updater.is_over()) {
+            // It lets go of the Wi-Fi first
+            updater = None;
+            hotspot = Some(Hotspot::new(&country, &password, &id));
+        }
+        if turn.is_none() && let Some(home) = &home && look.is_some_and(|look| look <= Instant::now()) {
+            look = None;
+            hotspot = None;
+            updater = Some(Updater::new(&country, home));
         }
         if feed <= Instant::now() {
             watchdog.write_all(&[0]).unwrap();
@@ -217,7 +254,9 @@ fn main() {
         let mut waits = Waits::default();
         waits.until(feed);
         bluetooth.wait(&mut waits);
-        hotspot.wait(&mut waits);
+        if let Some(hotspot) = &hotspot {
+            hotspot.wait(&mut waits);
+        }
         session.wait(&mut waits);
         if let Some(turn) = &turn {
             turn.wait(&mut waits);

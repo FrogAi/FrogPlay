@@ -3,7 +3,11 @@
 
 use std::io;
 
+use crate::clock_chip::PLACE;
 use crate::flash::{self, BLOCK, Flash};
+
+// Where docs/design.md has the Linux of each copy, and the parts of the flash with that and with its files
+const PARTS: [(u32, [&str; 2]); 2] = [(0xb_0000, ["linux-a", "files-a"]), (0x2d_0000, ["linux-b", "files-b"])];
 
 // How many starts in a row may fail, for one that CarPlay never ran on and for one that it did (chosen)
 const LIMIT: u32 = 5;
@@ -41,8 +45,8 @@ pub struct Copies<F> {
 }
 
 impl<F: Flash> Copies<F> {
-    /// `None` when neither copy has its Linux at `place`
-    pub fn open(flash: F, place: u32) -> io::Result<Option<Self>> {
+    /// `start` is what the clock chip's word says
+    pub fn open(flash: F, start: u32) -> io::Result<Self> {
         let mut newest: Option<(usize, Record)> = None;
         for block in 0..2 {
             for end in (block * BLOCK..(block + 1) * BLOCK).step_by(SIZE) {
@@ -63,7 +67,7 @@ impl<F: Flash> Copies<F> {
             }
         }
 
-        Ok(newest.and_then(|(end, record)| {
+        newest.and_then(|(end, record)| {
             let software = |linux: usize, ours: usize| Software {
                 proven: record[ours + 2] == 1,
 
@@ -71,10 +75,10 @@ impl<F: Flash> Copies<F> {
                 version: record[ours],
             };
             let both = [software(1, 7), software(4, 10)];
-            let own = both.iter().position(|copy| copy.size != 0 && copy.place == place)?;
+            let own = both.iter().position(|copy| copy.size != 0 && copy.place == start & PLACE)?;
 
             Some(Self { own, end, number: record[0], tried: record[13], flash, both })
-        }))
+        }).ok_or_else(|| io::Error::other("the loader didn't start this Linux"))
     }
 
     /// As the first thing in a start, so that one that hangs counts too. The other copy can't count one that hung
@@ -85,6 +89,14 @@ impl<F: Flash> Copies<F> {
             self.both[1 - self.own].failed += 1;
         }
         self.tried = self.tried.max(self.both[self.own].version);
+
+        self.write()
+    }
+
+    /// What the spare copy holds from now on: a Linux with this checksum and size, and its version. A size of 0 is none
+    pub fn replace(&mut self, checksum: u32, size: u32, version: u32) -> io::Result<()> {
+        let spare = &mut self.both[1 - self.own];
+        *spare = Software { checksum, place: spare.place, size, version, ..Software::default() };
 
         self.write()
     }
@@ -112,6 +124,24 @@ impl<F: Flash> Copies<F> {
     /// How many starts in a row failed until now
     pub fn failed(&self) -> u32 {
         self.both[self.own].failed
+    }
+
+    /// The version that an update has to be above. `None` when the spare copy is the only one that CarPlay ran on, and
+    /// nothing may take its place
+    pub fn highest(&self) -> Option<u32> {
+        let spare = self.both[1 - self.own];
+
+        // The running one is among those that were tried
+        (self.both[self.own].proven || !spare.proven).then(|| spare.version.max(self.tried))
+    }
+
+    /// The parts of the flash with the running copy's Linux and its files
+    pub fn parts(&self) -> [&'static str; 2] {
+        parts(self.both[self.own].place)
+    }
+
+    pub fn spare_parts(&self) -> [&'static str; 2] {
+        parts(self.both[1 - self.own].place)
     }
 
     pub fn version(&self) -> u32 {
@@ -194,6 +224,10 @@ impl<F: Flash> Copies<F> {
     }
 }
 
+fn parts(place: u32) -> [&'static str; 2] {
+    PARTS.into_iter().find(|(linux, _)| *linux == place).unwrap().1
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
@@ -234,8 +268,13 @@ mod tests {
             dongle
         }
 
+        // By the one of them that's whole
+        fn both(&self) -> [Software; 2] {
+            [A, B].into_iter().find_map(|place| Copies::open(self.flash.clone(), place).ok()).unwrap().both
+        }
+
         fn copies(&self, place: u32) -> Copies<Pretend> {
-            Copies::open(self.flash.clone(), place).unwrap().unwrap()
+            Copies::open(self.flash.clone(), place).unwrap()
         }
 
         fn kind(&self, place: u32) -> Kind {
@@ -244,16 +283,16 @@ mod tests {
 
         // What decides about all that comes later
         fn state(&self) -> ([Kind; 2], [Software; 2]) {
-            (self.kinds, self.copies(A).both)
+            (self.kinds, self.both())
         }
 
         // Whether CarPlay ran, and whether it ended in USB recovery
         fn power_up(&mut self, somebody: bool, mut start: Start) -> (bool, bool) {
             for _ in 0..3 {
-                let both = self.copies(A).both;
+                let both = self.both();
                 let again = start.is_some_and(|(_, second)| !second);
                 let mut place = both[0].place;
-                if again && start.unwrap().0 == place {
+                if again && start.unwrap().0 == place && both[1].size != 0 {
                     place = both[1].place;
                 }
                 let before = start.replace((place, again));
@@ -286,23 +325,21 @@ mod tests {
             panic!("the loader never starts three times in one power-up");
         }
 
-        // A newer version in place of the copy that doesn't run, unless that one is proven and the running one isn't
-        fn updated(&self, running: u32, kind: Kind) -> Option<Self> {
+        // While the copy at `running` runs, the other one is emptied, and then gets a newer version. One that's empty
+        // behaves like none
+        fn updated(&self, running: u32, kind: Kind) -> Option<[Self; 2]> {
             let mut copies = self.copies(running);
-            let own = copies.both[copies.own];
-            let spare = &mut copies.both[1 - copies.own];
-            if spare.proven && !own.proven {
-                return None;
-            }
+            let version = copies.highest()? + 1;
 
-            *spare = Software { place: spare.place, size: 1, version: own.version.max(spare.version) + 1,
-                ..Software::default() };
-            let mut new = self.clone();
-            new.kinds[usize::from(spare.place == B)] = kind;
-            copies.write().unwrap();
-            new.flash = copies.flash;
+            copies.replace(0, 0, 0).unwrap();
+            let mut emptied = Self { flash: copies.flash.clone(), ..self.clone() };
+            emptied.kinds[usize::from(running == A)] = Kind::HangsEarly;
 
-            Some(new)
+            copies.replace(0, 1, version).unwrap();
+            let mut new = Self { flash: copies.flash, ..self.clone() };
+            new.kinds[usize::from(running == A)] = kind;
+
+            Some([emptied, new])
         }
 
         fn write(&mut self, both: [Software; 2]) {
@@ -328,10 +365,10 @@ mod tests {
             let _ = copies.count(false);
 
             let flash = Pretend { left: usize::MAX, ..copies.flash };
-            let mut after = Copies::open(flash, A).unwrap().unwrap();
+            let mut after = Copies::open(flash, A).unwrap();
             assert!([before, before + 1].contains(&after.number), "{left}");
             after.count(false).unwrap();
-            let again = Copies::open(after.flash.clone(), A).unwrap().unwrap();
+            let again = Copies::open(after.flash.clone(), A).unwrap();
             assert_eq!((again.number, again.both), (after.number, after.both), "{left}");
         }
     }
@@ -355,25 +392,40 @@ mod tests {
         // Once it works again, the next record has all of them
         copies.flash.dead = 0..0;
         copies.count(false).unwrap();
-        let after = Copies::open(copies.flash, A).unwrap().unwrap();
+        let after = Copies::open(copies.flash, A).unwrap();
         assert_eq!(after.both[after.own].failed, failed + 3);
     }
 
     #[test]
     fn a_linux_that_the_loader_did_not_start_is_no_copy() {
-        assert!(Copies::open(Dongle::new().flash, 0).unwrap().is_none());
-        assert!(Copies::open(Pretend::new(2), A).unwrap().is_none());
+        assert!(Copies::open(Dongle::new().flash, 0).is_err());
+        assert!(Copies::open(Pretend::new(2), A).is_err());
     }
 
     #[test]
     fn a_new_version_that_never_reaches_carplay_gets_five_starts() {
         let mut dongle = Dongle::new();
         dongle.power_up(true, None);
-        let mut dongle = dongle.updated(A, Kind::NeverReachesCarPlay).unwrap();
+        let [_, mut dongle] = dongle.updated(A, Kind::NeverReachesCarPlay).unwrap();
 
         let ran: Vec<_> = (0..8).map(|_| dongle.power_up(true, None).0).collect();
 
         assert_eq!(ran, [false, false, false, false, false, true, true, true]);
+    }
+
+    #[test]
+    fn an_update_has_to_be_above_all_there_were() {
+        let dongle = Dongle::new();
+        assert_eq!(dongle.copies(A).highest(), Some(1));
+
+        // One that never got as far as our programs wasn't tried, by what they know
+        let [emptied, mut dongle] = dongle.updated(A, Kind::HangsEarly).unwrap();
+        assert_eq!(emptied.copies(A).highest(), Some(1));
+        dongle.power_up(true, None);
+        assert_eq!(dongle.copies(A).highest(), Some(2));
+
+        // And nothing goes over the only copy that CarPlay ran on
+        assert_eq!(dongle.copies(B).highest(), None);
     }
 
     #[test]
@@ -383,7 +435,7 @@ mod tests {
         let mut todo = vec![first];
 
         while let Some(dongle) = todo.pop() {
-            let both = dongle.copies(A).both;
+            let both = dongle.both();
             let mut next = Vec::new();
             // Also after a cut that leaves the clock chip's words, as each copy's unfinished first try
             for start in [None, Some((both[0].place, false))] {
@@ -397,11 +449,11 @@ mod tests {
                 matches!(dongle.kind(copy.place), Kind::Good | Kind::NeverReachesCarPlay)
             }) {
                 next.extend([Kind::Good, Kind::HangsEarly, Kind::HangsLate, Kind::NeverReachesCarPlay].into_iter()
-                    .filter_map(|kind| dongle.updated(copy.place, kind)));
+                    .filter_map(|kind| dongle.updated(copy.place, kind)).flatten());
             }
             for mut after in next {
                 // Only which one is newer matters, so that this comes to an end
-                let mut both = after.copies(A).both;
+                let mut both = after.both();
                 let newer = both[1].version > both[0].version;
                 both[0].version = 1 + u32::from(!newer);
                 both[1].version = 1 + u32::from(newer);

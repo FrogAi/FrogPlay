@@ -12,6 +12,9 @@ from pathlib import Path
 from loader import build as loader
 from tools.launcher import build
 
+# Where updates come from, and the key that they're signed with
+PUBLISHER = Path(__file__).parents[1] / "carplay/publisher"
+
 
 def pack(files):
     # By their paths in it
@@ -43,6 +46,8 @@ def software(linux, radio, carplay):
         **{f"firmware/{file.relative_to(firmware)}": file for file in firmware.rglob("*") if file.is_file()},
         "hostapd": radio / "hostapd",
         **{f"modules/{file.name}": file for file in (linux.parent / "modules").iterdir()},
+        "publisher": PUBLISHER,
+        "wpa_supplicant": radio / "wpa_supplicant",
     }
 
 

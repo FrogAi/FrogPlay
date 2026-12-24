@@ -1,5 +1,5 @@
 //! Gives each device on the hotspot an address, by RFC 2131. It names no router and no name server, so the iPhone keeps
-//! its own way to the internet.
+//! its own way to the internet. And how the dongle asks for an address of its own on another network.
 
 use std::net::Ipv4Addr;
 
@@ -11,6 +11,10 @@ pub const SHARED: u8 = 24;
 /// The bytes of a device's Wi-Fi address
 pub const DEVICE: usize = 6;
 
+/// The ports of who asks for an address, and of who gives one
+pub const ASKER: u16 = 68;
+pub const GIVER: u16 = 67;
+
 // What a request has before its options, which begin with the cookie
 const HEAD: usize = 240;
 const COOKIE: [u8; 4] = [99, 130, 83, 99];
@@ -21,8 +25,11 @@ const END: u8 = 255;
 const KIND: u8 = 53;
 const LEASE: u8 = 51;
 const MASK: u8 = 1;
+const NAMES: u8 = 6;
 const PAD: u8 = 0;
+const ROUTER: u8 = 3;
 const SERVER: u8 = 54;
+const WISHES: u8 = 55;
 
 // The kinds of messages
 const DECLINE: u8 = 4;
@@ -56,6 +63,17 @@ pub struct Answer {
     pub message: Vec<u8>,
 
     pub to: Ipv4Addr,
+}
+
+/// What another network gives the dongle
+#[derive(Debug, PartialEq)]
+pub struct Given {
+    pub address: Ipv4Addr,
+    pub mask: Ipv4Addr,
+    pub names: Vec<Ipv4Addr>,
+    pub router: Ipv4Addr,
+
+    server: Ipv4Addr,
 }
 
 impl Addresses {
@@ -145,6 +163,52 @@ impl Addresses {
     }
 }
 
+/// The question of `device` for an address, or for the one it was offered. Its answer has the same `number`
+pub fn ask(number: [u8; 4], device: [u8; DEVICE], offer: Option<&Given>) -> Vec<u8> {
+    let mut message = vec![0; HEAD];
+    message[..3].copy_from_slice(&[1, 1, DEVICE as u8]);
+    message[4..8].copy_from_slice(&number);
+    // The answer has to go to everyone, since the dongle has no address yet
+    message[10] = 0x80;
+    message[28..28 + DEVICE].copy_from_slice(&device);
+    message[236..].copy_from_slice(&COOKIE);
+
+    if let Some(offer) = offer {
+        message.extend([KIND, 1, REQUEST, ADDRESS_WANTED, 4]);
+        message.extend(offer.address.octets());
+        message.extend([SERVER, 4]);
+        message.extend(offer.server.octets());
+    } else {
+        message.extend([KIND, 1, DISCOVER]);
+    }
+    message.extend([WISHES, 3, MASK, ROUTER, NAMES, END]);
+    message.resize(SHORTEST, PAD);
+
+    message
+}
+
+/// What an answer to `ask` gives, and whether that's settled and not just an offer
+pub fn given(number: [u8; 4], answer: &[u8]) -> Option<(bool, Given)> {
+    let (head, options) = answer.split_first_chunk::<HEAD>()?;
+    if head[0] != 2 || head[4..8] != number || head[236..] != COOKIE {
+        return None;
+    }
+
+    let settled = match option(options, KIND)? {
+        [OFFER] => false,
+        [YES] => true,
+        _ => return None,
+    };
+    let [mask, names, router, server] = [MASK, NAMES, ROUTER, SERVER].map(|wanted| {
+        let (all, _) = option(options, wanted).unwrap_or_default().as_chunks::<4>();
+        all.iter().map(|address| Ipv4Addr::from(*address)).collect::<Vec<_>>()
+    });
+
+    Some((settled, Given {
+        address: part(head, 16).into(), mask: *mask.first()?, names, router: *router.first()?, server: *server.first()?,
+    }))
+}
+
 fn option(mut options: &[u8], wanted: u8) -> Option<&[u8]> {
     loop {
         match options {
@@ -192,6 +256,31 @@ mod tests {
     }
 
     #[test]
+    fn asks_for_what_it_was_offered() {
+        let mut home = Addresses::default();
+        let number = *b"this";
+        let mut answered = |offer: Option<&Given>| {
+            let mut answer = home.answer(&ask(number, LAPTOP, offer)).unwrap();
+            // The hotspot has none of these, and other networks have more than one name server
+            let end = answer.message.iter().rposition(|byte| *byte == END).unwrap();
+            answer.message.splice(end..end, [ROUTER, 4, 10, 0, 0, 1, NAMES, 8, 10, 0, 0, 2, 10, 0, 0, 3]);
+            (answer.to, answer.message)
+        };
+
+        let (to, offer) = answered(None);
+        assert_eq!(to, Ipv4Addr::BROADCAST);
+        assert_eq!(given(*b"that", &offer), None);
+        let (settled, offer) = given(number, &offer).unwrap();
+        assert!(!settled);
+        assert_eq!(offer.address, Ipv4Addr::new(192, 168, 47, 2));
+        assert_eq!(offer.mask, Ipv4Addr::new(255, 255, 255, 0));
+        assert_eq!(offer.names, [Ipv4Addr::new(10, 0, 0, 2), Ipv4Addr::new(10, 0, 0, 3)]);
+        assert_eq!(offer.router, Ipv4Addr::new(10, 0, 0, 1));
+
+        assert_eq!(given(number, &answered(Some(&offer)).1), Some((true, offer)));
+    }
+
+    #[test]
     fn gives_each_device_its_own() {
         let mut addresses = Addresses::default();
 
@@ -202,8 +291,7 @@ mod tests {
         let options = &answer.message[HEAD..];
         assert_eq!(option(options, MASK), Some([255, 255, 255, 0].as_slice()));
         assert_eq!(option(options, SERVER), Some([192, 168, 47, 1].as_slice()));
-        // A router and a name server would be 3 and 6
-        assert_eq!((option(options, 3), option(options, 6)), (None, None));
+        assert_eq!((option(options, ROUTER), option(options, NAMES)), (None, None));
 
         assert_eq!(said(&asked(&mut addresses, LAPTOP, DISCOVER, None).unwrap()), (OFFER, 3));
         let answer = asked(&mut addresses, IPHONE, REQUEST, Some(2)).unwrap();

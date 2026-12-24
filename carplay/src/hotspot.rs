@@ -3,12 +3,12 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::net::UdpSocket;
+use std::net::{Ipv4Addr, UdpSocket};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 
-use crate::addresses::{Addresses, Answer, DEVICE, DONGLE, SHARED};
+use crate::addresses::{ASKER, Addresses, Answer, DEVICE, DONGLE, GIVER, SHARED};
 use crate::linux::{self, Kind, Waits};
 use crate::names::{self, EVERYONE};
 use crate::networks::{self, HOTSPOT, IPV4, NETWORK_HEAD, find, message, part};
@@ -16,10 +16,6 @@ use crate::pairing::NAME;
 
 // Those that are always the same
 const SETTINGS: &str = include_str!("../../radio/hostapd.conf");
-
-// The ports of who asks for an address, and of who gives one
-const ASKER: u16 = 68;
-const GIVER: u16 = 67;
 
 // The part of a message about a network that has its Wi-Fi's address
 const DEVICE_PART: u16 = 1;
@@ -128,10 +124,8 @@ impl Hotspot {
 
     fn start(&mut self, number: u32, device: [u8; DEVICE]) -> Running {
         println!("the hotspot can start");
-        let mut address = vec![IPV4, SHARED, 0, 0];
-        address.extend(number.to_ne_bytes());
-        address.extend(part(2, &DONGLE.octets()));
-        self.networks.write_all(&message(networks::NEW_ADDRESS, networks::NEW_OR_CHANGED, &address)).unwrap();
+        linux::set_address(HOTSPOT, DONGLE).unwrap();
+        linux::set_mask(HOTSPOT, Ipv4Addr::from(u32::MAX << (32 - SHARED))).unwrap();
 
         let requests = linux::port(GIVER, HOTSPOT);
         requests.set_broadcast(true).unwrap();
@@ -200,6 +194,12 @@ impl Running {
             println!("a device has its address, {}", answer.to);
             self.announce();
         }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        linux::end(&mut self.hostapd);
     }
 }
 

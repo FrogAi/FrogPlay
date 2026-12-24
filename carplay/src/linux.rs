@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::process::Child;
 use std::time::{Duration, Instant, SystemTime};
 
 const READABLE: c_short = 1;
@@ -24,9 +25,14 @@ const SECURITY: (c_int, c_int) = (274, 4);
 const SOCKET_ERROR: (c_int, c_int) = (1, 4);
 // SIOCGSTAMPNS_NEW, which gives two numbers of 64 bits on every processor
 const ARRIVAL: c_int = 0x8010_8907u32 as c_int;
+// SIGTERM
+const END: c_int = 15;
 // SOCK_CLOEXEC and SOCK_NONBLOCK
 const FLAGS: c_int = 0o2000000 | NONBLOCK;
 const IN_PROGRESS: i32 = 115;
+// SIOCSIFADDR and SIOCSIFNETMASK
+const NETWORK_ADDRESS: c_int = 0x8916;
+const NETWORK_MASK: c_int = 0x891c;
 /// Opens a file that nobody ever waits for
 pub const NONBLOCK: c_int = 0o4000;
 /// What Linux says when a Bluetooth device didn't hear a call (EHOSTDOWN)
@@ -74,6 +80,7 @@ unsafe extern "C" {
     fn connect(socket: c_int, address: *const u8, size: u32) -> c_int;
     fn getsockopt(socket: c_int, level: c_int, option: c_int, value: *mut u8, size: *mut u32) -> c_int;
     pub fn ioctl(file: c_int, what: c_int, ...) -> c_int;
+    fn kill(process: c_int, signal: c_int) -> c_int;
     fn listen(socket: c_int, waiting: c_int) -> c_int;
     fn poll(files: *mut Watched, count: c_ulong, milliseconds: c_int) -> c_int;
     fn setsockopt(socket: c_int, level: c_int, option: c_int, value: *const u8, size: u32) -> c_int;
@@ -161,6 +168,13 @@ fn check(result: c_int) -> c_int {
     result
 }
 
+/// Has a program of ours end by itself, so that it leaves the Wi-Fi as it was, and waits for that
+pub fn end(program: &mut Child) {
+    // It's nobody else's number, since nobody has waited for its end yet
+    check(unsafe { kill(program.id() as c_int, END) });
+    program.wait().unwrap();
+}
+
 /// Has Linux end a TCP connection when the other end hasn't answered for `limit`, also when there's nothing to send
 pub fn end_without_answers(connection: &impl AsRawFd, limit: Duration) {
     // It asks for the first time halfway to the limit, and each second from there on (chosen)
@@ -207,6 +221,22 @@ pub fn listener(kind: Kind, address: &[u8]) -> File {
     check(unsafe { listen(file.as_raw_fd(), 5) });
 
     file
+}
+
+fn network_setting(what: c_int, network: &str, value: Ipv4Addr) -> io::Result<()> {
+    // Linux's ifreq: the network's name, and a sockaddr_in
+    let mut request = [0; 32];
+    request[..network.len()].copy_from_slice(network.as_bytes());
+    request[16..18].copy_from_slice(&2u16.to_ne_bytes());
+    request[20..24].copy_from_slice(&value.octets());
+
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+    // Linux only reads the request
+    if unsafe { ioctl(socket.as_raw_fd(), what, request.as_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+
+    Ok(())
 }
 
 fn open(kind: Kind) -> File {
@@ -319,4 +349,13 @@ pub fn send(socket: &UdpSocket, packet: &[u8], to: impl Into<SocketAddr>) {
     if let Err(error) = socket.send_to(packet, to) {
         println!("a packet to {to} didn't go out: {error}");
     }
+}
+
+/// The network's only one from here on, or none
+pub fn set_address(network: &str, address: Ipv4Addr) -> io::Result<()> {
+    network_setting(NETWORK_ADDRESS, network, address)
+}
+
+pub fn set_mask(network: &str, mask: Ipv4Addr) -> io::Result<()> {
+    network_setting(NETWORK_MASK, network, mask)
 }

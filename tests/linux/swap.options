@@ -1,7 +1,7 @@
-# What the Linux of test_drivers.py, test_init.py, test_swap.py and all that starts carplay from memory needs on top of
-# the dongle's. DEBUG_FS shows its clocks and pins, and GPIO_CDEV has them ask for a pin. The MTD ones make a pretend
-# flash out of memory. The others make gadgets from files, with serial ports, networks and what a program does itself in
-# them, and pretend USB ports
+# What the Linux of test_drivers.py, test_init.py, test_swap.py, test_update.py and all that starts carplay from memory
+# needs on top of the dongle's. DEBUG_FS shows its clocks and pins, and GPIO_CDEV has them ask for a pin. The MTD ones
+# make a pretend flash out of memory. USB_NET_CDCETHER is for the emulator's network. The others make gadgets from
+# files, with serial ports, networks and what a program does itself in them, and pretend USB ports
 CONFIG_CONFIGFS_FS=y
 CONFIG_DEBUG_FS=y
 CONFIG_GPIO_CDEV=y
@@ -12,3 +12,4 @@ CONFIG_USB_CONFIGFS_ACM=y
 CONFIG_USB_CONFIGFS_F_FS=y
 CONFIG_USB_CONFIGFS_NCM=y
 CONFIG_USB_DUMMY_HCD=y
+CONFIG_USB_NET_CDCETHER=y

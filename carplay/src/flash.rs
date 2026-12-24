@@ -25,8 +25,12 @@ unsafe extern "C" {
 }
 
 impl Part {
+    /// Waits until no other program has it open
     pub fn open(name: &str) -> Self {
-        Self(File::options().read(true).write(true).open(format!("/dev/mtd{}", number(name))).unwrap())
+        let file = File::options().read(true).write(true).open(format!("/dev/mtd{}", number(name))).unwrap();
+        file.lock().unwrap();
+
+        Self(file)
     }
 }
 

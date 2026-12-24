@@ -26,6 +26,16 @@ RAM = 0x40000000
 # A pretend flash, in memory that our Linux doesn't know of
 FLASH = 0x50000000
 FLASH_SIZE = 0x1000000
+# Its second USB port for full speed, as Linux knows such ports in general (H3 datasheet 1.2, chapters 4.1 and 4.12).
+# Its network is a USB device there, with this PC behind it
+USB_PORT = '''
+	usb@1c1b400 {
+		compatible = "generic-ohci";
+		interrupts = <0x00 0x4b 0x04>;
+		reg = <0x1c1b400 0x100>;
+	};
+'''
+NETWORK = ["-netdev", "user,id=home", "-device", "usb-net,bus=usb-bus.5,netdev=home"]
 # The emulator lays a block of its own over the first 4 KiB of RAM (allwinner-h3-dramc.row-mirror in its `info mtree`)
 START = 0x40001000
 # Seconds a start gets. The longest is a memory test of 30, and the watchdog's 16 behind it
@@ -67,13 +77,15 @@ def modules(linux):
     return {f"/modules/{file.name}": file for file in (linux.parent / "modules").iterdir()}
 
 
-def moved(linux, arguments):
+def moved(linux, arguments, nodes):
+    # `nodes` are more devices, for the description
     zimage, description = memory.split(linux)
 
     text = re.sub(r"(0x\w+) (0x\w+)", moved_block, memory.description_text(description))
     text = re.sub(r'bootargs = "', rf"\g<0>{arguments} ", text)
     # Without it Linux reads how fast the emulator's timer runs
     text = re.sub(r"(\ttimer \{[^}]*)clock-frequency = <\w+>;", r"\1", text)
+    text = re.sub(r"(?=\n\};\s*$)", lambda _: nodes, text)
     description = subprocess.run(
         ["dtc", "-O", "dtb", "-q"], check=True, input=text.encode(), stdout=subprocess.PIPE).stdout
 
@@ -119,14 +131,18 @@ def replaced(code, numbers):
     return code
 
 
-def start(linux, first_programs=b"", arguments="", there={}):
+def start(linux, first_programs=b"", arguments="", there={}, with_network=False):
     # `there` is what an earlier start has left, in memory and in the clock chip, by its address. All of it is read back
     if first_programs:
         linux = memory.prepared(linux, first_programs, arguments)
-    flash_arguments = ""
+    flash_arguments = nodes = ""
+    network = []
     if FLASH in there:
         parts = ",".join(f"{size:#x}@{start:#x}({name})" for name, (start, size) in flash.LAYOUT.items())
         flash_arguments = f"{pretend_flash('flash', FLASH, FLASH_SIZE)} mtdparts=flash:{parts}"
+    if with_network:
+        nodes = USB_PORT
+        network = NETWORK
 
     with tempfile.TemporaryDirectory() as folder:
         # The start code waits until both PLLs say they're steady, with bit 28, and plain memory never does
@@ -143,7 +159,7 @@ def start(linux, first_programs=b"", arguments="", there={}):
         with ram.open("wb") as file:
             file.truncate(1 << 30)
             for address, data in [
-                (START, first), (memory.LINUX, moved(linux, flash_arguments)), (memory.PROGRAMS, first_programs),
+                (START, first), (memory.LINUX, moved(linux, flash_arguments, nodes)), (memory.PROGRAMS, first_programs),
                 *there.items()]:
                 file.seek(emulated(address))
                 file.write(data)
@@ -153,7 +169,7 @@ def start(linux, first_programs=b"", arguments="", there={}):
             "timeout", str(LIMIT), "qemu-system-arm", "-M", "orangepi-pc,memory-backend=ram", "-device",
             f"loader,addr={START:#x},cpu-num=0", "-display", "none", "-no-reboot", "-object",
             f"memory-backend-file,id=ram,mem-path={ram},share=on,size=1G", "-serial", "null", "-trace",
-            "allwinner_wdt_update_timer"], stderr=subprocess.PIPE, text=True)
+            "allwinner_wdt_update_timer", *network], stderr=subprocess.PIPE, text=True)
         seconds = time.monotonic() - begin
 
         registers = {}

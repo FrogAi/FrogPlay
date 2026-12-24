@@ -7,15 +7,15 @@ use std::net::Ipv6Addr;
 
 use crate::linux::{self, Kind, Waits};
 
-/// The one that the hotspot is on. The only other one that ever comes leads to the car
+/// The one that the hotspot is on, and the home Wi-Fi in its place. The only other one that ever comes leads to the car
 pub const HOTSPOT: &str = "wlan0";
 
 /// What a message is about
 const ALL_NETWORKS: u16 = 18;
 const ERROR: u16 = 2;
-pub const NEW_ADDRESS: u16 = 20;
 pub const NEW_NEIGHBOR: u16 = 28;
 pub const NEW_NETWORK: u16 = 16;
+pub const NEW_WAY: u16 = 24;
 
 /// What Linux does with one of ours
 const CHANGED: u16 = 1;
