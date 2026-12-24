@@ -20,9 +20,11 @@ ASKS_FIRST_EVERY = 0.05
 ASKS_THEN_EVERY = 1
 GIVES_UP_AFTER = 10
 
-# The wall clock as this one was 0. WSL sets its wall clock back by up to 0.7 s, twice a minute at times, and a car's
-# goes on
-BEGAN = time.time() - time.monotonic()
+# The one that nobody sets. WSL sets its wall clock back by up to 0.7 s, twice a minute at times, and lets the usual
+# steady one run up to 1.5% too fast, as if the car's speakers did
+STEADY = time.CLOCK_MONOTONIC_RAW
+# The wall clock as this one was 0
+BEGAN = time.time() - time.clock_gettime(STEADY)
 
 
 class Clock:
@@ -74,7 +76,7 @@ class Clock:
 
 
 def now():
-    return BEGAN + time.monotonic()
+    return BEGAN + time.clock_gettime(STEADY)
 
 
 def stamp():

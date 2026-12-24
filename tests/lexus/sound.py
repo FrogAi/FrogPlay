@@ -7,6 +7,8 @@ import math
 import struct
 import wave
 
+from tests.lexus import clock
+
 # Bits of audioFormat that the car's /info names, as catplay and xcertplay read them: samples a second, and channels
 FORMATS = {
     1 << 2: (8000, 1),
@@ -69,7 +71,7 @@ async def play(end, kind, buffer, output):
             raise ValueError(f"No sound of type {kind} starts with {packet[:2].hex()}")
 
         _, _, number, samples, _ = HEADER.unpack_from(packet)
-        buffer.take(number, samples, loop.time())
+        buffer.take(number, samples, clock.now())
 
         output.writeframes(swap(packet[HEADER.size:]))
 
@@ -77,11 +79,11 @@ async def play(end, kind, buffer, output):
 async def speak(end, phone, kind, rate):
     loop = asyncio.get_running_loop()
     samples = int(rate * MICROPHONE_PACKET)
-    start = loop.time()
+    start = clock.now()
 
     for number in itertools.count():
         first = number * samples
-        await asyncio.sleep(start + first / (rate * SPEED) - loop.time())
+        await asyncio.sleep(start + first / (rate * SPEED) - clock.now())
 
         tone = array.array("h", (int(8000 * math.sin(2 * math.pi * TONE * sample / rate))
                                  for sample in range(first, first + samples)))
