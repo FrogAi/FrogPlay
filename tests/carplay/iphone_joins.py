@@ -20,8 +20,8 @@ MISSES = 3
 STEPS = [
     "the hotspot is open", "calling the iPhone", "the iPhone took the call", "the iPhone is signed in",
     "the iPhone gets the hotspot's details", ": authenticated", "AP-STA-CONNECTED", "a device asked for an address",
-    "a device has its address", "the iPhone may start CarPlay", "asked for our CarPlay", "the iPhone opened CarPlay",
-    "the iPhone asks"]
+    "a device has its address", "the iPhone may start CarPlay", "asked for our CarPlay", "a device opened CarPlay",
+    "the iPhone is signed in for CarPlay", "the iPhone asks"]
 
 
 def times(log):
@@ -38,26 +38,31 @@ class IphoneJoinsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.settings = Path(os.environ["DONGLE_SETTINGS"])
-        if not cls.settings.exists():
-            cls.settings.mkdir(0o700)
-            carplay.new_settings(cls.settings)
+        carplay.complete_settings(cls.settings)
+        if not (cls.settings / "iphone").exists():
+            cls.run_carplay(180)
+        if not (cls.settings / "iphone").exists():
+            raise RuntimeError("No iPhone paired")
 
-        iphone = cls.settings / "iphone"
-        if not iphone.exists():
-            _, key = carplay.run(180, cls.settings)
-            if not key:
-                raise RuntimeError("No iPhone paired")
-            iphone.write_bytes(key)
+    @classmethod
+    def run_carplay(cls, seconds):
+        log, paired = carplay.run(seconds, cls.settings)
+        for name, value in paired.items():
+            (cls.settings / name).write_bytes(value)
+
+        return log
 
     def test_every_start_reaches_carplay(self):
         misses = []
         for start in range(1, STARTS + 1):
-            log, _ = carplay.run(SECONDS, self.settings)
+            is_known = (self.settings / "carplay").exists()
+            log = self.run_carplay(SECONDS)
             for step, seconds in times(log).items():
                 print(f"start {start}: {seconds:7.3f} s {step}")
 
-            # One that only came the second time is a miss too
-            if "the iPhone asks" not in log or "the iPhone didn't come" in log:
+            # One that only came the second time, or had to pair once more, is a miss too
+            if ("the iPhone asks" not in log or "the iPhone didn't sign in" in log
+                    or is_known and "paired for CarPlay" in log):
                 misses.append(start)
             if misses[-MISSES:] == list(range(start - MISSES + 1, start + 1)):
                 break

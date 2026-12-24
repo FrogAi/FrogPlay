@@ -28,7 +28,7 @@ class DongleCarplayTest(unittest.TestCase):
     def run_carplay(self, iphone=None):
         with tempfile.TemporaryDirectory() as folder:
             settings = Path(folder)
-            carplay.new_settings(settings)
+            carplay.complete_settings(settings)
             if iphone:
                 (settings / "iphone").write_bytes(iphone)
             log, _ = carplay.run(SECONDS, settings)

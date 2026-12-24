@@ -1,6 +1,6 @@
 //! Fuzzes what reads bytes from an iPhone, from anyone near over Bluetooth, and from any device on the hotspot, with
-//! cargo-fuzz: nothing fails on any input, no answer is longer than the other end takes, and a message is the same
-//! whatever pieces it came in.
+//! cargo-fuzz: nothing fails on any input, no answer is longer than the other end takes, a message is the same whatever
+//! pieces it came in, and nobody is signed in by chance.
 
 #![no_main]
 // Only a part of each is used here
@@ -14,8 +14,16 @@ mod iap2;
 mod names;
 #[path = "../src/pairing.rs"]
 mod pairing;
+#[path = "../src/password.rs"]
+mod password;
+#[path = "../src/requests.rs"]
+mod requests;
+#[path = "../src/secrecy.rs"]
+mod secrecy;
 #[path = "../src/services.rs"]
 mod services;
+#[path = "../src/sign_in.rs"]
+mod sign_in;
 
 use std::time::Instant;
 
@@ -23,6 +31,8 @@ use libfuzzer_sys::fuzz_target;
 
 use addresses::Addresses;
 use iap2::Link;
+use secrecy::{KEY, Pieces};
+use sign_in::{Iphone, SignIn, Steps};
 
 // The messages in `data`, given to a link in pieces of `size`, unless something in it ends the link
 fn messages(data: &[u8], size: usize) -> Option<Vec<(u16, Vec<u8>)>> {
@@ -58,6 +68,19 @@ fuzz_target!(|data: &[u8]| {
         addresses.answer(request);
     }
     names::asked(data);
+
+    let mut asked = data.to_vec();
+    while let Ok(Some(_)) = requests::take(&mut asked) {}
+    // None of them opens without the key
+    assert!(Pieces::asked(&[1; KEY]).open(&mut data.to_vec()).unwrap_or_default().is_empty());
+
+    let mut sign_in = SignIn::new("", &[1; KEY], Iphone::new(&[2; KEY + 1]));
+    let mut steps = Steps::new(true);
+    for message in data.chunks(200) {
+        assert_eq!(sign_in.check(&mut steps, message).1, None);
+        sign_in.pair(&mut steps, message);
+    }
+    sign_in::proof(data, &[3; 10], |signed| signed.to_vec());
 
     assert_eq!(messages(data, 1), messages(data, 1 + usize::from(first)));
 });

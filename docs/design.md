@@ -40,9 +40,13 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `names.rs` | Says on the network where our CarPlay is |
 | `page.rs` | The settings page and its icon |
 | `pairing.rs` | Bluetooth's settings, and who may pair and connect |
+| `password.rs` | The password step of the iPhone's first pairing |
 | `phone.rs` | What the iPhone is told over Bluetooth: who we are, the hotspot, and where our CarPlay is |
+| `requests.rs` | The form of what's asked and answered on a CarPlay connection |
+| `secrecy.rs` | The keys that come from a shared secret, and the encrypted pieces of a connection |
 | `services.rs` | Tells an iPhone what the dongle offers over Bluetooth, and finds the same on the iPhone |
-| `session.rs` | What both CarPlay sessions share: sign-in, encryption, requests, streams |
+| `session.rs` | What both CarPlay sessions share beyond that: their setup and streams |
+| `sign_in.rs` | Signs the iPhone in on its CarPlay connection: the pairing, the short check, and the chip's proof |
 | `sound.rs` | The sound thread |
 | `storage.rs` | Settings, pairing, the log of starts, and the records of both copies, which `init` uses too |
 | `update.rs` | Fetches, checks and writes an update |
@@ -135,7 +139,7 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 | The car has been gone for 5 minutes and the power is still on | The radio goes off until a car asks, or for an update on |
 | The iPhone drops out | Ask it over Wi-Fi first, then call it over Bluetooth |
 | The iPhone isn't there | Call again when the last call is reported over, with one named rest between rounds |
-| The iPhone was told where our CarPlay is, and doesn't come within 10 s (chosen) | Hang up, and call it again after the same rest |
+| The iPhone was told where our CarPlay is, and it hasn't signed in there within 10 s (chosen) | Hang up, and call it again after the same rest |
 | The storage is broken or full | CarPlay starts with what could be read, and the log says so |
 
 The light is on while something still has to be saved, and off once it is.

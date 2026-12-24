@@ -17,6 +17,9 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | Rust's standard library | 1.100.1 | MIT OR Apache-2.0 | Every Rust program | The language's own library. It builds in addr2line 0.27.1, gimli 0.34.0, hashbrown 0.17.1, miniz_oxide 0.9.1, object 0.39.1 and rustc-demangle 0.1.28 (MIT OR Apache-2.0, miniz_oxide also Zlib), for its hash maps and to say where a program failed |
 | LLVM's libunwind, crtbegin and crtend, and compiler-rt's builtins | As Rust 1.100.1 ships them, from LLVM 23.1.5 | Apache-2.0 WITH LLVM-exception | The launcher, and our programs in our Linux | What Rust builds into each program for the dongle for unwinding, a program's start and end, and arithmetic the processor lacks |
 | Zig's compiler-rt | 0.17.1 | MIT | hostapd | The same arithmetic, for what Zig builds |
+| aws-lc-rs, aws-lc-sys | 1.20.0, 0.48.0 | ISC AND (Apache-2.0 OR ISC), and for the second also Apache-2.0, MIT and BSD-3-Clause parts, all in its `LICENSE` | `carplay` | All encryption, hashes, signatures and random numbers of the CarPlay connections, by Amazon's AWS-LC, which has fast code for this processor |
+| crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | `carplay` | The large numbers of the pairing's password step |
+| cmov, cpubits, ctutils, num-traits, zeroize | 0.5.4, 0.1.1, 0.4.9, 0.2.19, 1.9.2 | Apache-2.0 OR MIT | `carplay` | Used by crypto-bigint, and zeroize by aws-lc-rs |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | The launcher, `key` and `sign` | Ed25519 signatures. Writing our own would be a security risk |
 | curve25519-dalek | 5.1.0 | BSD-3-Clause | The same | Used by ed25519-dalek |
 | subtle | 2.6.1 | BSD-3-Clause | The same | Used by curve25519-dalek, for comparisons that take the same time whatever the values |
@@ -26,11 +29,13 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 | The same | Used by curve25519-dalek and sha2 to pick code for each processor |
 | cpufeatures | 0.3.2 | MIT OR Apache-2.0 | `key` and `sign` | Lets curve25519-dalek and sha2 use the PC's faster instructions |
 
-`tools/launcher/Cargo.lock` pins every version, beside crates that only other systems build.
+`carplay/Cargo.lock` and `tools/launcher/Cargo.lock` pin every version, beside crates that only other systems build.
 
 ## Used only while building
 
 These run while the launcher's programs are built and aren't in them: rustc_version 0.4.1 and semver 1.0.28 (both MIT OR Apache-2.0). For `key` and `sign` only, since curve25519-dalek uses it only on the PC's processor, so do curve25519-dalek-derive 0.1.1, proc-macro2 1.0.107, quote 1.0.47, syn 2.0.119 (all MIT OR Apache-2.0), and unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0). syn is held at 2 by curve25519-dalek-derive 0.1.1.
+
+For `carplay`, autocfg 1.5.2 (Apache-2.0 OR MIT) builds num-traits, and these build AWS-LC: cc 1.15.0, cmake 0.1.58, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192, pkg-config 0.3.34 and shlex 2.0.1 (all MIT OR Apache-2.0), and dunce 1.0.5 (CC0-1.0 OR MIT-0 OR Apache-2.0).
 
 ## Used only for testing
 
@@ -40,4 +45,4 @@ These run while the launcher's programs are built and aren't in them: rustc_vers
 
 xfel 1.4.0 (MIT) talks to the dongle over USB recovery, and its program that sets up the memory runs on the dongle, from the owner's own copy.
 
-These build and test our Linux and our programs, and aren't in them: for Linux, kernel.org's GCC 16.2.0 with binutils 2.47.20260726, which `linux/build.sh` checks as it does Linux itself, for hostapd Zig 0.17.1, and for the rest, binutils 2.42 and GCC 13.3.0 for ARM, dtc 1.7.0, kmod 31, OpenSSL 3.0.13 and squashfs-tools 4.6.1, all Ubuntu's, and QEMU 11.2.0. squashfs-tools 4.7 to 4.7.5 have a fault in duplicate checking that 4.7.6 fixes.
+These build and test our Linux and our programs, and aren't in them: for Linux, kernel.org's GCC 16.2.0 with binutils 2.47.20260726, which `linux/build.sh` checks as it does Linux itself, for hostapd and AWS-LC Zig 0.17.1, and for the rest, binutils 2.42 and GCC 13.3.0 for ARM, dtc 1.7.0, kmod 31, OpenSSL 3.0.13 and squashfs-tools 4.6.1, all Ubuntu's, and QEMU 11.2.0. squashfs-tools 4.7 to 4.7.5 have a fault in duplicate checking that 4.7.6 fixes.

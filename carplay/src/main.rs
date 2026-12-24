@@ -1,7 +1,9 @@
 //! Our software on the dongle. So far it opens the hotspot, pairs with an iPhone, calls it, signs in with it over
-//! Bluetooth, and has it come to our CarPlay on the hotspot. Its argument names a folder with the settings: `country`,
-//! `id`, `iphone` and `password`. `id` is the one that our CarPlay pairs with, a UUID. `iphone` is the paired iPhone's
-//! key, as Linux gave it. Without that one an iPhone may pair, and the log gets its key.
+//! Bluetooth, has it come to our CarPlay on the hotspot, and signs in with it there. Its argument names a folder with
+//! the settings: `carplay`, `country`, `id`, `iphone`, `key` and `password`. `id` and `key` are the ones that our
+//! CarPlay pairs with, a UUID and 32 random bytes. `iphone` is the paired iPhone's key, as Linux gave it, and `carplay`
+//! what the iPhone gave when it paired for CarPlay. Without `iphone` one may pair, and the log gets its key. When an
+//! iPhone pairs for CarPlay, the log gets that too.
 
 mod addresses;
 mod apple_chip;
@@ -11,8 +13,12 @@ mod iap2;
 mod linux;
 mod names;
 mod pairing;
+mod password;
 mod phone;
+mod requests;
+mod secrecy;
 mod services;
+mod sign_in;
 mod wireless;
 
 use std::path::PathBuf;
@@ -23,6 +29,7 @@ use bluetooth::Bluetooth;
 use hotspot::Hotspot;
 use linux::Waits;
 use phone::Next;
+use sign_in::{Iphone, SignIn};
 use wireless::Session;
 
 fn main() {
@@ -30,18 +37,21 @@ fn main() {
     let [country, id, password] =
         ["country", "id", "password"].map(|name| fs::read_to_string(settings.join(name)).unwrap());
     let iphone = fs::read(settings.join("iphone")).ok().map(|key| key.try_into().unwrap());
+    let key = fs::read(settings.join("key")).unwrap();
+    let paired = fs::read(settings.join("carplay")).ok().and_then(|kept| Iphone::new(&kept));
 
     let mut chip = Chip::open();
     let certificate = chip.certificate();
+    let old = chip.is_old();
     let mut hotspot = Hotspot::new(&country, &password, &id);
-    let mut session = Session::new();
+    let mut session = Session::new(SignIn::new(&id, &key, paired));
     let mut bluetooth = Bluetooth::new(iphone);
     // What the iPhone gets once the hotspot is open
     let mut wanted = Vec::new();
 
     loop {
         hotspot.work();
-        if session.work() {
+        if session.work(&certificate, |data| chip.sign(&sign_in::hashed(data, old))) {
             bluetooth.end();
         }
 
