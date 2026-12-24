@@ -1,14 +1,15 @@
 #!/bin/sh
-# Builds linux.bin, our Linux for the dongle, and the folder modules, its radio's drivers, in a folder that exists:
-# linux/build.sh <folder> [<options file>...]
+# Builds linux.bin, our Linux for the dongle, with the first program that it starts inside, and the folder modules, its
+# radio's drivers, in a folder that exists: linux/build.sh <folder> <first program> [<options file>...]
 set -eu
 
 here=$(dirname "$0")
 folder=$(realpath "$1")
-shift
+init=$2
+shift 2
 
 # A name for all that goes into this build. An update tells two builds apart by it
-version=$("$here/../tools/name.sh" "$here" "$@")
+version=$("$here/../tools/name.sh" "$here" "$init" "$@")
 if [ "$(cat "$folder/version" 2>/dev/null)" = "$version" ]; then
 	echo "$folder/linux.bin is up to date"
 	exit
@@ -40,6 +41,7 @@ unpack "linux/kernel/v6.x/linux-$release.tar.xz" \
 unpack tools/crosstool/files/bin/x86_64/16.2.0/x86_64-gcc-16.2.0-nolibc-arm-linux-gnueabi.tar.xz \
 	c28250ae47fb5fb40ddbdfe509fc3c281d2a58fa71f28004bfb985eaec473981
 cp -r "$here/source/." "$source"
+cp "$init" "$source/usr/init"
 patch --directory="$source" --quiet --strip=1 < "$here/changes.patch"
 
 cat "$here/options" "$@" > "$source/asked"

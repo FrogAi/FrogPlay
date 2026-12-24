@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
 from tools.launcher import build
-from tools.recovery import memory
+from tools.recovery import flash, memory, records
 
 # The V831's clocks, pins, USB port and clock chip, whose registers the tests read after a start
 BLOCKS = [0x03001000, 0x0300B000, 0x05100000, 0x07000000]
@@ -23,10 +23,28 @@ MOVED = {
 # How much higher every other block goes, to become plain memory in the 1 GB that the Orange Pi PC has from RAM on
 PLAIN = 0x60000000
 RAM = 0x40000000
+# A pretend flash, in memory that our Linux doesn't know of
+FLASH = 0x50000000
+FLASH_SIZE = 0x1000000
 # The emulator lays a block of its own over the first 4 KiB of RAM (allwinner-h3-dramc.row-mirror in its `info mtree`)
 START = 0x40001000
 # Seconds a start gets. The longest is a memory test of 30, and the watchdog's 16 behind it
 LIMIT = 60
+
+
+def compile_program(source, program):
+    # Stripped it's 0.4 MB and not 5, and it stays in the memory that the memory test needs
+    subprocess.run([
+        "rustc", "-C", "linker=rust-lld", "-C", "strip=symbols", "-O", "--edition=2024", f"--target={build.DONGLE}",
+        "-o", program, Path(__file__).parent / source], check=True)
+
+
+def emulated(address):
+    # Its place in the emulator's memory
+    if address < RAM:
+        address += PLAIN
+
+    return address - RAM
 
 
 def firmware(radio):
@@ -49,10 +67,11 @@ def modules(linux):
     return {f"/modules/{file.name}": file for file in (linux.parent / "modules").iterdir()}
 
 
-def moved(linux):
+def moved(linux, arguments):
     zimage, description = memory.split(linux)
 
     text = re.sub(r"(0x\w+) (0x\w+)", moved_block, memory.description_text(description))
+    text = re.sub(r'bootargs = "', rf"\g<0>{arguments} ", text)
     # Without it Linux reads how fast the emulator's timer runs
     text = re.sub(r"(\ttimer \{[^}]*)clock-frequency = <\w+>;", r"\1", text)
     description = subprocess.run(
@@ -69,15 +88,17 @@ def moved_block(pair):
     return f"{address:#x} {pair[2]}"
 
 
+def pretend_flash(name, start, size):
+    # What Linux has to hear at its start. Only one with tests/linux/swap.options knows what to do with it
+    return f"phram.phram={name},{start:#x},{size:#x},{records.BLOCK:#x}"
+
+
 def programs(linux, source, files={}):
     # As the first program of a Linux, in the archive that Linux unpacks, with the files that go beside it, by their
     # paths there. Linux's own tool for that is built beside it
     with tempfile.TemporaryDirectory() as folder:
         program = Path(folder) / "init"
-        # Stripped it's 0.4 MB and not 5, and it stays in the memory that the memory test needs
-        subprocess.run([
-            "rustc", "-C", "linker=rust-lld", "-C", "strip=symbols", "-O", "--edition=2024",
-            f"--target={build.DONGLE}", "-o", program, Path(__file__).parent / source], check=True)
+        compile_program(source, program)
 
         folders = {str(folder) for path in files for folder in PurePosixPath(path).parents} - {"/"}
         entries = "\n".join([
@@ -98,9 +119,14 @@ def replaced(code, numbers):
     return code
 
 
-def start(linux, first_programs=b"", arguments=""):
+def start(linux, first_programs=b"", arguments="", there={}):
+    # `there` is what an earlier start has left, in memory and in the clock chip, by its address. All of it is read back
     if first_programs:
         linux = memory.prepared(linux, first_programs, arguments)
+    flash_arguments = ""
+    if FLASH in there:
+        parts = ",".join(f"{size:#x}@{start:#x}({name})" for name, (start, size) in flash.LAYOUT.items())
+        flash_arguments = f"{pretend_flash('flash', FLASH, FLASH_SIZE)} mtdparts=flash:{parts}"
 
     with tempfile.TemporaryDirectory() as folder:
         # The start code waits until both PLLs say they're steady, with bit 28, and plain memory never does
@@ -116,8 +142,9 @@ def start(linux, first_programs=b"", arguments=""):
         with ram.open("wb") as file:
             file.truncate(1 << 30)
             for address, data in [
-                (START, first), (memory.LINUX, moved(linux)), (memory.PROGRAMS, first_programs)]:
-                file.seek(address - RAM)
+                (START, first), (memory.LINUX, moved(linux, flash_arguments)), (memory.PROGRAMS, first_programs),
+                *there.items()]:
+                file.seek(emulated(address))
                 file.write(data)
 
         begin = time.monotonic()
@@ -131,12 +158,18 @@ def start(linux, first_programs=b"", arguments=""):
         registers = {}
         with ram.open("rb") as file:
             for block in BLOCKS:
-                file.seek(block + PLAIN - RAM)
+                file.seek(emulated(block))
                 registers |= {block + 4 * place: value for place, (value,) in enumerate(
                     struct.iter_unpack("<I", file.read(0x1000)))}
 
-            file.seek(memory.LOG - RAM)
+            file.seek(emulated(memory.LOG))
             kept = file.read(memory.LOG_SIZE)
 
+            left = {}
+            for address, data in there.items():
+                file.seek(emulated(address))
+                left[address] = file.read(len(data))
+
         return SimpleNamespace(
-            end=emulator.returncode, kept=kept, registers=registers, seconds=seconds, watchdog=emulator.stderr)
+            end=emulator.returncode, kept=kept, registers=registers, seconds=seconds, there=left,
+            watchdog=emulator.stderr)

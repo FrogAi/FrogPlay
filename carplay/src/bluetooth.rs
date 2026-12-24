@@ -84,6 +84,10 @@ impl Bluetooth {
         self.connection.is_some()
     }
 
+    pub fn is_ready(&self) -> bool {
+        self.pairing.is_ready()
+    }
+
     /// The iPhone has signed in, so its connection may last
     pub fn keep(&mut self) {
         if let Some(connection) = &mut self.connection {
@@ -94,6 +98,11 @@ impl Bluetooth {
     /// Whether the iPhone can call, and is heard then
     pub fn listen(&mut self, wanted: bool) {
         self.pairing.listen(wanted);
+    }
+
+    /// The paired iPhone's key
+    pub fn paired(&self) -> Option<[u8; KEY]> {
+        self.pairing.iphone
     }
 
     pub fn send(&mut self, message: &[u8]) {

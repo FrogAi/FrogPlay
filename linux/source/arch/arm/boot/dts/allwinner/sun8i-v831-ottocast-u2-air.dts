@@ -210,38 +210,50 @@
 			};
 
 			partition@a0000 {
-				label = "boot";
-				reg = <0xa0000 0x1e0000>;
+				label = "loader";
+				reg = <0xa0000 0x10000>;
+				read-only;
 			};
 
-			partition@280000 {
-				label = "recovery";
-				reg = <0x280000 0x1e0000>;
+			partition@b0000 {
+				label = "linux-a";
+				reg = <0xb0000 0x220000>;
 			};
 
-			partition@460000 {
-				label = "rootfs";
-				reg = <0x460000 0x280000>;
+			partition@2d0000 {
+				label = "linux-b";
+				reg = <0x2d0000 0x220000>;
 			};
 
-			partition@6e0000 {
-				label = "customer";
-				reg = <0x6e0000 0x600000>;
+			partition@4f0000 {
+				label = "files-a";
+				reg = <0x4f0000 0x440000>;
 			};
 
-			partition@ce0000 {
-				label = "backup";
-				reg = <0xce0000 0x180000>;
+			partition@930000 {
+				label = "files-b";
+				reg = <0x930000 0x440000>;
+			};
+
+			partition@d70000 {
+				label = "records";
+				reg = <0xd70000 0x20000>;
 			};
 
 			partition@e60000 {
 				label = "private";
 				reg = <0xe60000 0x10000>;
+				read-only;
 			};
 
 			partition@e70000 {
-				label = "UDISK";
-				reg = <0xe70000 0x190000>;
+				label = "log";
+				reg = <0xe70000 0x80000>;
+			};
+
+			partition@ef0000 {
+				label = "settings";
+				reg = <0xef0000 0x20000>;
 			};
 		};
 	};

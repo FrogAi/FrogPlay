@@ -64,7 +64,8 @@ pub struct Pairing {
 
     /// This dongle's own, backwards like all of them here
     pub address: [u8; ADDRESS],
-    iphone: Option<[u8; KEY]>,
+    /// The paired one's key, which has to outlive a loss of power
+    pub iphone: Option<[u8; KEY]>,
 
     asked: Option<u16>,
     waiting: VecDeque<Command>,
@@ -92,6 +93,10 @@ impl Pairing {
         }
 
         self.iphone()
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.ready
     }
 
     /// The paired iPhone's address
@@ -254,8 +259,7 @@ impl Pairing {
             return;
         }
 
-        // Whoever starts the dongle keeps it from here, since it has no storage yet
-        println!("paired {}", key.map(|byte| format!("{byte:02x}")).concat());
+        println!("paired");
         self.iphone = Some(key);
         self.refused = false;
         if first {

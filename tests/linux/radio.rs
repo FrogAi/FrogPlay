@@ -3,7 +3,9 @@
 //! printed in Linux's kept log. So does a step that never comes to its end, since nothing feeds the watchdog meanwhile.
 
 mod bluetooth;
-mod modules;
+#[path = "../../carplay/src/drivers.rs"]
+mod drivers;
+#[path = "../../carplay/src/set_up.rs"]
 mod set_up;
 mod watchdog;
 
@@ -25,7 +27,7 @@ fn main() {
     set_up::set_up();
     let mut watchdog = open_watchdog();
 
-    modules::load_modules();
+    drivers::load("/modules");
     println!("every driver is loaded");
     let argument = env::args().nth(1).unwrap();
     if argument == "load" {

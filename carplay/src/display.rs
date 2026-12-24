@@ -12,6 +12,7 @@ use crate::linux::Waits;
 use crate::plist::{self, Value, map};
 use crate::screen::{self, HEADER, KIND, PICTURE, SETTINGS};
 use crate::sign_in::SESSION_KEY;
+use crate::states;
 
 // How often the car hears that we're still there, as a real iPhone says it
 const SIGN_PAUSE: Duration = Duration::from_secs(1);
@@ -27,6 +28,7 @@ const FLAGS: usize = 6;
 const SPARE: usize = 15;
 
 pub struct Display {
+    is_shown: bool,
     wants_state: bool,
 
     // Since the last sign
@@ -54,6 +56,7 @@ impl Display {
             UnboundCipherKey::new(&AES_128, &key).unwrap(), EncryptionContext::Iv128(start.into())).unwrap();
 
         Ok(Self {
+            is_shown: false,
             wants_state,
 
             bytes: 0,
@@ -91,6 +94,10 @@ impl Display {
                 let size = self.cipher.update(body, &mut picture).unwrap().written().len();
                 self.line.send(&[&header, &picture[..size]].concat());
                 self.pictures += 1;
+                if !self.is_shown {
+                    println!("{}", states::RUNS);
+                    self.is_shown = true;
+                }
             }
             _ => {}
         }

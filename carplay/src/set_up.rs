@@ -11,8 +11,12 @@ unsafe extern "C" {
 }
 
 pub fn mount_at(place: &CStr, kind: &CStr) {
-    // Both names end with a zero, and Linux only reads them while it mounts
-    let result = unsafe { mount(kind.as_ptr(), place.as_ptr(), kind.as_ptr(), 0, ptr::null()) };
+    mount_from(kind, place, kind, 0);
+}
+
+pub fn mount_from(source: &CStr, place: &CStr, kind: &CStr, flags: c_ulong) {
+    // All names end with a zero, and Linux only reads them while it mounts
+    let result = unsafe { mount(source.as_ptr(), place.as_ptr(), kind.as_ptr(), flags, ptr::null()) };
     assert!(result == 0, "{place:?}: {}", io::Error::last_os_error());
 }
 

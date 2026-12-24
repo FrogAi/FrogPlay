@@ -147,7 +147,7 @@ impl Hotspot {
         // Its settings go in directly, so that the password is in no file
         let (said, its) = UnixStream::pair().unwrap();
         said.set_nonblocking(true).unwrap();
-        let mut hostapd = Command::new("/hostapd")
+        let mut hostapd = Command::new("/files/hostapd")
             .args(["-f", "/dev/kmsg", "/proc/self/fd/0"])
             .stdin(Stdio::piped())
             .stdout(OwnedFd::from(its))

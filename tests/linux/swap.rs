@@ -17,6 +17,7 @@ mod linux;
 mod networks;
 #[path = "../../carplay/src/pose.rs"]
 mod pose;
+#[path = "../../carplay/src/set_up.rs"]
 mod set_up;
 #[path = "../../carplay/src/usb.rs"]
 mod usb;

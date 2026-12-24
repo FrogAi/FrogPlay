@@ -1,6 +1,7 @@
 //! The first program for a start of linux.bin, packed as `init`. Alone it's a healthy start. The arguments `hang` and
 //! `memory-test <seconds>` end in USB recovery, with what it printed in Linux's kept log.
 
+#[path = "../../carplay/src/set_up.rs"]
 mod set_up;
 mod watchdog;
 

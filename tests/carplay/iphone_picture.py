@@ -43,7 +43,7 @@ class IphonePictureTest(unittest.TestCase):
         def car():
             cls.car = lexus_by_usb.drive(settings / "car", cls.folder, script())
 
-        cls.log, _ = carplay.run(SECONDS, settings, car)
+        cls.log = carplay.run(SECONDS, settings, car)
         cls.lines = [json.loads(line) for line in (cls.folder / "session.jsonl").read_text().splitlines()]
 
     def test_goes_on_without_bluetooth(self):

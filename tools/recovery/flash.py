@@ -11,9 +11,24 @@ AGAIN = "Leave the dongle plugged in, and try again"
 # KB/s. This is about four times that
 LIMIT = 600
 
+# Where each part of our software goes, from docs/design.md, by the names that Linux gives them. `uboot`, `env` and
+# `private` stay Ottocast's
+LAYOUT = {
+    "uboot": (0x000000, 0x060000),
+    "env": (0x060000, 0x040000),
+    "loader": (0x0A0000, 0x010000),
+    "linux-a": (0x0B0000, 0x220000),
+    "linux-b": (0x2D0000, 0x220000),
+    "files-a": (0x4F0000, 0x440000),
+    "files-b": (0x930000, 0x440000),
+    "records": (0xD70000, 0x020000),
+    "private": (0xE60000, 0x010000),
+    "log": (0xE70000, 0x080000),
+    "settings": (0xEF0000, 0x020000),
+}
 # Never written, since nothing is known to bring a dongle back from damage to these with its case closed
 PROTECTED = ["env", "uboot"]
-# Where each slot starts and its size, from the dongle's /sys/class/mtd
+# Where each slot of Ottocast's starts and its size, from the dongle's /sys/class/mtd
 SLOTS = {
     "uboot": (0x000000, 0x060000),
     "env": (0x060000, 0x040000),

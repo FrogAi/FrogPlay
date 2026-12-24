@@ -1,0 +1,68 @@
+//! Takes the place of `carplay` in the packed files of test_init.py, since the emulator has no radio. It loads the
+//! drivers and opens Bluetooth, says what `init` waits for, looks at what that does, ends, and ends at once when it's
+//! started again. With a file named `stuck` beside it, it never gets ready.
+
+#[path = "../../carplay/src/drivers.rs"]
+mod drivers;
+#[allow(dead_code)]
+#[path = "../../carplay/src/flash.rs"]
+mod flash;
+#[allow(dead_code)]
+#[path = "../../carplay/src/linux.rs"]
+mod linux;
+#[path = "../../carplay/src/states.rs"]
+mod states;
+#[allow(dead_code)]
+mod watchdog;
+
+use std::time::Duration;
+use std::{env, fs, thread};
+
+use linux::Kind;
+use watchdog::{feed, open_watchdog};
+
+// How long `init` gets for what it does each time, a hundred times what it takes (chosen)
+const PAUSE: Duration = Duration::from_millis(500);
+const SAID: &str = "the phone with 02:00:00:00:00:01 is here";
+const WORD: &[u8] = b"the phone with <address> is here";
+
+fn look(when: &str) {
+    thread::sleep(PAUSE);
+    let log = fs::read(format!("/dev/mtd{}", flash::number("log"))).unwrap();
+    let is_there = log.windows(WORD.len()).any(|part| part == WORD);
+    let lights: String = fs::read_dir("/sys/class/leds").unwrap().map(|light| {
+        fs::read_to_string(light.unwrap().path().join("brightness")).unwrap().trim().to_string()
+    }).collect();
+
+    println!("{when}: it's in the log: {is_there}, and the lights are {lights}");
+}
+
+fn main() {
+    drivers::load("/files/modules");
+    // The last driver's, on any channel of any chip
+    linux::open_at(Kind::Serial, &[linux::BLUETOOTH, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    println!("Bluetooth is there");
+
+    // Linux begins with none of the files that a start has made
+    if fs::exists("/started").unwrap() {
+        println!("carplay is started again");
+        return;
+    }
+    fs::write("/started", "").unwrap();
+    println!("carplay is started with {:?}", env::args().skip(1).collect::<Vec<_>>());
+
+    if fs::exists("/files/stuck").unwrap() {
+        let mut watchdog = open_watchdog();
+        loop {
+            feed(&mut watchdog);
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    println!("{}", states::READY);
+    println!("{}", states::RUNS);
+    println!("{SAID}");
+    look("while CarPlay runs");
+    println!("{}: the test says so", states::TURN_ENDS);
+    look("after it");
+}

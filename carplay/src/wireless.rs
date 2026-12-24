@@ -98,6 +98,11 @@ impl Session {
         !self.without_bluetooth
     }
 
+    /// What the iPhone gave when it paired for CarPlay
+    pub fn paired(&self) -> Option<Vec<u8>> {
+        self.sign_in.paired()
+    }
+
     /// The next packet of the iPhone's screen. While one waits here, the iPhone has to
     pub fn picture(&mut self) -> Option<Vec<u8>> {
         self.streams.as_mut()?.picture()

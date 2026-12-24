@@ -24,6 +24,8 @@ mod pairing;
 mod password;
 #[path = "../src/plist.rs"]
 mod plist;
+#[path = "../src/random.rs"]
+mod random;
 #[path = "../src/requests.rs"]
 mod requests;
 #[path = "../src/screen.rs"]

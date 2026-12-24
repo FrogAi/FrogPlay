@@ -30,11 +30,10 @@ class DongleCarplayTest(unittest.TestCase):
     def run_carplay(self, iphone=None, car=None):
         with tempfile.TemporaryDirectory() as folder:
             settings = Path(folder)
-            carplay.complete_settings(settings)
             shutil.copy(Path(os.environ["DONGLE_SETTINGS"]) / "serial", settings)
             if iphone:
                 (settings / "iphone").write_bytes(iphone)
-            log, _ = carplay.run(SECONDS, settings, car)
+            log = carplay.run(SECONDS, settings, car)
 
         self.assertIn(f"carplay ran for {SECONDS} seconds", log)
         return log

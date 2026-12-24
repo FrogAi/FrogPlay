@@ -7,10 +7,10 @@ use std::mem;
 use aws_lc_rs::agreement::{self, PrivateKey, X25519};
 use aws_lc_rs::cipher::{AES_128, EncryptingKey, EncryptionContext, UnboundCipherKey};
 use aws_lc_rs::digest::{self, Context, SHA1_FOR_LEGACY_USE_ONLY, SHA256};
-use aws_lc_rs::rand;
 use aws_lc_rs::signature::{ED25519, Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 
 use crate::password::Password;
+use crate::random;
 use crate::secrecy::{self, Cipher, KEY};
 
 const PASSWORD: &str = "3939";
@@ -113,6 +113,11 @@ impl SignIn {
         (answered(message, answer.ok_or(WRONG)), secret)
     }
 
+    /// What the paired iPhone gave, which has to outlive a loss of power
+    pub fn paired(&self) -> Option<Vec<u8>> {
+        self.iphone.as_ref().map(Iphone::kept)
+    }
+
     /// The answer in the pairing
     pub fn pair(&mut self, steps: &mut Steps, message: &[u8]) -> Vec<u8> {
         if !steps.may_pair {
@@ -155,9 +160,7 @@ impl SignIn {
         let mut answer = items(&[(ID, self.id.as_bytes()), (PUBLIC, public), (SIGNATURE, signature.as_ref())]);
         Cipher::new(key, *b"PS-Msg06").seal(&[], &mut answer);
 
-        // Until there's storage, the PC keeps it
-        let kept: String = iphone.kept().iter().map(|byte| format!("{byte:02x}")).collect();
-        println!("paired for CarPlay {kept}");
+        println!("paired for CarPlay");
         self.iphone = Some(iphone);
 
         Some(items(&[(ENCRYPTED, &answer)]))
@@ -190,11 +193,11 @@ impl Steps {
             return None;
         }
 
-        let salt = random();
-        let mut password = Password::new(USER, PASSWORD, salt, random());
+        let salt = random::bytes();
+        let mut password = Password::new(USER, PASSWORD, salt, random::bytes());
         // Whether zeros in front count is where Apple's code and other projects differ
         while password.public[0] == 0 {
-            password = Password::new(USER, PASSWORD, salt, random());
+            password = Password::new(USER, PASSWORD, salt, random::bytes());
         }
 
         let answer = items(&[(PUBLIC, &password.public), (SALT, &password.salt)]);
@@ -325,13 +328,6 @@ fn items(parts: &[(u8, &[u8])]) -> Vec<u8> {
     }
 
     message
-}
-
-fn random<const SIZE: usize>() -> [u8; SIZE] {
-    let mut bytes = [0; SIZE];
-    rand::fill(&mut bytes).unwrap();
-
-    bytes
 }
 
 fn step(message: &[u8]) -> u8 {

@@ -6,12 +6,13 @@ How the software on the dongle is put together. It isn't built yet: this is what
 
 | Program | What it does | When it ends |
 | :- | :- | :- |
-| `init` | The first program Linux starts. It counts this start (see "The flash"), opens its copy's packed files, starts `carplay`, and loads the drivers. Then it only waits for `carplay` to end | Linux restarts the dongle |
-| `carplay` | Everything else: Bluetooth, the car, the iPhone, sound, settings, updates | `init` writes down why and starts it again. The hotspot stays up, so the iPhone stays on it |
-| `hostapd` | The hotspot | `carplay` starts it again |
+| `init` | The first program Linux starts. It counts this start (see "The flash"), opens its copy's packed files, and starts `carplay`. From then on it keeps the log of starts, says when the start was a good one, and starts `carplay` again when that ends | Linux restarts the dongle |
+| `carplay` | Everything else: the drivers, Bluetooth, the car, the iPhone, sound, settings, updates | `init` writes down why, ends what's left of the hotspot, and starts it again |
+| `hostapd` | The hotspot | `carplay` ends too, and `init` starts both again |
 
-- `init` is a small program of its own inside Linux's file, since `carplay` lies in the packed files that it has to open first. Both copies hold the same Linux, so it reads in the loader's word START which one it belongs to.
-- `carplay` starts `hostapd` with the settings from the storage. For an update it stops it and starts `wpa_supplicant` in its place, since the radio can't do both at once. A `carplay` that was started again finds the one that runs by the process number left in memory, and if that's `wpa_supplicant`, puts `hostapd` back.
+- `init` is a small program of its own inside Linux's file, since `carplay` lies in the packed files that it has to open first. Both copies hold the same Linux, so it reads in the loader's word START which one it belongs to. When that's neither, it ends without a write. So Linux started from memory on a dongle that still has Ottocast's software never touches the flash.
+- `init` owns all that only an installed dongle has: the clock chip's words, the record of both copies, the log of starts and the light. It learns what to do from three lines that `carplay` prints (`states.rs`). So `carplay` is the same program in a test from memory, and nothing in it asks whether it's installed.
+- `carplay` starts `hostapd` with the settings from the storage. For an update it stops it and starts `wpa_supplicant` in its place, since the radio can't do both at once.
 - What ends by itself is started again once. If it ends again before CarPlay has run, or the radio isn't there within its limit, the dongle restarts. That's one more failed start, so a version that can't run loses its turn.
 - No other program runs. Linux does the Bluetooth connections, the hotspot's radio, and the network. `carplay` does the rest itself, giving out addresses and finding names on the network included.
 
@@ -34,15 +35,19 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `cable.rs` | The cable to the car: an iPhone on it, the swap of USB roles, and back |
 | `car.rs` | What the car is told in the accessory protocol: which iPhone we are |
 | `clock.rs` | The iPhone's clock, which every time in its session is by, and ours, which the car goes by |
+| `copies.rs` | The record of both copies in the flash: which one goes first |
 | `description.rs` | What the iPhone is told about the car |
 | `display.rs` | The car's screen, picture by picture |
 | `dongle.rs` | Everything that's special to the U2-Air |
+| `drivers.rs` | Loads the drivers |
+| `flash.rs` | Reads, writes and erases parts of the flash |
 | `hotspot.rs` | Opens the hotspot, and answers there who asks for an address or for our CarPlay |
 | `iap2.rs` | Apple's accessory messages, which both halves speak, from either end |
 | `init.rs` | The program `init` |
 | `invite.rs` | Says on the car's network that an iPhone is there, and where the car's CarPlay is once the car asks for us |
 | `line.rs` | A connection that nobody ever waits for, encrypted or not |
 | `linux.rs` | What Rust's library doesn't have of Linux: Bluetooth's connections, news about devices and networks, some settings of connections, and waiting for several things at once |
+| `log.rs` | The log of starts |
 | `main.rs` | The main loop, and the order of a start |
 | `modes.rs` | Who has the screen and the sound while no iPhone is there to say it |
 | `names.rs` | What's said and asked on a network about who has CarPlay where |
@@ -53,13 +58,16 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `phone.rs` | What the iPhone is told in the accessory protocol: who we are, the hotspot, and where our CarPlay is |
 | `plist.rs` | Reads and writes Apple's property lists |
 | `pose.rs` | What the car reads from an iPhone on a cable, and the answers to what it asks one |
+| `random.rs` | Random numbers, and names made of them |
 | `requests.rs` | The form of what's asked and answered on a CarPlay connection |
 | `screen.rs` | The iPhone's screen, picture by picture |
 | `secrecy.rs` | The keys that come from a shared secret, and the encrypted pieces of a connection |
 | `services.rs` | Tells an iPhone what the dongle offers over Bluetooth, and finds the same on the iPhone |
+| `set_up.rs` | What every first program needs from Linux |
 | `sign_in.rs` | Signs the iPhone in on its CarPlay connection: the pairing, the short check, and the chip's proof. Asks the car for its chip's proof |
 | `sound.rs` | The sound thread |
-| `storage.rs` | Settings, pairing, the log of starts, and the records of both copies, which `init` uses too |
+| `states.rs` | The three lines that `init` waits for |
+| `storage.rs` | The settings and the pairing, which outlive a loss of power |
 | `streams.rs` | What a session has beside the connection where the iPhone asks: one where we do, the clock, the streams |
 | `turn.rs` | One turn of the car as our USB device, from the swap to its end |
 | `update.rs` | Fetches, checks and writes an update |
@@ -97,7 +105,7 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 - **The iPhone on the cable is in our program,** through what Linux calls a raw gadget: Linux passes on every question of the car, and the program answers it. Linux's usual ways can't show what an iPhone does. One refuses its sound part, which is in the configuration that the Lexus picks, one takes a single configuration, and Linux's own sound and keyboard parts look different from an iPhone's. Linux's documentation calls raw gadget a tool for tests, since a program can describe a broken device with it. Ours only ever describes this one. It has a thread of its own, so the car gets its answers while everything else still starts.
 - **The network to the car comes up by itself,** beside the accessory protocol, and neither waits for the other.
 - **No car, no call.** On a charger the iPhone is left alone and the dongle can fetch an update. The Lexus asks us to swap 1.0 to 1.5 s after its first question (measured in the car). A call at that question would come sooner. Whether that's worth it is for the work on the starting time.
-- **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` then writes 3 to START and takes the recovery mark away. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. Before a restart of its own, our software writes 4.
+- **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` says so, and `init` writes 3 to START and takes the recovery mark away. When that takes more than 20 seconds (chosen, ten times what it takes), `init` restarts the dongle. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. A 4 in START is for a restart that was planned, such as the one after an update. Nothing writes it yet.
 - **The car's description is read at every start,** and the iPhone's session waits for it. The Lexus gives its screen and its controls new IDs each time (measured in the car), so an iPhone that went ahead with the last ones would have to start over.
 - **The car is held after its session is set up, before its screen opens.** The log keeps how long the car stays there, and whether it gives up.
 - **The hotspot stays up when the iPhone is slow.** Ottocast's software takes it down after 12 s and starts over, which lost about 21 s each time (measured in the car).
@@ -157,9 +165,11 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 | The iPhone drops out | Ask it over Wi-Fi first, then call it over Bluetooth |
 | The iPhone isn't there | Call again when the last call is reported over, with one named rest between rounds |
 | The iPhone was told where our CarPlay is, and it hasn't signed in there within 10 s (chosen) | Hang up, and call it again after the same rest |
-| The storage is broken or full | CarPlay starts with what could be read, and the log says so |
+| The storage takes no more | CarPlay goes on with the new value until the power goes, and the log says so |
+| The storage has lost what the dongle makes itself, or the pairing | The dongle makes it again, and the iPhone has to pair again |
+| The storage has lost the country | `carplay` ends at every start, since the radio may not send without one, and the dongle ends up in USB recovery. There the PC can write it again |
 
-The light is on while something still has to be saved, and off once it is.
+The light is on while something still has to be saved, and off once it is. So it's on while CarPlay runs, and goes off within a second of its end.
 
 Every wait for the car, the iPhone, a driver or a program has a limit. They're all in one list at the top of the file they belong to, each with where its number comes from.
 
@@ -196,7 +206,9 @@ When a car asks, the update stops where it is and the hotspot comes back. An iPh
 | 13,760 | 128 | Which copy goes first |
 | 13,888 | 832 | Spare |
 | 14,720 | 64 | Ottocast's `private`. Never written |
-| 14,784 | 1,600 | Storage |
+| 14,784 | 512 | The log of starts |
+| 15,296 | 128 | The settings and the pairing |
+| 15,424 | 960 | Spare |
 
 **Which copy goes first** is a list of 64-byte records in two blocks. `loader/main.rs` says what the loader reads from them. The eight numbers it leaves to us hold, for each copy, its version, how often it was started in a row without reaching CarPlay, and whether CarPlay ever ran on it, and for the dongle the highest version it has tried.
 
@@ -206,20 +218,19 @@ The next start goes to the newer copy that's under its limit: 5 failed starts, o
 
 A new version that gets five starts without a car goes behind the old one, and only the version after it is fetched. That stays, since to our software a broken USB port looks the same as no car.
 
-**Storage** holds the settings, the pairing, the hotspot's name and key, and the log. It has no file system. Everything in it is a record like the loader's: a name, a rising number, a size, the data and a checksum, one behind the other. The newest good one with a name counts. A cut while writing leaves a bad record at the end, and the one before still counts. A block is only erased when the newest of everything in it is somewhere else, and never while sound plays, since an erase holds everything up. A version that needs a setting in a new form saves it under a new name and leaves the old one alone, so going back works.
+**The storage** holds the settings, the pairing, and the hotspot's name and key. It has no file system. Everything in it is a record like the loader's: a name, a rising number, a size, the data and a checksum, one behind the other. The newest good one with a name counts. A cut while writing leaves a bad record at the end, and the one before still counts. Two blocks take turns: when one is full, the other is erased and gets all that counts, and the first stays whole until then. What only has to be random, such as the hotspot's key, `carplay` makes itself at its first start, so none of it goes through the PC. A version that needs a setting in a new form saves it under a new name and leaves the old one alone, so going back works.
 
-The log is the one exception. It has eight blocks of its own, written one behind the other in a ring, and the oldest is erased when the next one is needed.
+**The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. Each begins with its number, its first start, and a checksum of both.
 
 ## The log of starts
 
-The last 100 starts, in the storage. Nothing in it says who was called, what was played or where the car was.
+The last 100 starts. It's what our programs print anyway, and Linux's own errors, so one line in the code serves the tests and the car. Nothing in it says who was called, what was played or where the car was.
 
 - A line is `<start> <milliseconds since Linux started> <what> <more>`, such as `212 1685 hotspot open`.
-- The first line of a start has our version, how the last one ended (the power went, a crash, or a planned restart), and how many starts have failed so far.
-- Then a line when each step in "The order of a start" is reached, one when no car or no iPhone came, and one with why each session ended.
-- At a session's end, the last few messages nobody here knows, by name and size, never what was in them.
-- Lines are written while CarPlay comes up. Once sound may play, they wait for the session's end.
-- After a crash, the end of Linux's kept log goes in too.
+- The first line of a start has our version and how the last one ended: the power went, a crash, or a planned restart. After a crash, the end of Linux's kept log follows.
+- Then comes a line when each step in "The order of a start" is reached, and one with why each session ended. What the car or the iPhone says and nobody here knows is there by its number and size, never with what was in it.
+- `init` takes out every hardware address.
+- Lines are written while CarPlay comes up. While it runs they wait in memory, up to 64 KB (chosen), and are written when it ends.
 
 ## Limits
 
@@ -234,9 +245,7 @@ A piece that goes over its limit fails the tests, so nobody finds out in the car
 | `wpa_supplicant` | 500 | estimated from `hostapd` |
 | `carplay` | 1,400 | 825, measured, packed with Zstandard as the flash has it: both halves without sound, with encryption and Rust's own part. Opus and music add about 250, measured with XZ and 12% more for Zstandard. Not in it: the secure download and the settings page |
 | Font and pictures of the settings page | 300 | estimated |
-| **All but Linux, on 4,352** | **4,100** | |
-
-The log of 100 starts gets 512 KB of the storage's 1,600, and everything else in there 128.
+| **All but Linux, on 4,352** | **4,100** | 2,312, measured, packed into one file without what's still to come |
 
 ### Memory
 

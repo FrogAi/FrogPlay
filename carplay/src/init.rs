@@ -1,0 +1,306 @@
+//! The first program that Linux starts, which lies inside Linux's own file. It counts this start, opens the files of
+//! its copy of our software and starts `carplay`. From then on it keeps the log of starts, says when the start was a
+//! good one, and starts `carplay` again when that ends. It never feeds the watchdog.
+
+mod copies;
+mod flash;
+mod log;
+mod set_up;
+mod states;
+
+use std::ffi::{CString, c_int, c_ulong};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::mem;
+use std::os::unix::fs::FileExt;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, ExitStatus};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use copies::Copies;
+use flash::Part;
+use log::Log;
+
+// The clock chip's words, which outlive a restart. loader/main.rs says what START and FOUND hold. COUNTED is START as
+// long as this program has counted a start that isn't good yet
+const START: u64 = 0;
+const FOUND: u64 = 1;
+const RECOVERY: u64 = 2;
+const COUNTED: u64 = 5;
+
+// The lower half of START
+const FIRST_TRY: u32 = 1;
+const GOOD: u32 = 3;
+const PLANNED: u32 = 4;
+
+// Where docs/design.md has the Linux of each copy, and the name of its files
+const COPIES: [(u32, &str); 2] = [(0xb_0000, "files-a"), (0x2d_0000, "files-b")];
+
+// Until the start has to be good. That took 2 seconds on the dongle, so with a lot of room (chosen)
+const LIMIT: Duration = Duration::from_secs(20);
+// How long a good start waits for CarPlay before it counts as good without it (chosen)
+const NOBODY: Duration = Duration::from_secs(60);
+// How many lines of a crash are worth keeping (chosen)
+const CRASH: usize = 40;
+// As much as waits for the log at most, about 600 lines (chosen). Something that goes on and on would fill the memory
+const WAITS: usize = 64 << 10;
+
+// How many characters a hardware address has
+const ADDRESS: usize = 17;
+const KILL: c_int = 9;
+const READ_ONLY: c_ulong = 1;
+// RB_AUTOBOOT (include/uapi/linux/reboot.h)
+const RESTART: c_int = 0x0123_4567;
+
+// Both are from include/linux/kern_levels.h and include/uapi/linux/kmsg.h: Linux's own errors, and all of a program's
+const ERROR: u32 = 3;
+const PROGRAM: u32 = 8;
+
+unsafe extern "C" {
+    fn kill(process: c_int, signal: c_int) -> c_int;
+    fn reboot(how: c_int) -> c_int;
+}
+
+enum News {
+    Ended(ExitStatus),
+    /// With when that was, in milliseconds since Linux started
+    Said(u64, String),
+}
+
+struct ClockChip(File);
+
+impl ClockChip {
+    fn open() -> Self {
+        let words = fs::read_dir("/sys/class/rtc/rtc0/device").unwrap().map(|entry| entry.unwrap().path().join("nvmem"))
+            .find(|path| path.exists()).unwrap();
+
+        Self(File::options().read(true).write(true).open(words).unwrap())
+    }
+
+    fn get(&self, word: u64) -> u32 {
+        let mut value = [0; 4];
+        self.0.read_exact_at(&mut value, word * 4).unwrap();
+        u32::from_le_bytes(value)
+    }
+
+    fn set(&self, word: u64, value: u32) {
+        self.0.write_all_at(&value.to_le_bytes(), word * 4).unwrap();
+    }
+
+    // The mark goes last, so a cut in between leaves the way into recovery
+    fn finish(&self, start: u32, how: u32) {
+        self.set(START, start & 0xffff_0000 | how);
+        self.set(COUNTED, 0);
+        self.set(RECOVERY, 0);
+    }
+}
+
+/// How the last start ended, by what the loader found
+fn ending(found: u32) -> String {
+    match found & 0xffff {
+        0 => "the power went".into(),
+        PLANNED => "the dongle restarted itself".into(),
+        how => {
+            // What Linux still wrote is all there is to see of it
+            set_up::mount_at(c"/sys/fs/pstore", c"pstore");
+            let log = fs::read("/sys/fs/pstore/console-ramoops-0").unwrap_or_default();
+            let log = String::from_utf8_lossy(&log);
+            let lines: Vec<_> = log.lines().collect();
+            let end = without_addresses(&lines[lines.len().saturating_sub(CRASH)..].join("\n"));
+            format!("a crash, with {how} in START. The last words:\n{end}")
+        }
+    }
+}
+
+/// While it's on, something would be lost without power
+fn light(on: bool) {
+    for light in fs::read_dir("/sys/class/leds").unwrap() {
+        fs::write(light.unwrap().path().join("brightness"), u8::from(on).to_string()).unwrap();
+    }
+}
+
+/// CarPlay goes on without the record
+fn noted(result: io::Result<()>) {
+    if let Err(error) = result {
+        println!("the record of both copies didn't change: {error}");
+    }
+}
+
+fn restart() -> ! {
+    println!("the dongle restarts");
+    // It only comes back when that failed, and then the watchdog does it
+    unsafe { reboot(RESTART) };
+    panic!("{}", io::Error::last_os_error());
+}
+
+/// A line of Linux's log, as /dev/kmsg has it: `<level>,<number>,<microseconds>,<more>;<text>`, and nothing for one
+/// that isn't for the log of starts
+fn said(record: &str) -> Option<(u64, String)> {
+    let (head, text) = record.split_once(';')?;
+    let mut head = head.split(',');
+    let level: u32 = head.next()?.parse().ok()?;
+    let time: u64 = head.nth(1)?.parse().ok()?;
+    if level < PROGRAM && level & 7 > ERROR {
+        return None;
+    }
+
+    // Behind the first line Linux says which device it's about
+    Some((time / 1000, without_addresses(text.lines().next()?)))
+}
+
+fn listen(tell: Sender<News>) {
+    let mut log = File::open("/dev/kmsg").unwrap();
+    // The longest that one can be
+    let mut record = [0; 8 << 10];
+    loop {
+        // It's an error when Linux had to drop some that weren't read yet, and it goes on behind them
+        if let Ok(size) = log.read(&mut record)
+            && let Some((time, text)) = said(&String::from_utf8_lossy(&record[..size])) {
+            tell.send(News::Said(time, text)).unwrap();
+        }
+    }
+}
+
+fn run_carplay(tell: Sender<News>) {
+    let mut carplay = Command::new("/files/carplay").arg("settings").process_group(0).spawn().unwrap();
+    thread::spawn(move || {
+        let status = carplay.wait().unwrap();
+        // The hotspot's program is still there. It has nothing left to kill when that one ended first
+        unsafe { kill(-(carplay.id() as c_int), KILL) };
+        tell.send(News::Ended(status)).unwrap();
+    });
+}
+
+/// Nobody can tell from the log of starts who was there
+fn without_addresses(text: &str) -> String {
+    let mut text = text.to_string();
+    // Such as 02:00:00:00:00:01
+    while let Some(place) = text.as_bytes().windows(ADDRESS).position(|part| {
+        part.iter().enumerate().all(|(place, byte)| match place % 3 {
+            2 => *byte == b':',
+            _ => byte.is_ascii_hexdigit(),
+        })
+    }) {
+        text.replace_range(place..place + ADDRESS, "<address>");
+    }
+
+    text
+}
+
+fn main() {
+    set_up::set_up();
+
+    let chip = ClockChip::open();
+    let start = chip.get(START);
+    let found = chip.get(FOUND);
+    let mut copies = Copies::open(Part::open("records"), start & 0xffff_0000).unwrap()
+        .expect("the loader didn't start this Linux");
+    let hung = found & 0xffff == FIRST_TRY && found & 0xffff_0000 != start & 0xffff_0000;
+    noted(copies.count(hung && found != chip.get(COUNTED)));
+    chip.set(COUNTED, start);
+
+    let (_, files) = COPIES.into_iter().find(|(place, _)| *place == start & 0xffff_0000).unwrap();
+    let device = CString::new(format!("/dev/mtdblock{}", flash::number(files))).unwrap();
+    set_up::mount_from(&device, c"/files", c"squashfs", READ_ONLY);
+
+    let (tell, told) = mpsc::channel();
+    run_carplay(tell.clone());
+
+    let mut log = Log::open(Part::open("log")).inspect_err(|error| println!("there's no log of starts: {error}")).ok();
+    let number = log.as_ref().map_or(0, |log| log.start);
+    let mut waiting = format!("{number} 0 version {}. Before it, {}\n", copies.version(), ending(found));
+    let listener = tell.clone();
+    thread::spawn(move || listen(listener));
+
+    // CarPlay runs, and nothing gets written
+    let mut busy = false;
+    // `carplay` has ended since the last time that CarPlay ran
+    let mut ended = false;
+    let mut lit = false;
+    let mut ready = false;
+    let mut until = Some(Instant::now() + LIMIT);
+    loop {
+        let news = match told.try_recv() {
+            Err(TryRecvError::Empty) => {
+                if !busy {
+                    let lines = mem::take(&mut waiting);
+                    if let Some(kept) = &mut log && let Err(error) = kept.add(&lines) {
+                        // Said a second time, this would come back here forever
+                        log = None;
+                        println!("the log of starts ends: {error}");
+                    }
+                }
+                if lit == waiting.is_empty() {
+                    lit = !lit;
+                    light(lit);
+                }
+                match until {
+                    None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(until) => told.recv_timeout(until.saturating_duration_since(Instant::now())),
+                }
+            }
+            news => news.map_err(|_| RecvTimeoutError::Disconnected),
+        };
+
+        match news {
+            Err(_) if ready => {
+                noted(copies.ready());
+                until = None;
+            }
+            Err(_) => restart(),
+            Ok(News::Ended(status)) => {
+                println!("carplay ended with {status}");
+                if ended {
+                    restart();
+                }
+                busy = false;
+                ended = true;
+                run_carplay(tell.clone());
+            }
+            Ok(News::Said(time, text)) => {
+                if text == states::READY && !ready {
+                    chip.finish(start, GOOD);
+                    ready = true;
+                    until = Some(Instant::now() + NOBODY);
+                } else if text == states::RUNS {
+                    noted(copies.ran());
+                    busy = true;
+                    ended = false;
+                    until = None;
+                } else if text.starts_with(states::TURN_ENDS) {
+                    busy = false;
+                }
+                if log.is_some() && waiting.len() < WAITS {
+                    waiting += &format!("{number} {time} {text}\n");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_for_the_log_of_starts() {
+        assert_eq!(said("12,339,5140900,-;calling the iPhone\n"), Some((5140, "calling the iPhone".into())));
+        assert_eq!(said("6,340,5140900,-;usb 1-1: new device\n SUBSYSTEM=usb\n"), None);
+        assert_eq!(said("3,341,5140900,-;rtw88: no answer\n SUBSYSTEM=mmc\n"), Some((5140, "rtw88: no answer".into())));
+        assert_eq!(said("12,342,7000,-;wlan0: STA 02:00:00:00:00:01 IEEE 802.11: associated\n"),
+            Some((7, "wlan0: STA <address> IEEE 802.11: associated".into())));
+    }
+
+    #[test]
+    fn no_address_stays_wherever_it_stands() {
+        assert_eq!(without_addresses("left 02:00:00:00:00:01\n[ 2.0] (0A:0b:00:00:00:02), at 10:41:07 é"),
+            "left <address>\n[ 2.0] (<address>), at 10:41:07 é");
+    }
+
+    #[test]
+    fn the_power_leaves_nothing_in_start() {
+        assert_eq!(ending(0), "the power went");
+    }
+}

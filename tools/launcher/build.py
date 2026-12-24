@@ -15,7 +15,10 @@ DONGLE = "armv7-unknown-linux-musleabihf"
 
 
 def cargo(crate, *arguments, flags=""):
-    environment = os.environ | {"RUSTFLAGS": f"--remap-path-prefix={CARGO_HOME}=/cargo {flags}"}
+    environment = os.environ | {
+        "RUSTFLAGS": f"--remap-path-prefix={CARGO_HOME}=/cargo {flags}",
+        # For the parts in C, beside the flags in .cargo/config.toml
+        "TARGET_CFLAGS": f"-ffile-prefix-map={CARGO_HOME}=/cargo"}
     subprocess.run(
         ["cargo", "build", "--locked", "--quiet", "--release", *arguments], check=True, cwd=crate, env=environment)
 

@@ -1,0 +1,11 @@
+# What Linux finds when it starts, in the form of its usr/gen_init_cpio.c. linux/build.sh puts our first program beside
+# this. The packed files get mounted at /files, and Linux looks for the radio's firmware in /lib/firmware
+dir /dev 755 0 0
+dir /files 755 0 0
+dir /lib 755 0 0
+dir /proc 755 0 0
+dir /sys 755 0 0
+file /init usr/init 755 0 0
+# Rust opens it at a program's start in place of the console, which this Linux doesn't have
+nod /dev/null 666 0 0 c 1 3
+slink /lib/firmware /files/firmware 777 0 0

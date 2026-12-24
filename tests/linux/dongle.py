@@ -21,12 +21,14 @@ def log(linux, source, arguments, files={}):
     return emulator.log(start(linux, source, arguments, files))
 
 
-def start(linux, source, arguments, files={}, seconds=0, beside=None):
+def start(linux, source, arguments, files={}, seconds=0, beside=None, there={}):
     # As the emulator's functions for a log take it. `beside` runs on the PC while the program does. The program's own
-    # USB device looks like recovery, so that has to go first
+    # USB device looks like recovery, so that has to go first. `there` goes into memory by its address, and is read back
     chip = Path(shutil.which("xfel")).parent / "chips/v831.c"
 
     memory.set_up(chip)
+    for address, data in there.items():
+        memory.write(address, data)
     memory.start(linux.read_bytes(), emulator.programs(linux, source, files), arguments)
     wait_until_recovery(False)
     if beside:
@@ -35,7 +37,9 @@ def start(linux, source, arguments, files={}, seconds=0, beside=None):
     wait_until_recovery(True, LIMIT + seconds)
 
     memory.set_up(chip)
-    return SimpleNamespace(kept=memory.read(memory.LOG, memory.LOG_SIZE))
+    return SimpleNamespace(
+        kept=memory.read(memory.LOG, memory.LOG_SIZE),
+        there={address: memory.read(address, len(data)) for address, data in there.items()})
 
 
 def wait_until_recovery(wanted, limit=LIMIT):

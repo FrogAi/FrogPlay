@@ -8,6 +8,7 @@ mod linux;
 #[allow(dead_code)]
 #[path = "../../carplay/src/networks.rs"]
 mod networks;
+#[path = "../../carplay/src/set_up.rs"]
 mod set_up;
 mod usb_line;
 mod watchdog;

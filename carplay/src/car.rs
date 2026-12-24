@@ -1,9 +1,8 @@
 //! What the car is told and asked in the accessory protocol, where we're its iPhone: who it is, that it has Apple's
 //! chip, and what it wants to know from us.
 
-use aws_lc_rs::rand;
-
 use crate::iap2::{self, Message, parameter, text};
+use crate::random;
 
 // The messages' numbers, and what's in them, are from CatPlay and LIVI, which agree on them. Those that the Lexus sends
 // and asks for are in docs/lexus.md
@@ -34,8 +33,7 @@ impl Car {
         match message.id {
             CERTIFICATE => {
                 let is_new = message.parameters.windows(CURVE.len()).any(|bytes| bytes == CURVE);
-                let mut challenge = [0; 32];
-                rand::fill(&mut challenge).unwrap();
+                let challenge: [u8; 32] = random::bytes();
                 let mut asked = challenge.as_slice();
                 if !is_new {
                     asked = &challenge[..20];

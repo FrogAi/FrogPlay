@@ -1,6 +1,7 @@
 //! Shows what Linux makes of our clock and pin drivers. It's the first program of a Linux built with swap.options, for
 //! the emulator only, since it takes pins: it prints the clocks and the pins, and asks for an interrupt from some pins.
 
+#[path = "../../carplay/src/set_up.rs"]
 mod set_up;
 
 use std::ffi::{c_int, c_ulong};

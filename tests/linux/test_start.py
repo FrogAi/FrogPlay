@@ -57,7 +57,6 @@ class StartTest(unittest.TestCase):
         # Without a driver for the watchdog the first program ends, and the first instruction of the stuck one jumps to
         # itself
         starts = {
-            "alone": [linux],
             "crash": [linux.replace(b"sun6i-a31-wdt", b"no-driver-wdt"), first_programs],
             "hang": [linux, first_programs, "hang"],
             "healthy": [linux, first_programs],
@@ -95,10 +94,11 @@ class StartTest(unittest.TestCase):
 
     def test_flash_slots(self):
         slots = re.findall(
-            r'partition@\w+ \{\s+label = "(\w+)";\s+reg = <(\w+) (\w+)>;(\s+read-only;)?', self.description)
+            r'partition@\w+ \{\s+label = "([\w-]+)";\s+reg = <(\w+) (\w+)>;(\s+read-only;)?', self.description)
 
-        self.assertEqual({name: (int(start, 16), int(size, 16)) for name, start, size, _ in slots}, flash.SLOTS)
-        self.assertCountEqual([name for name, *_, read_only in slots if read_only], flash.PROTECTED)
+        self.assertEqual({name: (int(start, 16), int(size, 16)) for name, start, size, _ in slots}, flash.LAYOUT)
+        self.assertCountEqual(
+            [name for name, *_, read_only in slots if read_only], [*flash.PROTECTED, "loader", "private"])
 
     def test_healthy_start(self):
         start = self.starts["healthy"]
@@ -133,14 +133,6 @@ class StartTest(unittest.TestCase):
         # Its own 30, and the watchdog's 16
         self.assertGreater(start.seconds, 46)
         self.assertEqual(ending(start), IN_RECOVERY)
-
-    def test_no_first_program(self):
-        start = self.starts["alone"]
-
-        self.assertRegex(emulator.log(start), r"(?s)\ABooting Linux.*Kernel panic")
-        self.assertEqual(ending(start), IN_RECOVERY)
-        # Linux restarts by itself. The watchdog would take 16
-        self.assertLess(start.seconds, 16)
 
     def test_radio_clock(self):
         # Linux switches off a clock that nothing uses, and this one is off at bit 31

@@ -6,8 +6,6 @@ use std::io;
 use std::net::{SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
-use aws_lc_rs::rand;
-
 use crate::clock;
 use crate::display::Display;
 use crate::line::{self, Line};
@@ -15,6 +13,7 @@ use crate::linux::Waits;
 use crate::modes::{Modes, SCREEN};
 use crate::names::{IPHONE, IPHONE_MODEL, IPHONE_SYSTEM, IPHONE_VERSION};
 use crate::plist::{self, Value, map};
+use crate::random;
 use crate::requests::{self, PLIST, Request};
 use crate::sign_in::{Asking, SESSION_KEY};
 use crate::wireless;
@@ -110,7 +109,7 @@ impl Session {
             tasks: VecDeque::new(),
         };
         if with_proof {
-            session.key = random();
+            session.key = random::bytes();
             session.tasks.push_back(Task::Proof(Asking::new()));
         } else {
             let setup = session.setup(vec![("et", 1.into())]);
@@ -233,7 +232,7 @@ impl Session {
                 }
             }
             Task::Proof(asking) => {
-                let start: [u8; 16] = random();
+                let start: [u8; 16] = random::bytes();
                 let setup = self.setup(vec![
                     ("eiv", Value::Data(start.into())), ("ekey", Value::Data(asking.wrap(answer, self.key)?)),
                     ("et", 16.into())]);
@@ -334,9 +333,8 @@ impl Session {
         Ok(true)
     }
 
-    // Our first request, but for the proof. We offer nothing beyond the usual, and the Lexus never agreed to any of it
-    // An answer only waits until the commands in front of it are on their way, since the car may leave us without one of
-    // its own until then
+    // An answer only waits until the commands in front of it are on their way, since the car may leave us without one
+    // of its own until then
     fn next(&mut self) -> Option<Task> {
         if self.asked.is_none() {
             return self.tasks.pop_front();
@@ -350,6 +348,7 @@ impl Session {
         self.tasks.remove(first)
     }
 
+    // Our first request, but for the proof. We offer nothing beyond the usual, and the Lexus never agreed to any of it
     fn setup(&self, more: Vec<(&'static str, Value)>) -> Value {
         let mut said = map([
             ("deviceID", self.device.as_str().into()),
@@ -358,7 +357,7 @@ impl Session {
             ("model", IPHONE_MODEL.into()),
             ("name", IPHONE.into()),
             ("osBuildVersion", IPHONE_SYSTEM.into()),
-            ("sessionUUID", uuid().as_str().into()),
+            ("sessionUUID", random::uuid().as_str().into()),
             ("sourceVersion", IPHONE_VERSION.into()),
             ("timingPort", i64::from(self.clock.local_addr().unwrap().port()).into()),
         ]);
@@ -444,21 +443,8 @@ impl Session {
             self.tasks.push_back(Task::CloseScreen);
         }
         if is_on {
-            self.tasks.push_back(Task::OpenScreen(i64::from_ne_bytes(random())));
+            self.tasks.push_back(Task::OpenScreen(i64::from_ne_bytes(random::bytes())));
         }
         self.is_shown = is_on;
     }
-}
-
-fn random<const SIZE: usize>() -> [u8; SIZE] {
-    let mut bytes = [0; SIZE];
-    rand::fill(&mut bytes).unwrap();
-
-    bytes
-}
-
-fn uuid() -> String {
-    let digits: String = random::<16>().iter().map(|byte| format!("{byte:02X}")).collect();
-
-    [&digits[..8], &digits[8..12], &digits[12..16], &digits[16..20], &digits[20..]].join("-")
 }

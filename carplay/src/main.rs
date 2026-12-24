@@ -1,13 +1,12 @@
 //! Our software on the dongle. It's an iPhone at the car's cable and opens a CarPlay session with the car there. It
 //! opens the hotspot, pairs with the real iPhone, calls it, signs in with it over Bluetooth, and has it come to our
 //! CarPlay on the hotspot. What the iPhone shows there and says goes on to the car, and what the car says to the
-//! iPhone. So far that's all but the sound. Its first argument names a folder with the settings: `carplay`, `country`,
-//! `id`, `iphone`, `key`, `password` and `serial`. `id` and `key` are the ones that our CarPlay pairs with, a UUID and
-//! 32 random bytes. `iphone` is the paired iPhone's key, as Linux gave it, and `carplay` what the iPhone gave when it
-//! paired for CarPlay. Without `iphone` one may pair, and the log gets its key. When an iPhone pairs for CarPlay, the
-//! log gets that too. `serial` is the number that the car knows our iPhone by, 40 hexadecimal digits. The second
-//! argument, where there is one, names a file with the accessory protocol of a program that stands in for the car, in
-//! place of the cable.
+//! iPhone. So far that's all but the sound. Its first argument is the name of the flash's part with the settings, which
+//! has the `country` from the install. The other names are what the iPhone gave when it paired, `iphone` over Bluetooth
+//! and `carplay` for CarPlay, and what the dongle makes up at its first start: `id` and `key`, which our CarPlay pairs
+//! with, the hotspot's `password`, and `serial`, the number that the car knows our iPhone by. Without `iphone` one may
+//! pair. The second argument, where there is one, names a file with the accessory protocol of a program that stands in
+//! for the car, in place of the cable.
 
 mod accessory;
 mod addresses;
@@ -21,6 +20,8 @@ mod display;
 mod dongle;
 #[cfg(test)]
 mod drive;
+mod drivers;
+mod flash;
 mod hotspot;
 mod iap2;
 mod invite;
@@ -34,11 +35,14 @@ mod password;
 mod phone;
 mod plist;
 mod pose;
+mod random;
 mod requests;
 mod screen;
 mod secrecy;
 mod services;
 mod sign_in;
+mod states;
+mod storage;
 mod streams;
 mod turn;
 mod usb;
@@ -46,41 +50,53 @@ mod wired;
 mod wireless;
 
 use std::env;
-use std::fs::{self, File};
+use std::fs::File;
+use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use apple_chip::Chip;
 use bluetooth::Bluetooth;
 use dongle::Port;
+use flash::Part;
 use hotspot::Hotspot;
 use linux::Waits;
 use phone::Next;
 use sign_in::{Iphone, SignIn};
+use storage::Storage;
 use turn::Turn;
 use wireless::Session;
 
+// The watchdog waits for 16 seconds at most (chosen)
+const FEED: Duration = Duration::from_secs(5);
+
 fn main() {
-    let settings = PathBuf::from(env::args().nth(1).unwrap());
+    let mut storage = Storage::open(Part::open(&env::args().nth(1).unwrap())).unwrap();
+    // Linux has no random numbers yet, so only the first start waits for some
+    storage.fill("id", || random::uuid().into());
+    storage.fill("key", || random::bytes::<32>().into());
+    storage.fill("password", || random::digits::<12>().into());
+    storage.fill("serial", || random::digits::<20>().into());
+    let [country, id, password, serial] = ["country", "id", "password", "serial"].map(|name| {
+        let setting = storage.get(name).unwrap_or_else(|| panic!("the storage has no {name}"));
+        String::from_utf8(setting.into()).unwrap()
+    });
     let stand_in = env::args().nth(2);
     networks::use_addresses_at_once();
     // First of all, since a car asks at once. A stand-in may have the same port, so there's no iPhone on it then
-    let turns = stand_in.is_none().then(|| {
-        cable::run(Port::find(), &fs::read_to_string(settings.join("serial")).unwrap())
-    });
+    let turns = stand_in.is_none().then(|| cable::run(Port::find(), &serial));
 
-    let [country, id, password] =
-        ["country", "id", "password"].map(|name| fs::read_to_string(settings.join(name)).unwrap());
-    let iphone = fs::read(settings.join("iphone")).ok().map(|key| key.try_into().unwrap());
-    let key = fs::read(settings.join("key")).unwrap();
-    let paired = fs::read(settings.join("carplay")).ok().and_then(|kept| Iphone::new(&kept));
-
+    // Bluetooth is only there with its drivers. The car's answers don't wait for them
+    let drivers = thread::spawn(|| drivers::load("/files/modules"));
     let mut chip = Chip::open();
     let certificate = chip.certificate();
     let old = chip.is_old();
     let mut hotspot = Hotspot::new(&country, &password, &id);
-    let mut session = Session::new(SignIn::new(&id, &key, paired), certificate.clone());
-    let mut bluetooth = Bluetooth::new(iphone);
+    let sign_in = SignIn::new(&id, storage.get("key").unwrap(), storage.get("carplay").and_then(Iphone::new));
+    let mut session = Session::new(sign_in, certificate.clone());
+    drivers.join().unwrap();
+    let mut bluetooth = Bluetooth::new(storage.get("iphone").map(|key| key.try_into().unwrap()));
     // Linux has it backwards
     let [a, b, c, d, e, f] = bluetooth.address();
     let address = [f, e, d, c, b, a].map(|byte| format!("{byte:02X}")).join(":");
@@ -88,6 +104,10 @@ fn main() {
         let file = File::options().read(true).write(true).custom_flags(linux::NONBLOCK).open(name).unwrap();
         Turn::new(file, &id)
     });
+    let mut watchdog = File::options().write(true).open("/dev/watchdog").unwrap();
+    let mut feed = Instant::now();
+    // The cable has its iPhone already
+    let mut ready = false;
     // What the iPhone gets once the hotspot is open
     let mut wanted = Vec::new();
 
@@ -107,7 +127,7 @@ fn main() {
             session.end();
         }
         if let Some(current) = &mut turn && let Err(error) = current.work(&mut session) {
-            println!("the car's turn ends: {error}");
+            println!("{}: {error}", states::TURN_ENDS);
             turn = None;
             session.end();
             bluetooth.end();
@@ -168,7 +188,23 @@ fn main() {
             }
         }
 
+        if let Some(key) = bluetooth.paired() {
+            storage.set("iphone", &key);
+        }
+        if let Some(kept) = session.paired() {
+            storage.set("carplay", &kept);
+        }
+        if !ready && bluetooth.is_ready() && hotspot.device().is_some() {
+            println!("{}", states::READY);
+            ready = true;
+        }
+        if feed <= Instant::now() {
+            watchdog.write_all(&[0]).unwrap();
+            feed = Instant::now() + FEED;
+        }
+
         let mut waits = Waits::default();
+        waits.until(feed);
         bluetooth.wait(&mut waits);
         hotspot.wait(&mut waits);
         session.wait(&mut waits);

@@ -9,9 +9,11 @@ mod dongle;
 #[allow(dead_code)]
 #[path = "../../carplay/src/linux.rs"]
 mod linux;
-mod modules;
+#[path = "../../carplay/src/drivers.rs"]
+mod drivers;
 #[path = "../../carplay/src/pose.rs"]
 mod pose;
+#[path = "../../carplay/src/set_up.rs"]
 mod set_up;
 #[path = "../../carplay/src/usb.rs"]
 mod usb;
@@ -37,7 +39,7 @@ fn main() {
         port.be_device();
         println!("the role changed while the drivers load");
     });
-    modules::load_modules();
+    drivers::load("/modules");
     println!("the drivers are loaded");
 
     for _ in 0..seconds {

@@ -3,6 +3,7 @@
 
 #[path = "../../carplay/src/apple_chip.rs"]
 mod apple_chip;
+#[path = "../../carplay/src/set_up.rs"]
 mod set_up;
 mod watchdog;
 

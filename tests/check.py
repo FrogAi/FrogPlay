@@ -1,5 +1,6 @@
 # The whole check, before anything of ours goes on the dongle. It builds everything and runs every test of the project,
-# from the project's folder, in WSL as root: DONGLE_FIRMWARE=<Ottocast's files> python3 -B -m tests.check <build folder>
+# from the project's folder, in WSL as root:
+#   DONGLE_FIRMWARE=<Ottocast's files> LEXUS_RECORDING=<the car's starts> python3 -B -m tests.check <build folder>
 # Behind that go the groups to run, such as "test" when the dongle isn't there, and with none it runs them all
 #
 # The dongle's and the iPhone's tests also need DONGLE_SETTINGS, as tests/linux/dongle_swap.py says, and the iPhone's
@@ -12,9 +13,13 @@
 #   qemu-arm-static   usr/bin/qemu-arm-static out of Ubuntu's qemu-user-static, with apt-get download and dpkg -x
 #   root              unsquashfs -d root <unpacked>/factory/rootfs.fex
 #
+# LEXUS_RECORDING holds start-1.txt to start-3.txt, the logs of Ottocast's software plugged into the Lexus, and
+# info.plist, the car's answer to /info
+#
 # It needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, curl 8.5.0, dtc 1.7.0, ffmpeg
-# 6.1.1, flex 2.6.4, gdb-multiarch 15.1, kmod 31, mkimage 2025.10, OpenSSL 3.0.13, patch 2.7.6, Python 3.12.3 with its
-# own library only, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and Zig 0.17.1
+# 6.1.1, flex 2.6.4, gdb-multiarch 15.1, iproute2 6.1.0, kmod 31, mkimage 2025.10, OpenSSL 3.0.13, patch 2.7.6, Python
+# 3.12.3 with cryptography 41.0.7, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and Zig
+# 0.17.1
 import hashlib
 import os
 import shutil
@@ -24,7 +29,9 @@ import unittest
 
 from pathlib import Path
 
+from tools import pack
 from tools.launcher import build
+from tools.recovery import flash
 
 # What the tests that begin with each word need, in the order they run
 GROUPS = {
@@ -32,15 +39,13 @@ GROUPS = {
     "dongle": "the dongle",
     "iphone": "the iPhone",
 }
-# What each copy's Linux gets in the flash, from docs/design.md
-LINUX_SLOT = 0x220000
 QEMU = "11.2.0"
 ZIG = "0.17.1"
 
 
-def build_linux(folder, *options):
+def build_linux(folder, first_program, *options):
     folder.mkdir(exist_ok=True, parents=True)
-    subprocess.run(["linux/build.sh", folder, *options], check=True)
+    subprocess.run(["linux/build.sh", folder, first_program, *options], check=True)
 
     return folder / "linux.bin"
 
@@ -60,19 +65,23 @@ def check(folder, groups):
         shutil.rmtree(cargo)
     passed.unlink(missing_ok=True)
 
-    linux = build_linux(folder / "linux")
-    swap_linux = build_linux(folder / "swap", "tests/linux/swap.options")
+    os.environ["CARGO_TARGET_DIR"] = str(cargo)
+    first_program = build.for_dongle(Path("carplay").resolve(), "init")
+    linux = build_linux(folder / "linux", first_program)
+    swap_linux = build_linux(folder / "swap", first_program, "tests/linux/swap.options")
     subprocess.run(["radio/build.sh", folder], check=True)
 
-    size = linux.stat().st_size
-    print(f"Linux is {size:,} bytes, and its place in the flash holds {LINUX_SLOT:,}")
-    if size > LINUX_SLOT:
-        sys.exit("Linux doesn't fit its place in the flash")
+    radio = folder / "radio"
+    packed = pack.pack(pack.software(linux, radio, build.for_dongle(Path("carplay").resolve(), "carplay")))
+    for part, size in [("files-a", len(packed)), ("linux-a", linux.stat().st_size)]:
+        _, room = flash.LAYOUT[part]
+        print(f"{part} is {size:,} bytes, and its place in the flash holds {room:,}")
+        if size > room:
+            sys.exit(f"{part} doesn't fit its place in the flash")
 
     os.environ |= {
-        "CARGO_TARGET_DIR": str(cargo),
         "DONGLE_LINUX": str(linux),
-        "DONGLE_RADIO": str(folder / "radio"),
+        "DONGLE_RADIO": str(radio),
         "DONGLE_SWAP_LINUX": str(swap_linux),
     }
 
