@@ -250,7 +250,7 @@ class DriveTest(Drive):
         self.assertGreater(end["packets"] * SAMPLES / 2 / RATE, 3.4)
 
     def test_siri_five_times(self):
-        make_speech(self.folder, 24000, 0.6)
+        make_speech(self.folder, 24000, 0.7)
 
         self.drive("0", "1.4 picture\n6 leave\n", speech="speechRecognition 0.3 1.3 2.3 3.3 4.3")
 
