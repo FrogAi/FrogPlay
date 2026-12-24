@@ -122,7 +122,7 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 | Until the hotspot is open | Seconds | From |
 | :- | -: | :- |
 | Ottocast's two startup stages | 0.35 | guess |
-| The small loader reads Linux | 0.2 | counted, 1.9 MB at 80 Mbit/s with its checksum |
+| The small loader reads Linux | 0.4 | measured, 1.9 MB with its checksum. The flash alone would take half of that at 80 Mbit/s |
 | Linux unpacks itself | 0.6 to 0.9 | estimated |
 | Linux until the first program | 0.3 | measured |
 | Drivers, random numbers, the hotspot | 1.4 | measured, with the drivers inside Linux |
