@@ -102,9 +102,6 @@ fn main() {
     let mut session = Session::new(sign_in, certificate.clone());
     drivers.join().unwrap();
     let mut bluetooth = Bluetooth::new(storage.get("iphone").map(|key| key.try_into().unwrap()));
-    // Linux has it backwards
-    let [a, b, c, d, e, f] = bluetooth.address();
-    let address = [f, e, d, c, b, a].map(|byte| format!("{byte:02X}")).join(":");
     let mut turn = stand_in.map(|name| {
         let file = File::options().read(true).write(true).custom_flags(linux::NONBLOCK).open(name).unwrap();
         Turn::new(file, &id, false)
@@ -121,6 +118,10 @@ fn main() {
         hotspot.work();
         let describe = || {
             let (car, claims) = turn.as_ref()?.car()?;
+            // Linux has it backwards
+            let [a, b, c, d, e, f] = bluetooth.address();
+            let address = [f, e, d, c, b, a].map(|byte| format!("{byte:02X}")).join(":");
+
             Some(plist::write(&description::tell(car, claims, hotspot.device()?, &address, &id)))
         };
         if session.work(|data| chip.sign(&sign_in::hashed(data, old)), describe) {
