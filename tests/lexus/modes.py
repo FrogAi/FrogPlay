@@ -29,7 +29,8 @@ class Modes:
     def __init__(self, info, report):
         resources = info["modes"]["resources"]
 
-        # Until the car gives the screen or asks for CarPlay's picture, the phone may not have it: catplay's issue 76
+        # Until the car has asked for the screen and has its answer, the phone may not say that it has it: catplay's
+        # issue 76. Later it may take it back at any time, since the car's claim lets it. A real iPhone did after 0.3 s
         self.keeps_screen = True
         self.speaks = False
 
@@ -77,6 +78,7 @@ class Modes:
             self.report(f"The phone answered changeModes with {answer}")
             return
         self.hear(answer["params"])
+        self.keeps_screen = False
 
         for resource in asked:
             number = resource["resourceID"]

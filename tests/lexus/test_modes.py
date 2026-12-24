@@ -64,8 +64,14 @@ class Modes(unittest.TestCase):
     def test_phone_keeps_to_the_old_state(self):
         self.modes.give(modes.SCREEN)
         self.hear(1, 2)
-        self.settle(self.modes.take(modes.SCREEN, modes.TAKE), 2, 2)
         self.assertEqual(self.mistakes, [])
 
+        self.modes.take(modes.SCREEN, modes.TAKE)
         self.hear(1, 2)
         self.assertEqual(self.mistakes, ["The phone says that it has the screen, which the car hasn't given"])
+
+    def test_phone_takes_the_screen_back(self):
+        self.settle(self.modes.take(modes.SCREEN, modes.TAKE), 2, 2)
+        self.hear(1, 2)
+
+        self.assertEqual((self.modes.owners, self.mistakes), ({1: 1, 2: 2}, []))
