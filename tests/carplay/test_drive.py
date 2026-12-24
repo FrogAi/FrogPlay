@@ -260,9 +260,10 @@ class DriveTest(Drive):
             check_microphone(self, self.folder / f"heard-{number}", 24000, 0.3)
 
     def test_the_car_takes_its_screen_back(self):
-        self.drive("0", "1.4 picture\n1.8 take screen\n2.2 picture\n3.8 leave\n")
+        log = self.drive("0", "1.4 picture\n1.8 take screen\n2.2 picture\n3.8 leave\n")
 
         self.check_films((10, 40), (60, 60))
+        self.assertIn("the next one begins with the chip's proof: false", log)
 
     def test_the_car_takes_its_screen_back_ten_times(self):
         turns = "".join(f"{1.4 + turn} picture\n{1.8 + turn} take screen\n" for turn in range(10))
@@ -272,10 +273,17 @@ class DriveTest(Drive):
         self.check_films(*[(10, 40)] * 10, (60, 60))
 
     def test_the_car_wants_its_chips_proof(self):
-        log = self.drive("0", "1.4 picture\n3 leave\n", "--wants-proof")
+        log = self.drive("0", "1.4 picture\n3 leave\n", "--wants-proof", "at-once")
 
         self.assertIn("the car wants its chip's proof first", log)
+        self.assertIn("the next one begins with the chip's proof: true", log)
         self.check_films((60, 60))
+
+    def test_the_car_wants_its_chips_proof_later(self):
+        log = self.drive("0", "3 leave\n", "--wants-proof", "later")
+
+        self.assertIn("the car refuses CarPlay", log)
+        self.assertIn("the next one begins with the chip's proof: true", log)
 
     def test_the_icon_is_pressed_before_the_iphone_comes(self):
         self.drive("2", "1.6 picture\n3.8 leave\n")

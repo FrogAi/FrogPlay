@@ -35,13 +35,14 @@ pub struct Turn {
 }
 
 impl Turn {
-    pub fn new(cable: File, id: &str) -> Self {
+    /// `with_proof` is the way in that it begins with
+    pub fn new(cable: File, id: &str, with_proof: bool) -> Self {
         let mut accessory = Link::iphone(Instant::now());
         accessory.send(&car::first());
 
         Self {
             is_heard: false,
-            with_proof: false,
+            with_proof,
 
             accessory,
             cable,
@@ -57,6 +58,11 @@ impl Turn {
     /// What the car says about itself, once it has, and what it has a hold on now
     pub fn car(&self) -> Option<(&Value, &[Value])> {
         self.session.as_ref()?.car()
+    }
+
+    /// Whether the next turn begins with the chip's proof. When this one's CarPlay never began, it takes the other way
+    pub fn next_with_proof(&self) -> bool {
+        self.with_proof != self.session.as_ref().is_some_and(|session| !session.has_begun())
     }
 
     /// What the iPhone has to know before anything can go on between the car and it

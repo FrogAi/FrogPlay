@@ -107,12 +107,13 @@ fn main() {
     let address = [f, e, d, c, b, a].map(|byte| format!("{byte:02X}")).join(":");
     let mut turn = stand_in.map(|name| {
         let file = File::options().read(true).write(true).custom_flags(linux::NONBLOCK).open(name).unwrap();
-        Turn::new(file, &id)
+        Turn::new(file, &id, false)
     });
     let mut watchdog = File::options().write(true).open("/dev/watchdog").unwrap();
     let mut feed = Instant::now();
     // The cable has its iPhone already
     let mut ready = false;
+    let mut with_proof = false;
     // What the iPhone gets once the hotspot is open
     let mut wanted = Vec::new();
 
@@ -127,12 +128,13 @@ fn main() {
         }
 
         if turn.is_none() && let Some((cable, _)) = turns.as_ref().and_then(linux::accepted) {
-            turn = Some(Turn::new(cable, &id));
+            turn = Some(Turn::new(cable, &id, with_proof));
             // One that came without a car is none that this car has heard of
             session.end();
         }
         if let Some(current) = &mut turn && let Err(error) = current.work(&mut session) {
             println!("{}: {error}", states::TURN_ENDS);
+            with_proof = current.next_with_proof();
             turn = None;
             session.end();
             bluetooth.end();

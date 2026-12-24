@@ -20,7 +20,8 @@ def main():
                         help="ask for CarPlay there before looking for the phone's service")
     parser.add_argument("--first-sound", choices=["late", "refused"], help="what becomes of the first stream for sound")
     parser.add_argument("--script", help="what it does by hand, as hands.py describes it")
-    parser.add_argument("--wants-proof", action="store_true", help="refuse a phone that skips the chip's proof")
+    parser.add_argument("--wants-proof", choices=["at-once", "later"],
+                        help="when to refuse a phone that skips the chip's proof")
     parser.add_argument("--window", action="store_true", help="show the picture")
     arguments = parser.parse_args()
 

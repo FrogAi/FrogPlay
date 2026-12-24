@@ -146,6 +146,11 @@ impl Session {
         Some((self.description.as_ref()?, &self.modes.claims))
     }
 
+    /// Whether the car has taken all that CarPlay begins with
+    pub fn has_begun(&self) -> bool {
+        self.feedback.is_some()
+    }
+
     /// Whether the car takes us for its iPhone
     pub fn is_open(&self) -> bool {
         self.events.is_some()

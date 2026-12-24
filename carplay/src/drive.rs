@@ -437,7 +437,7 @@ fn a_drive() {
         car.set_nonblocking(true).unwrap();
         cable = OwnedFd::from(car).into();
     }
-    let mut turn = Turn::new(cable, ID);
+    let mut turn = Turn::new(cable, ID, false);
     let mut visits = None;
 
     loop {
@@ -447,6 +447,7 @@ fn a_drive() {
         });
         if let Err(error) = turn.work(&mut session) {
             println!("the car's turn ends: {error}");
+            println!("the next one begins with the chip's proof: {}", turn.next_with_proof());
             break;
         }
         for message in session.messages() {
@@ -486,5 +487,8 @@ fn a_drive() {
     }
 
     drop(session);
-    visits.expect("the car never told about itself").join().unwrap();
+    // No iPhone came to a car that refused before it told about itself
+    if let Some(visits) = visits {
+        visits.join().unwrap();
+    }
 }

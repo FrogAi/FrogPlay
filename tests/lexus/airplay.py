@@ -21,6 +21,12 @@ COMMANDS = {
     "disableBluetooth", "duckAudio", "hidSetInputMode", "modesChanged", "performHapticFeedback", "requestUI",
     "suggestUI", "unduckAudio"}
 
+# What a car that wants the chip's proof doesn't answer without it: the phone's first request, or the one behind that
+REFUSES = {
+    "at-once": "SETUP",
+    "later": "GET",
+}
+
 ENDS_AFTER = 0.05  # Seconds a stream goes on after its TEARDOWN, so what was on its way still counts. Chosen
 HANGS_UP_AFTER = 30  # Seconds without a request. A guess, from three other cars in catplay's issues 64, 75 and 78
 
@@ -276,6 +282,7 @@ class Session:
 
         try:
             with contextlib.closing(writer), HUNG_UP:
+                skips_proof = False
                 while True:
                     async with asyncio.timeout(HANGS_UP_AFTER):
                         first, headers, body = await web.read(reader)
@@ -284,9 +291,12 @@ class Session:
 
                     if version != "RTSP/1.0":
                         raise ValueError(f"The phone asks for {method} {path} by {version}")
+                    if method == "SETUP" and "et" in body:
+                        skips_proof = body["et"] == 1
                     # As catplay's issues have it from cars that want to pair or to sign. That it hangs up then is
                     # chosen
-                    if self.car.wants_proof and method == "SETUP" and body.get("et") == 1:
+                    if skips_proof and method == REFUSES.get(self.car.wants_proof):
+                        self.car.unfinished = False
                         await asyncio.sleep(REFUSES_AFTER)
                         self.car.kept.note("car", "refused")
                         web.write(writer, "RTSP/1.0 403 Forbidden", {"CSeq": headers["cseq"]})

@@ -16,10 +16,9 @@ SONG_AFTER = 0.02
 
 class Car:
     def __init__(self, end, interface, info, folder, at_once=False, chip_kind="older", early=None,
-                 first_sound=None, script=(), wants_proof=False, window=False):
+                 first_sound=None, script=(), wants_proof=None, window=False):
         self.at_once = at_once
-        self.unfinished = True  # Until the phone has ended a session by itself, or the car leaves
-        self.wants_proof = wants_proof
+        self.unfinished = True  # Until the phone has ended a session by itself, or the car leaves or refuses it
         self.window = window
 
         self.address = None
@@ -32,6 +31,7 @@ class Car:
         self.mistakes = []
         self.screens = []
         self.script = script
+        self.wants_proof = wants_proof
 
         self.chip = chip.Chip(chip_kind)
         self.kept = kept.Kept(folder)
