@@ -16,10 +16,10 @@
 # LEXUS_RECORDING holds start-1.txt to start-3.txt, the logs of Ottocast's software plugged into the Lexus, and
 # info.plist, the car's answer to /info
 #
-# It needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, curl 8.5.0, dtc 1.7.0, ffmpeg
-# 6.1.1, flex 2.6.4, gdb-multiarch 15.1, iproute2 6.1.0, kmod 31, mkimage 2025.10, OpenSSL 3.0.13, patch 2.7.6, Python
-# 3.12.3 with cryptography 41.0.7, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and Zig
-# 0.17.1
+# It needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, cmake 3.28.3, curl 8.5.0, dtc
+# 1.7.0, ffmpeg 6.1.1, flex 2.6.4, gdb-multiarch 15.1, iproute2 6.1.0, kmod 31, mkimage 2025.10, OpenSSL 3.0.13, patch
+# 2.7.6, Python 3.12.3 with cryptography 41.0.7, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1,
+# and Zig 0.17.1
 import hashlib
 import os
 import shutil

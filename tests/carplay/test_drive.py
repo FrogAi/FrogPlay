@@ -32,15 +32,8 @@ BURST = 18
 SAMPLES = 2 * 352
 
 
-class DriveTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.program = carplay.drives()
-
-    def setUp(self):
-        self.addCleanup(phone.own_network())
-        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        make_film(self.folder / "film.h264", 1, "320x120")
+class Drive(unittest.TestCase):
+    # What there is to check in `folder`, and in the `lines` of the car's log, once a drive is over
 
     def check_delay(self, end, seconds):
         # Whoever talks for so many seconds is heard a quarter of a second later, when the car's sound ends at the end.
@@ -70,6 +63,31 @@ class DriveTest(unittest.TestCase):
 
         return ends
 
+    def ends(self, kind):
+        return [number for number, line in enumerate(self.lines) if line["what"] == f"{kind} ended"]
+
+    def gives_sound(self, owner):
+        # Each time that the iPhone said that it's the owner's
+        return [line["time"] for line in self.lines
+                if line["what"] == "POST /command" and line["body"]["type"] == "modesChanged"
+                and line["body"]["params"]["resources"][1]["entity"] == owner]
+
+    def opens_sound(self):
+        # Each time that the car had opened its main one
+        return [line["time"] for line in self.lines
+                if line["what"] == "answer to SETUP /" and line["body"]["streams"][0]["type"] == 100]
+
+
+class DriveTest(Drive):
+    @classmethod
+    def setUpClass(cls):
+        cls.program = carplay.drives()
+
+    def setUp(self):
+        self.addCleanup(phone.own_network())
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        make_film(self.folder / "film.h264", 1, "320x120")
+
     def drive(self, iphone, script, *options, song="", speech=""):
         (self.folder / "script").write_text(script)
 
@@ -94,15 +112,6 @@ class DriveTest(unittest.TestCase):
 
         return log
 
-    def ends(self, kind):
-        return [number for number, line in enumerate(self.lines) if line["what"] == f"{kind} ended"]
-
-    def gives_sound(self, owner):
-        # Each time that the iPhone said that it's the owner's
-        return [line["time"] for line in self.lines
-                if line["what"] == "POST /command" and line["body"]["type"] == "modesChanged"
-                and line["body"]["params"]["resources"][1]["entity"] == owner]
-
     def iphone(self, visit=0):
         # What the iPhone heard: the car's description, its commands, and its messages by their numbers
         heard = plistlib.loads((self.folder / f"iphone-{visit}").read_bytes())
@@ -111,11 +120,6 @@ class DriveTest(unittest.TestCase):
         }
 
         return heard["info"], heard["commands"], messages
-
-    def opens_sound(self):
-        # Each time that the car had opened its main one
-        return [line["time"] for line in self.lines
-                if line["what"] == "answer to SETUP /" and line["body"]["streams"][0]["type"] == 100]
 
     def test_a_call(self):
         make_speech(self.folder, 48000)
@@ -411,12 +415,13 @@ def check_talk(test, path, least):
 
 def make_film(path, seconds, size):
     # As an iPhone sends it: 60 pictures a second, each in one unit, and only the first is a whole one. With the noise
-    # it has 8 Mbit/s, near the 10 that the car's part has to carry
+    # it has 9 Mbit/s, near the 10 that the car's part has to carry. Without a small buffer (chosen) it would begin
+    # with 80, and how high an iPhone's goes isn't known
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-        f"testsrc=duration={seconds}:rate=60:size={size},noise=alls=50:allf=t", "-b:v", "8M", "-c:v", "libx264", "-bf",
-        "0", "-g", "100000", "-pix_fmt", "yuv420p", "-x264-params", "slices=1:sei=0:scenecut=0", "-bsf:v",
-        "filter_units=remove_types=6", path], check=True)
+        f"testsrc=duration={seconds}:rate=60:size={size},noise=alls=50:allf=t", "-b:v", "10M", "-maxrate", "10M",
+        "-bufsize", "1M", "-c:v", "libx264", "-bf", "0", "-g", "100000", "-pix_fmt", "yuv420p", "-x264-params",
+        "slices=1:sei=0:scenecut=0", "-bsf:v", "filter_units=remove_types=6", path], check=True)
 
 
 def make_song(path, seconds):

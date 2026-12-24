@@ -1,11 +1,12 @@
 # Has the iPhone show its CarPlay on the pretend Lexus of tests/lexus for ten minutes, with a finger that moves on its
-# touchpad, and looks at whether the pictures all came, and in time. It needs what iphone_joins.py does, with an iPhone
-# that has paired already, and in DONGLE_DRIVE a folder that isn't there yet, outside the repository, where all of it is
-# kept. DONGLE_MOVES can name other moves, from below: a press does whatever the screen has there. The first film shows
-# where the car's icon is, and then a second run with the moves that lead to it and a press shows whether that reaches
-# the dongle
+# touchpad, and looks at whether the pictures all came, and in time, and whether any sound had a gap. Someone has to
+# play a song on the iPhone meanwhile. It needs what iphone_joins.py does, with an iPhone that has paired already, and
+# in DONGLE_DRIVE a folder that isn't there yet, outside the repository, where all of it is kept. DONGLE_MOVES can name
+# other moves, from below: a press does whatever the screen has there. The first film shows where the car's icon is, and
+# then a second run with the moves that lead to it and a press shows whether that reaches the dongle
 import json
 import os
+import re
 import subprocess
 import unittest
 
@@ -22,6 +23,8 @@ LEAVES = 660
 SECONDS = 700
 # The longest a picture may take (chosen)
 LATE = 0.5
+# Packets of a song, which have 1,024 samples each. It has to play for half the film (chosen)
+SONG = FILM / 2 * 48000 / 1024
 
 # When the hand begins, with the car's screen given to CarPlay before that
 BEGINS = 2
@@ -71,6 +74,18 @@ class IphonePictureTest(unittest.TestCase):
         self.assertGreaterEqual(end["time"] - begin, FILM)
         self.assertLess(end["late"], LATE)
         self.assertEqual(damage(self.folder / "picture-1.h264"), [])
+
+    def test_sounds_have_no_gap(self):
+        # From the iPhone to the dongle, where each runs dry once when it ends, and from there to the car
+        said = re.findall(
+            r"a sound ends: (\d+) packets came, \d+ .* again, (\d+) never came, (\d+) were broken. It ran dry (\d+)",
+            self.log)
+        sounds = [[int(number) for number in sound] for sound in said]
+        ends = [line for line in self.lines if line["what"] == "sound ended"]
+
+        self.assertGreater(max(came for came, *_ in sounds), SONG)
+        self.assertEqual([sound for sound in sounds if sound[1:3] != [0, 0] or sound[3] > 1], [])
+        self.assertEqual([(end["lost"], end["over"], end["ran_dry"]) for end in ends], [(0, 0, 0)] * len(ends))
 
     def test_the_car_finds_no_mistake(self):
         self.assertEqual(self.car.returncode, 0, self.car.stderr)

@@ -2,6 +2,7 @@
 //! argument says. The second one may be `car`, with the pretend Lexus on the PC as the car. It ends in USB recovery,
 //! with what both printed in Linux's kept log. With `recovery` as the second one, only `carplay` itself can lead there.
 
+mod busy;
 #[allow(dead_code)]
 #[path = "../../carplay/src/clock_chip.rs"]
 mod clock_chip;
@@ -44,10 +45,12 @@ fn main() {
     // From here on `carplay` feeds it, and only one program can have it open. Linux keeps it running in between
     drop(watchdog);
     let mut carplay = carplay.spawn().unwrap();
+    let start = busy::up_and_idle();
 
     thread::sleep(Duration::from_secs(seconds));
     assert!(carplay.try_wait().unwrap().is_none(), "carplay ended");
     carplay.kill().unwrap();
     println!("carplay ran for {seconds} seconds");
+    busy::say_since(start);
     hang();
 }

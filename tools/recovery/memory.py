@@ -70,6 +70,11 @@ def in_order(kept):
     return log[start:] + log[:start]
 
 
+def is_recovery(maker):
+    # The tests' own USB device has the same numbers, but it's a fast one (480), and recovery isn't
+    return maker.read_text().strip() == VENDOR and maker.with_name("speed").read_text().strip() == "12"
+
+
 def prepared(linux, programs, arguments, place=PROGRAMS):
     zimage, description = split(linux)
 
@@ -138,7 +143,7 @@ def start(linux, programs=None, arguments=""):
 def wait_until_recovery(wanted, limit=LIMIT):
     end = time.monotonic() + limit
     # Asking xfel instead could hang it, when the dongle leaves in the middle of its answer
-    while any(file.read_text().strip() == VENDOR for file in Path("/sys/bus/usb/devices").glob("*/idVendor")) != wanted:
+    while any(map(is_recovery, Path("/sys/bus/usb/devices").glob("*/idVendor"))) != wanted:
         if time.monotonic() > end:
             raise TimeoutError(f"Waited {limit} s for the dongle's USB recovery to be {wanted}")
         time.sleep(0.5)

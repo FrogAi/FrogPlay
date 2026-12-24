@@ -15,8 +15,8 @@ def log(linux, source, arguments, files={}):
 
 
 def start(linux, source, arguments, files={}, seconds=0, beside=None, there={}):
-    # As the emulator's functions for a log take it. `beside` runs on the PC while the program does. The program's own
-    # USB device looks like recovery, so that has to go first. `there` goes into memory by its address, and is read back
+    # As the emulator's functions for a log take it. `beside` runs on the PC while the program does. `there` goes into
+    # memory by its address, and is read back
     chip = Path(shutil.which("xfel")).parent / "chips/v831.c"
 
     memory.set_up(chip)
@@ -28,7 +28,6 @@ def start(linux, source, arguments, files={}, seconds=0, beside=None, there={}):
     limit = memory.LIMIT + seconds
     if beside:
         beside()
-        memory.wait_until_recovery(False, limit)
     memory.wait_until_recovery(True, limit)
 
     memory.set_up(chip)
