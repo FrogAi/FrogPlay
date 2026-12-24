@@ -18,6 +18,8 @@ mod line;
 mod linux;
 #[path = "../src/names.rs"]
 mod names;
+#[path = "../src/opus.rs"]
+mod opus;
 #[path = "../src/pairing.rs"]
 mod pairing;
 #[path = "../src/password.rs"]
@@ -50,7 +52,7 @@ use iap2::Link;
 use screen::Screen;
 use secrecy::{Cipher, KEY, Pieces};
 use sign_in::{Iphone, SignIn, Steps};
-use sound::Sound;
+use sound::{Format, Sound};
 
 // The messages in `data`, given to a link in pieces of `size`, unless something in it ends the link
 fn messages(data: &[u8], size: usize) -> Option<Vec<(u16, Vec<u8>)>> {
@@ -108,20 +110,23 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 
-    // Music from an iPhone that has the key, and what comes again when it's asked for, from anyone
-    let mut sound = Sound::new(&[1; KEY], 1, Ipv4Addr::LOCALHOST.into(), 9, Duration::ZERO);
-    let mut cipher = Cipher::new(secrecy::stream_key(&[1; KEY], 1), [0; 8]);
-    let iphone = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    for (number, part) in data.chunks(400).cycle().take(22).enumerate() {
-        let mut part = part.to_vec();
-        cipher.seal(&[0; 8], &mut part);
-        let packet = [&[0, 0, 0, number as u8], [0; 8].as_slice(), &part, &(number as u64).to_le_bytes()].concat();
-        for (port, packet) in sound.ports().into_iter().zip([packet.as_slice(), &[&[0x80, 0xd6], data].concat()]) {
-            iphone.send_to(packet, (Ipv4Addr::LOCALHOST, port)).unwrap();
+    // Music and speech from an iPhone that has the key, and what comes again when it's asked for, from anyone
+    for music in [Some(9), None] {
+        let mut sound = Sound::new(&[1; KEY], 1, Ipv4Addr::LOCALHOST.into(), music, Duration::ZERO);
+        let mut cipher = Cipher::new(secrecy::stream_key(&[1; KEY], 1), [0; 8]);
+        let iphone = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        for (number, part) in data.chunks(400).cycle().take(22).enumerate() {
+            let mut part = part.to_vec();
+            cipher.seal(&[0; 8], &mut part);
+            let packet = [&[0, 0, 0, number as u8], [0; 8].as_slice(), &part, &(number as u64).to_le_bytes()].concat();
+            let packets = [packet.as_slice(), &[&[0x80, 0xd6], data].concat()];
+            for (port, packet) in sound.ports().into_iter().zip(packets) {
+                iphone.send_to(packet, (Ipv4Addr::LOCALHOST, port)).unwrap();
+            }
+            sound.work();
         }
-        sound.work();
+        while sound.take(1024, Format::MUSIC).is_some() {}
     }
-    while sound.take(1024).is_some() {}
 
     let mut sign_in = SignIn::new("", &[1; KEY], Iphone::new(&[2; KEY + 1]));
     let mut steps = Steps::new(true);

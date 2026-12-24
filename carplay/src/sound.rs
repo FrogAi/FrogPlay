@@ -1,5 +1,5 @@
-//! The iPhone's music: packets of AAC that come in bursts, encrypted, and wait as they are until their turn. One that
-//! got lost is asked for again.
+//! A sound of the iPhone's: packets that come encrypted, and wait as they are until their turn. Music is AAC and comes
+//! in bursts, and what got lost of it is asked for again. All else is Opus.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -12,13 +12,13 @@ use symphonia_core::packet::PacketRef;
 use symphonia_core::units::{self, Timestamp};
 
 use crate::linux::{self, Waits};
+use crate::opus::Opus;
 use crate::secrecy::{self, Cipher};
 
-pub const CHANNELS: usize = 2;
-pub const RATE: usize = 48_000;
-// How the decoder hears of that: AAC-LC, the fourth rate of its list, and two channels (ISO 14496-3, 1.6.2.1)
+// How AAC's decoder hears of the music's format: AAC-LC, the fourth rate of its list, and two channels (ISO 14496-3,
+// 1.6.2.1)
 const SETTINGS: [u8; 2] = [0x11, 0x90];
-// How many samples of each channel are in a packet
+// How many samples of each channel are in one of its packets
 const SAMPLES: usize = 1024;
 
 // In front of a packet's sound, with its number behind the kind. What the encryption vouches for begins at the time
@@ -37,12 +37,31 @@ const AGAIN_PAUSE: Duration = Duration::from_millis(100);
 /// How long after its first packet music begins, which is how late any other may come, however far apart the iPhone's
 /// bursts are. A skip is heard 0.14 s after that (chosen, until the dongle has measured the iPhone)
 pub const HOLD: Duration = Duration::from_millis(300);
+/// The same for all else, which has no bursts. With 80 ms, mhi2 had 6 to 33 gaps in each spoken direction
+pub const HOLD_SPEECH: Duration = Duration::from_millis(150);
 // The most packets that wait, about four seconds (chosen). There are more only when nobody takes them
 const MOST: usize = 190;
 
+/// What unpacked sound has
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Format {
+    pub channels: usize,
+    /// How many samples each has in a second
+    pub rate: usize,
+}
+
+impl Format {
+    pub const MUSIC: Self = Self { channels: 2, rate: 48_000 };
+}
+
+enum Decoder {
+    Aac(Box<AacDecoder>),
+    Opus(Opus),
+}
+
 pub struct Sound {
     // For the log: how many packets were asked for again, couldn't be unpacked, came, and never came, how often none
-    // was left, and how many waited at the least
+    // was left, which is once at the end of a sound that's played out, and how many waited at the least
     asked: usize,
     broken: usize,
     came: usize,
@@ -56,12 +75,14 @@ pub struct Sound {
     // Since when something waits, without any of it having been heard
     since: Option<Instant>,
 
-    aac: AacDecoder,
     cipher: Cipher,
     control: UdpSocket,
     data: UdpSocket,
-    // Where it hears what's missing
-    iphone: SocketAddr,
+    // From when it begins
+    decoder: Option<Decoder>,
+    iphone: IpAddr,
+    // Where the iPhone hears what's missing of its music
+    music: Option<SocketAddr>,
 
     // By their numbers, which go on where the packets' own begin again
     held: BTreeMap<i64, Vec<u8>>,
@@ -74,16 +95,14 @@ pub struct Sound {
 }
 
 impl Sound {
-    /// `number` is the iPhone's name for the stream, at `port` it hears what's missing, and it begins `hold` after the
-    /// first packet
-    pub fn new(secret: &[u8], number: i64, iphone: IpAddr, port: u16, hold: Duration) -> Self {
+    /// `number` is the iPhone's name for the stream, and it begins `hold` after the first packet. `music` is for that
+    /// alone: the port where the iPhone hears what's missing
+    pub fn new(secret: &[u8], number: i64, iphone: IpAddr, music: Option<u16>, hold: Duration) -> Self {
         let [control, data] = [(); 2].map(|()| {
             let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
             socket.set_nonblocking(true).unwrap();
             socket
         });
-        let mut settings = AudioCodecParameters::new();
-        settings.for_codec(CODEC_ID_AAC).with_extra_data(SETTINGS.into());
 
         Self {
             asked: 0,
@@ -97,11 +116,12 @@ impl Sound {
             hold,
             since: None,
 
-            aac: AacDecoder::try_new(&settings, &AudioDecoderOptions::default()).unwrap(),
             cipher: Cipher::new(secrecy::stream_key(secret, number), [0; COUNT]),
             control,
             data,
-            iphone: (iphone, port).into(),
+            decoder: None,
+            iphone,
+            music: music.map(|port| (iphone, port).into()),
 
             held: BTreeMap::new(),
             latest: None,
@@ -123,13 +143,19 @@ impl Sound {
         self.samples.clear();
     }
 
+    /// Whether nothing waits any more
+    pub fn is_over(&self) -> bool {
+        self.held.is_empty() && self.samples.is_empty()
+    }
+
     /// Where the iPhone sends it, and where it sends what was missing
     pub fn ports(&self) -> [u16; 2] {
         [&self.data, &self.control].map(|socket| socket.local_addr().unwrap().port())
     }
 
-    /// The next `count` samples of each channel, once it has begun. What's missing is silent
-    pub fn take(&mut self, count: usize) -> Option<Vec<i16>> {
+    /// The next `count` samples of each channel, once it has begun. The `format` stays the same until it's flushed, and
+    /// for music it's always [`Format::MUSIC`]
+    pub fn take(&mut self, count: usize, format: Format) -> Option<Vec<i16>> {
         if self.turn.is_none() {
             let (first, _) = self.held.first_key_value()?;
             if self.since?.elapsed() < self.hold {
@@ -137,13 +163,17 @@ impl Sound {
             }
 
             self.turn = Some(*first);
-            self.aac.reset();
+            if self.music.is_some() {
+                self.decoder = Some(Decoder::Aac(Box::new(aac())));
+            } else {
+                self.decoder = Some(Decoder::Opus(Opus::new(format.channels, format.rate)));
+            }
         }
 
-        while self.samples.len() < count * CHANNELS && self.unpack() {}
-        let there = self.samples.len().min(count * CHANNELS);
-        let mut samples: Vec<_> = self.samples.drain(..there).collect();
-        samples.resize(count * CHANNELS, 0);
+        let count = count * format.channels;
+        while self.samples.len() < count && self.unpack() {}
+        let mut samples: Vec<_> = self.samples.drain(..self.samples.len().min(count)).collect();
+        samples.resize(count, 0);
 
         Some(samples)
     }
@@ -158,13 +188,13 @@ impl Sound {
 
     pub fn work(&mut self) {
         while let Some((mut packet, from)) = linux::received(&self.control) {
-            if from.ip() == self.iphone.ip() && packet.starts_with(&HERE)
+            if from.ip() == self.iphone && packet.starts_with(&HERE)
                 && let Some(packet) = packet.get_mut(AGAIN.len()..) {
                 self.receive(packet);
             }
         }
         while let Some((mut packet, from)) = linux::received(&self.data) {
-            if from.ip() == self.iphone.ip() {
+            if from.ip() == self.iphone {
                 self.receive(&mut packet);
             }
         }
@@ -176,12 +206,16 @@ impl Sound {
 
     // Says whether something was missing
     fn ask_again(&mut self) -> bool {
+        let Some(iphone) = self.music else {
+            return false;
+        };
+
         let mut is_missing = false;
         let mut next = self.turn;
         for &number in self.held.keys() {
             if let Some(next) = next && next < number {
                 let [first, count] = [next, number - next].map(|number| (number as u16).to_be_bytes());
-                linux::send(&self.control, &[&AGAIN, first.as_slice(), &count].concat(), self.iphone);
+                linux::send(&self.control, &[&AGAIN, first.as_slice(), &count].concat(), iphone);
                 self.asked += (number - next) as usize;
                 is_missing = true;
             }
@@ -221,7 +255,7 @@ impl Sound {
 
     // Goes on by one packet, unless there's none
     fn unpack(&mut self) -> bool {
-        let Some(turn) = self.turn else {
+        let (Some(turn), Some(decoder)) = (self.turn, &mut self.decoder) else {
             return false;
         };
         if self.held.is_empty() {
@@ -233,27 +267,51 @@ impl Sound {
 
         self.least = self.least.min(self.held.len());
         self.turn = Some(turn + 1);
-        let mut samples = [0; SAMPLES * CHANNELS];
-        if let Some(packet) = self.held.remove(&turn) {
-            match self.aac.decode_ref(&PacketRef::new(0, Timestamp::ZERO, units::Duration::ZERO, &packet)) {
-                Ok(sound) => sound.copy_to_slice_interleaved(&mut samples),
-                Err(_) => self.broken += 1,
-            }
-        } else {
+        let packet = self.held.remove(&turn);
+        let mut samples = decoder.unpack(packet.as_deref());
+        if packet.is_none() {
             self.lost += 1;
+        } else if samples.is_none() {
+            self.broken += 1;
+            samples = decoder.unpack(None);
         }
-        self.samples.extend(samples);
+        self.samples.extend(samples.unwrap_or_default());
 
         true
+    }
+}
+
+impl Decoder {
+    // The samples of the next packet, unless it's broken. One that's missing is silent in music, and otherwise what
+    // Opus makes up
+    fn unpack(&mut self, packet: Option<&[u8]>) -> Option<Vec<i16>> {
+        match self {
+            Self::Aac(aac) => {
+                let mut samples = vec![0; SAMPLES * Format::MUSIC.channels];
+                if let Some(packet) = packet {
+                    aac.decode_ref(&PacketRef::new(0, Timestamp::ZERO, units::Duration::ZERO, packet)).ok()?
+                        .copy_to_slice_interleaved(&mut samples);
+                }
+                Some(samples)
+            }
+            Self::Opus(opus) => opus.unpack(packet),
+        }
     }
 }
 
 impl Drop for Sound {
     fn drop(&mut self) {
         println!(
-            "music ends: {} packets came, {} were asked for again, {} never came, {} were broken. It ran dry {} times, \
-             and {} waited at the least", self.came, self.asked, self.lost, self.broken, self.dry, self.least);
+            "a sound ends: {} packets came, {} were asked for again, {} never came, {} were broken. It ran dry {} \
+             times, and {} waited at the least", self.came, self.asked, self.lost, self.broken, self.dry, self.least);
     }
+}
+
+fn aac() -> AacDecoder {
+    let mut settings = AudioCodecParameters::new();
+    settings.for_codec(CODEC_ID_AAC).with_extra_data(SETTINGS.into());
+
+    AacDecoder::try_new(&settings, &AudioDecoderOptions::default()).unwrap()
 }
 
 #[cfg(test)]
@@ -267,8 +325,12 @@ mod tests {
     const SILENCE: [u8; 6] = [0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c];
 
     fn packet(number: u16) -> Vec<u8> {
+        packed(number, &SILENCE)
+    }
+
+    fn packed(number: u16, sound: &[u8]) -> Vec<u8> {
         let mut packet = [&[0x80, 102], number.to_be_bytes().as_slice(), &[0; HEADER - TIME]].concat();
-        let mut sound = SILENCE.to_vec();
+        let mut sound = sound.to_vec();
         Cipher::new(secrecy::stream_key(&[1; KEY], 5), [0; COUNT]).seal(&packet[TIME..], &mut sound);
         packet.extend(sound);
         packet.extend([0; COUNT]);
@@ -278,16 +340,17 @@ mod tests {
 
     // Whether something is heard a while after it came
     fn begins(sound: &mut Sound) -> bool {
-        assert_eq!(sound.take(1), None);
+        assert_eq!(sound.take(1, Format::MUSIC), None);
         thread::sleep(HOLD);
 
-        sound.take(1).is_some()
+        sound.take(1, Format::MUSIC).is_some()
     }
 
     fn pair() -> (Sound, UdpSocket) {
         let iphone = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         iphone.set_nonblocking(true).unwrap();
-        let sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), iphone.local_addr().unwrap().port(), HOLD);
+        let port = iphone.local_addr().unwrap().port();
+        let sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), Some(port), HOLD);
 
         (sound, iphone)
     }
@@ -312,7 +375,7 @@ mod tests {
         assert_eq!(asked(&mut sound).unwrap(), [0x80, 0xd5, 0, 1, 0, 0, 0, 1]);
 
         thread::sleep(HOLD);
-        assert_eq!(sound.take(4 * SAMPLES).unwrap().len(), 4 * SAMPLES * CHANNELS);
+        assert_eq!(sound.take(4 * SAMPLES, Format::MUSIC).unwrap().len(), 4 * SAMPLES * 2);
         assert_eq!((sound.broken, sound.dry, sound.lost), (0, 0, 1));
         assert_eq!(asked(&mut sound), None);
         // It comes too late
@@ -327,7 +390,7 @@ mod tests {
         assert!(begins(&mut sound));
 
         // Nothing is behind that one
-        assert_eq!(sound.take(2 * SAMPLES), Some(vec![0; 2 * SAMPLES * CHANNELS]));
+        assert_eq!(sound.take(2 * SAMPLES, Format::MUSIC), Some(vec![0; 2 * SAMPLES * 2]));
         assert_eq!(sound.dry, 1);
         sound.receive(&mut packet(8));
         assert!(begins(&mut sound));
@@ -339,6 +402,23 @@ mod tests {
         assert!(sound.held.is_empty());
         sound.receive(&mut packet(10));
         assert!(begins(&mut sound));
+    }
+
+    #[test]
+    fn speech_goes_on_over_what_is_missing() {
+        let mut sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), None, HOLD_SPEECH);
+        // How silence looks in Opus, and then something that's none
+        for (number, packet) in [(0, [0xf8, 0xff, 0xfe]), (2, [0xff; 3]), (3, [0xf8, 0xff, 0xfe])] {
+            sound.receive(&mut packed(number, &packet));
+        }
+        sound.work();
+        thread::sleep(HOLD_SPEECH);
+
+        // Each has 20 ms, in whatever format it's wanted
+        let format = Format { channels: 2, rate: 24_000 };
+        assert_eq!(sound.take(4 * 480, format).unwrap().len(), 4 * 480 * 2);
+        assert!(sound.is_over());
+        assert_eq!((sound.asked, sound.broken, sound.dry, sound.lost), (0, 1, 0, 1));
     }
 
     #[test]

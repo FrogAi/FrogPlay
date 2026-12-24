@@ -13,6 +13,7 @@ use crate::plist;
 use crate::requests::{self, PLIST, Request};
 use crate::secrecy::{KEY, Pieces};
 use crate::sign_in::{self, SignIn, Steps};
+use crate::sound::Format;
 use crate::streams::Streams;
 use crate::wired::Said;
 
@@ -93,11 +94,6 @@ impl Session {
         mem::take(&mut self.messages)
     }
 
-    /// The next `count` samples of each channel, once some music plays
-    pub fn music(&mut self, count: usize) -> Option<Vec<i16>> {
-        self.streams.as_mut()?.music(count)
-    }
-
     /// Whether the iPhone wants Bluetooth
     pub fn needs_bluetooth(&self) -> bool {
         !self.without_bluetooth
@@ -123,6 +119,11 @@ impl Session {
         if let Some(streams) = &mut self.streams {
             streams.send(message);
         }
+    }
+
+    /// The next `count` samples of each channel for the car's stream of a `kind`, once something plays there
+    pub fn sound(&mut self, kind: i64, count: usize, format: Format) -> Option<Vec<i16>> {
+        self.streams.as_mut()?.sound(kind, count, format)
     }
 
     /// Gives the iPhone a command, which is a property list, and says whether it's there to hear it. `is_waited` is
@@ -476,7 +477,9 @@ pub mod tests {
 
         // The screen, with a sound beside it
         let streams = |kinds: [i64; 2]| {
-            let streams = kinds.map(|kind| map([("streamConnectionID", (-3).into()), ("type", kind.into())]));
+            let streams = kinds.map(|kind| map([
+                ("audioFormat", 0x4000_0000.into()), ("audioType", "alert".into()), ("streamConnectionID", (-3).into()),
+                ("type", kind.into())]));
             map([("streams", streams.to_vec().into())])
         };
         let opened = plist::read(&say(&mut session, "SETUP", "/1", &streams([110, 100]))).unwrap();
@@ -490,7 +493,7 @@ pub mod tests {
         pictures.write_all(&settings).unwrap();
         assert!(!work(&mut session));
 
-        assert_eq!(session.said(), [Said::Screen(true)]);
+        assert_eq!(session.said(), [Said::Screen(true), Said::Sound(100, Some(("alert".into(), 48_000)))]);
         assert_eq!(session.picture().unwrap(), settings);
 
         // The car says two things, and waits for the answer to the second
@@ -505,7 +508,8 @@ pub mod tests {
 
         // All in the iPhone's order
         assert_eq!(session.said(), [
-            Said::Command(plist::write(&modes)), Said::Answer(b"changeModes".into()), Said::Screen(false)]);
+            Said::Command(plist::write(&modes)), Said::Answer(b"changeModes".into()), Said::Screen(false),
+            Said::Sound(100, None)]);
         assert_eq!(session.picture(), None);
         assert!(!session.is_idle());
 
@@ -526,8 +530,8 @@ pub mod tests {
     #[test]
     fn an_iphone_that_never_signs_in_is_given_up() {
         let mut session = session();
-        session.expected = Some(Instant::now() + Duration::from_millis(100));
         let _device = come(&mut session);
+        session.expected = Some(Instant::now() + Duration::from_millis(100));
         assert!(!session.is_idle());
 
         thread::sleep(Duration::from_millis(100));

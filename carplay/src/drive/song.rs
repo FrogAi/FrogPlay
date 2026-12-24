@@ -1,5 +1,5 @@
-//! A song as an iPhone sends it: some packets at once, and then none for as long as they last. A few get lost, and come
-//! again when they're asked for.
+//! A sound as an iPhone sends it. Of a song some packets come at once, and then none for as long as they last. A few
+//! get lost, and come again when they're asked for. Of all else each packet comes when it's due.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
@@ -7,40 +7,56 @@ use std::time::{Duration, Instant};
 use crate::linux;
 use crate::plist::{Value, map};
 use crate::secrecy::{self, Cipher};
-use crate::streams::MUSIC;
+use crate::streams::{MAIN, MUSIC};
 
-const BURST: usize = 18;
-const BURST_PAUSE: Duration = Duration::from_millis(18 * 1024 / 48);
-// Of so many packets one gets lost
+// Of so many packets of a song one gets lost
 const LOST: usize = 25;
 
 const HEADER: usize = 12;
 const TIME: usize = 4;
 
 pub struct Song {
+    // How many packets come at once
+    burst: usize,
+    pub kind: i64,
+    // How far each goes on, in the time that it says
+    step: u32,
+
     cipher: Cipher,
     control: UdpSocket,
     dongle: SocketAddr,
     due: Instant,
+    pause: Duration,
     /// What went out, lost or not
     pub sent: Vec<Vec<u8>>,
 }
 
 impl Song {
-    /// `open` has the dongle open a stream, and gives the port for it
-    pub fn new(secret: &[u8], number: i64, open: impl FnOnce(Value) -> u16) -> Self {
+    /// `open` has the dongle open a stream, and gives the port for it. Of the `kind` [`MAIN`] it's a phone that rings
+    pub fn new(secret: &[u8], number: i64, kind: i64, open: impl FnOnce(Value) -> u16) -> Self {
+        let (purpose, format, burst, step, rate) = match kind {
+            MAIN => ("alert", 0x4000_0000, 1, 960, 48_000),
+            MUSIC => ("media", 0x80_0000, 18, 1024, 48_000),
+            _ => ("default", 0x1000_0000, 1, 320, 16_000),
+        };
+
         let control = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         control.set_nonblocking(true).unwrap();
         let port = open(map([
-            ("audioFormat", 0x80_0000.into()), ("audioLatencyMs", 1000.into()), ("audioType", "media".into()),
+            ("audioFormat", format.into()), ("audioType", purpose.into()),
             ("controlPort", i64::from(control.local_addr().unwrap().port()).into()),
-            ("streamConnectionID", number.into()), ("type", MUSIC.into())]));
+            ("streamConnectionID", number.into()), ("type", kind.into())]));
 
         Self {
+            burst,
+            kind,
+            step,
+
             cipher: Cipher::new(secrecy::stream_key(secret, number), [0; 8]),
             control,
             dongle: (Ipv4Addr::LOCALHOST, port).into(),
             due: Instant::now(),
+            pause: Duration::from_secs(1) * step * burst as u32 / rate,
             sent: vec![],
         }
     }
@@ -58,17 +74,17 @@ impl Song {
             return;
         }
 
-        self.due += BURST_PAUSE;
-        for sound in packets.iter().skip(self.sent.len()).take(BURST) {
+        self.due += self.pause;
+        for sound in packets.iter().skip(self.sent.len()).take(self.burst) {
             let number = self.sent.len();
-            let mut packet = [&[0x80, MUSIC as u8], &(number as u16).to_be_bytes()[..],
-                &(number as u32 * 1024).to_be_bytes(), &[0; 4]].concat();
+            let mut packet = [&[0x80, self.kind as u8], &(number as u16).to_be_bytes()[..],
+                &(number as u32 * self.step).to_be_bytes(), &[0; 4]].concat();
             let mut sound = sound.clone();
             self.cipher.seal(&packet[TIME..HEADER], &mut sound);
             packet.extend(sound);
             packet.extend((number as u64).to_le_bytes());
 
-            if number % LOST != LOST - 1 {
+            if self.kind != MUSIC || number % LOST != LOST - 1 {
                 linux::send(&self.control, &packet, self.dongle);
             }
             self.sent.push(packet);

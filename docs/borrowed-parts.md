@@ -20,6 +20,7 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | aws-lc-rs, aws-lc-sys | 1.20.0, 0.48.0 | ISC AND (Apache-2.0 OR ISC), and for the second also Apache-2.0, MIT and BSD-3-Clause parts, all in its `LICENSE` | `carplay` | All encryption, hashes, signatures and random numbers of the CarPlay connections, by Amazon's AWS-LC, which has fast code for this processor |
 | crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | `carplay` | The large numbers of the pairing's password step |
 | cmov, cpubits, ctutils, num-traits, zeroize | 0.5.4, 0.1.1, 0.4.9, 0.2.19, 1.9.2 | Apache-2.0 OR MIT | `carplay` | Used by crypto-bigint, num-traits also by num-complex, and zeroize by aws-lc-rs |
+| opusic-sys, with Opus inside | 0.7.9, 1.6.1 | BSD-3-Clause, both | `carplay` | Unpacks directions, messages, ringing, calls and Siri, which are Opus. Its Opus is Xiph's own, byte for byte, but for the file that CMake reads (compared on 2026-12-23) |
 | symphonia-codec-aac, symphonia-core | 0.6.1 | MPL-2.0 | `carplay` | Unpack the iPhone's music, which is AAC. Half a megabyte of memory, where the library that Android has takes 11 |
 | symphonia-common, symphonia-metadata | 0.6.1 | MPL-2.0 | `carplay` | Used by those two |
 | bitflags, bytemuck, lazy_static, log, num-complex, regex-lite, smallvec | 2.13.2, 1.25.2, 1.5.1, 0.4.35, 0.4.6, 0.1.9, 1.16.7 | MIT OR Apache-2.0, bytemuck also Zlib | `carplay` | Used by symphonia's parts |
@@ -38,7 +39,7 @@ Everything in our builds that we didn't write, at the newest stable version on t
 
 These run while the launcher's programs are built and aren't in them: rustc_version 0.4.1 and semver 1.0.28 (both MIT OR Apache-2.0). For `key` and `sign` only, since curve25519-dalek uses it only on the PC's processor, so do curve25519-dalek-derive 0.1.1, proc-macro2 1.0.107, quote 1.0.47, syn 2.0.119 (all MIT OR Apache-2.0), and unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0). syn is held at 2 by curve25519-dalek-derive 0.1.1.
 
-For `carplay`, autocfg 1.5.2 (Apache-2.0 OR MIT) builds num-traits, and these build AWS-LC: cc 1.15.0, cmake 0.1.58, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192, pkg-config 0.3.34 and shlex 2.0.1 (all MIT OR Apache-2.0), and dunce 1.0.5 (CC0-1.0 OR MIT-0 OR Apache-2.0).
+For `carplay`, autocfg 1.5.2 (Apache-2.0 OR MIT) builds num-traits, and these build AWS-LC, cmake and pkg-config Opus too: cc 1.15.0, cmake 0.1.58, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192, pkg-config 0.3.34 and shlex 2.0.1 (all MIT OR Apache-2.0), and dunce 1.0.5 (CC0-1.0 OR MIT-0 OR Apache-2.0).
 
 ## Used only for testing
 
@@ -48,4 +49,4 @@ For `carplay`, autocfg 1.5.2 (Apache-2.0 OR MIT) builds num-traits, and these bu
 
 xfel 1.4.0 (MIT) talks to the dongle over USB recovery, and its program that sets up the memory runs on the dongle, from the owner's own copy.
 
-These build and test our Linux and our programs, and aren't in them: for Linux, kernel.org's GCC 16.2.0 with binutils 2.47.20260726, which `linux/build.sh` checks as it does Linux itself, for hostapd and AWS-LC Zig 0.17.1, and for the rest, binutils 2.42 and GCC 13.3.0 for ARM, dtc 1.7.0, kmod 31, OpenSSL 3.0.13 and squashfs-tools 4.6.1, all Ubuntu's, and QEMU 11.2.0. squashfs-tools 4.7 to 4.7.5 have a fault in duplicate checking that 4.7.6 fixes.
+These build and test our Linux and our programs, and aren't in them: for Linux, kernel.org's GCC 16.2.0 with binutils 2.47.20260726, which `linux/build.sh` checks as it does Linux itself, for hostapd, AWS-LC and Opus Zig 0.17.1, and for the rest, binutils 2.42 and GCC 13.3.0 for ARM, CMake 3.28.3 for Opus, dtc 1.7.0, kmod 31, OpenSSL 3.0.13 and squashfs-tools 4.6.1, all Ubuntu's, and QEMU 11.2.0. squashfs-tools 4.7 to 4.7.5 have a fault in duplicate checking that 4.7.6 fixes.

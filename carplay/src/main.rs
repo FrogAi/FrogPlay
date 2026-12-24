@@ -1,7 +1,7 @@
 //! Our software on the dongle. It's an iPhone at the car's cable and opens a CarPlay session with the car there. It
 //! opens the hotspot, pairs with the real iPhone, calls it, signs in with it over Bluetooth, and has it come to our
 //! CarPlay on the hotspot. What the iPhone shows there and says goes on to the car, and what the car says to the
-//! iPhone. So far its only sound is music. Its first argument is the name of the flash's part with the settings, which
+//! iPhone. So far it has no microphone. Its first argument is the name of the flash's part with the settings, which
 //! has the `country` from the install. The other names are what the iPhone gave when it paired, `iphone` over Bluetooth
 //! and `carplay` for CarPlay, and what the dongle makes up at its first start: `id` and `key`, which our CarPlay pairs
 //! with, the hotspot's `password`, and `serial`, the number that the car knows our iPhone by. Without `iphone` one may
@@ -31,6 +31,7 @@ mod linux;
 mod modes;
 mod names;
 mod networks;
+mod opus;
 mod pairing;
 mod password;
 mod phone;

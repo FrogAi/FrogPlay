@@ -290,6 +290,7 @@ class Session:
                     # What a car says then is chosen, from RTSP's own list
                     if self.car.refuses_sound and method == "SETUP" and self.opens_sound(body):
                         self.car.refuses_sound = False
+                        await asyncio.sleep(REFUSES_AFTER)
                         self.car.kept.note("car", "refused")
                         web.write(writer, "RTSP/1.0 453 Not Enough Bandwidth", {"CSeq": headers["cseq"]})
                         continue

@@ -53,6 +53,7 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `modes.rs` | Who has the screen and the sound while no iPhone is there to say it |
 | `names.rs` | What's said and asked on a network about who has CarPlay where |
 | `networks.rs` | Finds the car's network, and has Linux use it |
+| `opus.rs` | Unpacks Opus |
 | `page.rs` | The settings page and its icon |
 | `pairing.rs` | Bluetooth's settings, and who may pair and connect |
 | `password.rs` | The password step of the iPhone's first pairing |
@@ -66,8 +67,8 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `services.rs` | Tells an iPhone what the dongle offers over Bluetooth, and finds the same on the iPhone |
 | `set_up.rs` | What every first program needs from Linux |
 | `sign_in.rs` | Signs the iPhone in on its CarPlay connection: the pairing, the short check, and the chip's proof. Asks the car for its chip's proof |
-| `sound.rs` | The iPhone's music: holds it packed, asks for what's missing, and unpacks it when its turn comes |
-| `speaker.rs` | The car's loudspeakers, packet by packet by our own clock |
+| `sound.rs` | A sound of the iPhone's: holds it packed, asks for what's missing of music, and unpacks it when its turn comes |
+| `speaker.rs` | One of the car's streams for sound: which format it gets, and packet by packet by our own clock |
 | `states.rs` | The three lines that `init` waits for |
 | `storage.rs` | The settings and the pairing, which outlive a loss of power |
 | `streams.rs` | What a session has beside the connection where the iPhone asks: one where we do, the clock, the streams |
@@ -136,7 +137,9 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 **The car's first picture is always a whole one,** whichever half is ready first. The iPhone starts each stream of pictures with one, and all of them wait in the iPhone's own connection until the car's screen is open. So nothing is kept here, and the iPhone isn't asked for one.
 
-**Sound to the car** arrives packed and leaves unpacked, at a rate that the car lists. It waits packed, and begins 0.3 s after its first packet, since the iPhone sends in bursts (chosen, until the dongle has measured them). From then on the car gets each packet by our clock, which is the one it asks for, 73 ms before it's due (chosen), so a short halt here isn't heard. A song stays as far behind as it began, which is more when the car was slow to open its stream or the Wi-Fi was silent for a moment. The next pause or skip makes up for it: it throws away what's held, at once. The car's stream stays open for a second without music, silent, since the Lexus takes half a second to open a new one, and a skip would have to wait for that.
+**Sound to the car** arrives packed and leaves unpacked, at a rate that the car lists. It waits packed, and music begins 0.3 s after its first packet, since the iPhone sends it in bursts (chosen, until the dongle has measured them). From then on the car gets each packet by our clock, which is the one it asks for, 73 ms before it's due (chosen), so a short halt here isn't heard. A song stays as far behind as it began, which is more when the car was slow to open its stream or the Wi-Fi was silent for a moment. The next pause or skip makes up for it: it throws away what's held, at once. The car's stream stays open for a second without music, silent, since the Lexus takes half a second to open a new one, and a skip would have to wait for that.
+
+**Directions, messages and ringing** are Opus, and begin after 0.15 s, since they come packet by packet. A direction goes to the car's second stream for sound, which plays over the first, and all else shares the first with the music: the newest has it. Opus gives any rate by itself, so each gets the iPhone's own where the car has that for it, and the car's best where not. The iPhone closes such a stream once it has sent the last packet. What still waits here then goes to the car to its end, or the car would never get a sound that's shorter than the half second it takes to open its stream. Only a newer sound for the same stream of the car's cuts it off. When the iPhone gives the sound away together with it, the car's stream closes right behind the last packet, and whether the Lexus still plays that is for the car to show. A song that stays open under a ring isn't kept meanwhile, and comes back where it is by then.
 
 **The microphone** goes the other way: unpacked from the car, packed as Opus for the iPhone, at the car's own rates.
 
@@ -248,9 +251,9 @@ A piece that goes over its limit fails the tests, so nobody finds out in the car
 | Linux with `init`, on its own 2,176 | 2,176 | 2,099, measured |
 | Drivers, firmware, country rules, `hostapd` | 1,900 | 1,716, measured, packed |
 | `wpa_supplicant` | 500 | estimated from `hostapd` |
-| `carplay` | 1,400 | 908, measured, packed with Zstandard as the flash has it: both halves with music, encryption and Rust's own part. Opus adds about 200, measured with XZ and 12% more for Zstandard. Not in it: the secure download and the settings page |
+| `carplay` | 1,400 | 1,040, measured, packed with Zstandard as the flash has it: both halves with all sound but the microphone's, encryption and Rust's own part. Not in it: the secure download and the settings page |
 | Font and pictures of the settings page | 300 | estimated |
-| **All but Linux, on 4,352** | **4,100** | 2,316, measured, packed into one file without what's still to come |
+| **All but Linux, on 4,352** | **4,100** | 2,316, measured, packed into one file without Opus's 132 and what's still to come |
 
 ### Memory
 

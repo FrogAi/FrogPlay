@@ -2,11 +2,15 @@
 [build]
 jobs = 4
 
-# aws-lc-rs has parts in C
+# aws-lc-rs has parts in C, and Opus is all C
 [env]
 AR_armv7_unknown_linux_musleabihf = "zig ar"
 CC_armv7_unknown_linux_musleabihf = "zig cc"
 CFLAGS_armv7_unknown_linux_musleabihf = "-fno-sanitize=undefined -mcpu=cortex_a7 -target arm-linux-musleabihf"
+
+[env.CMAKE_TOOLCHAIN_FILE_armv7_unknown_linux_musleabihf]
+relative = true
+value = ".cargo/dongle.cmake"
 
 [target.armv7-unknown-linux-musleabihf]
 linker = "rust-lld"

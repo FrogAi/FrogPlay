@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::time::{Duration, Instant};
 
 use crate::accessory::{self, Accessory};
 use crate::clock::{self, Clock};
@@ -14,10 +15,10 @@ use crate::plist::{self, Value, map};
 use crate::requests;
 use crate::screen::{self, Screen};
 use crate::secrecy::{KEY, Pieces};
-use crate::sound::{self, Sound};
+use crate::sound::{self, Format, Sound};
 use crate::wired::Said;
 
-/// The kinds of streams with sound: the main one, music, and one that plays over them
+/// The kinds of streams with sound: the main one, music, and one that plays over them. A car has the first two in one
 pub const MAIN: i64 = 100;
 pub const MUSIC: i64 = 102;
 pub const OVER: i64 = 101;
@@ -26,6 +27,13 @@ const SCREEN: i64 = 110;
 
 // What the iPhone calls having the accessory protocol in here
 const ACCESSORY: &str = "iAPChannel";
+
+// What the iPhone calls Opus, by how many samples a second it's made from
+const OPUS: [(i64, usize); 3] = [(0x1000_0000, 16_000), (0x2000_0000, 24_000), (0x4000_0000, 48_000)];
+
+// The iPhone closes a spoken direction once it's sent, when the end of it still waits here. The car hears that too,
+// unless it takes longer than this: half a second is what the Lexus needs to open its own stream (chosen)
+const END: Duration = Duration::from_secs(2);
 
 // How many milliseconds a picture has to be quicker or slower than all before it to go into the log (chosen)
 const STEP: i64 = 20;
@@ -42,17 +50,27 @@ pub struct Streams {
     accessory: Option<Accessory>,
     clock: Clock,
     events: Door,
-    music: Option<Sound>,
     screen: Option<Screen>,
     secret: [u8; KEY],
+    // One of each kind at most, and the newest last
+    voices: Vec<Voice>,
     // For each of ours that has no answer yet, whether the car waits for that
     waited: VecDeque<bool>,
 
-    // Each with its kind, and where the iPhone sends it and what belongs to it. Nobody plays them yet
-    sounds: Vec<(i64, [UdpSocket; 2])>,
-
     // Only to be there: the iPhone sends something now and then, so that its Wi-Fi stays awake
     _awake: UdpSocket,
+}
+
+// A stream with sound
+struct Voice {
+    kind: i64,
+    rate: usize,
+
+    // Until when what's left of it may still be heard, once the iPhone has closed it
+    end: Option<Instant>,
+    // What it's for, in the iPhone's words
+    purpose: String,
+    sound: Sound,
 }
 
 impl Streams {
@@ -68,12 +86,10 @@ impl Streams {
             accessory: None,
             clock: Clock::new(iphone, asked.get("timingPort")?.number()?.try_into().ok()?),
             events: Door::new(Pieces::events(&secret)),
-            music: None,
             screen: None,
             secret,
+            voices: vec![],
             waited: VecDeque::new(),
-
-            sounds: vec![],
 
             _awake: socket(),
         };
@@ -98,16 +114,11 @@ impl Streams {
         map([("streams", added.into())])
     }
 
-    /// What was to be heard next isn't any more
+    /// What was to be heard next of the music isn't any more
     pub fn flush(&mut self) {
-        if let Some(music) = &mut self.music {
-            music.flush();
+        for voice in self.voices.iter_mut().filter(|voice| voice.kind == MUSIC) {
+            voice.sound.flush();
         }
-    }
-
-    /// The next `count` samples of each channel, once some music plays
-    pub fn music(&mut self, count: usize) -> Option<Vec<i16>> {
-        self.music.as_mut()?.take(count)
     }
 
     /// The next packet of the screen's stream, with a picture's time by our clock. While one waits here, the iPhone has
@@ -140,15 +151,18 @@ impl Streams {
             println!("the iPhone closes stream {kind}");
             match kind {
                 DATA => self.accessory = None,
-                MUSIC => {
-                    self.music = None;
-                    said.push(Said::Music(false));
+                MAIN | OVER => {
+                    for voice in self.voices.iter_mut().filter(|voice| voice.kind == kind) {
+                        voice.end = Some(Instant::now() + END);
+                    }
                 }
+                // Nobody wants to hear more of that
+                MUSIC => self.silence(|voice| voice.kind == MUSIC, said),
                 SCREEN => {
                     self.screen = None;
                     said.push(Said::Screen(false));
                 }
-                _ => self.sounds.retain(|(sound, _)| *sound != kind),
+                _ => {}
             }
         }
     }
@@ -159,6 +173,12 @@ impl Streams {
             accessory.send(message);
             self.pass_on();
         }
+    }
+
+    /// The next `count` samples of each channel for the car's stream of a `kind`, once something plays there. The
+    /// newest has it
+    pub fn sound(&mut self, kind: i64, count: usize, format: Format) -> Option<Vec<i16>> {
+        self.voices.iter_mut().rfind(|voice| of_car(voice.kind) == kind)?.sound.take(count, format)
     }
 
     /// Gives the iPhone a command, which is a property list, and says whether it's there to hear it. `is_waited` is
@@ -180,11 +200,14 @@ impl Streams {
         if let Some(accessory) = &self.accessory {
             accessory.wait(waits);
         }
-        if let Some(music) = &self.music {
-            music.wait(waits);
-        }
         if let Some(screen) = &self.screen {
             screen.wait(waits);
+        }
+        for voice in &self.voices {
+            voice.sound.wait(waits);
+            if let Some(end) = voice.end {
+                waits.until(end);
+            }
         }
     }
 
@@ -206,9 +229,20 @@ impl Streams {
             }
         }
 
-        if let Some(music) = &mut self.music {
-            music.work();
+        let mut is_covered = false;
+        for voice in self.voices.iter_mut().rev() {
+            voice.sound.work();
+            if of_car(voice.kind) == MAIN {
+                // What nobody hears isn't kept, or a song would be behind by as long as the phone rang over it
+                if is_covered {
+                    voice.sound.flush();
+                }
+                is_covered = true;
+            }
         }
+        let now = Instant::now();
+        self.silence(|voice| voice.end.is_some_and(|end| end <= now || voice.sound.is_over()), said);
+
         if let Some(screen) = &mut self.screen && let Err(error) = screen.work(self.iphone) {
             println!("the screen's stream ended: {error}");
             self.screen = None;
@@ -245,19 +279,26 @@ impl Streams {
                 // The number is ours to choose
                 map([("dataPort", data), ("streamID", 1.into()), ("type", kind.into())])
             }
-            MAIN | OVER => {
-                let sockets = [socket(), socket()];
-                let [data, control] = sockets.each_ref().map(port_of);
-                self.sounds.push((kind, sockets));
+            MAIN | MUSIC | OVER => {
+                let format = asked.get("audioFormat")?.number()?;
+                let purpose = asked.get("audioType")?.text()?.to_string();
+                println!("it's for {purpose}, in format {format:#x}");
+                let (hold, music, rate);
+                if kind == MUSIC {
+                    hold = sound::HOLD;
+                    music = Some(asked.get("controlPort")?.number()?.try_into().ok()?);
+                    rate = Format::MUSIC.rate;
+                } else {
+                    hold = sound::HOLD_SPEECH;
+                    music = None;
+                    (_, rate) = *OPUS.iter().find(|(number, _)| *number == format)?;
+                }
 
-                map([("controlPort", control), ("dataPort", data), ("streamConnectionID", name), ("type", kind.into())])
-            }
-            MUSIC => {
-                let again = asked.get("controlPort")?.number()?.try_into().ok()?;
-                let music = Sound::new(&self.secret, name.number()?, self.iphone, again, sound::HOLD);
-                let [data, control] = music.ports().map(port);
-                self.music = Some(music);
-                said.push(Said::Music(true));
+                let sound = Sound::new(&self.secret, name.number()?, self.iphone, music, hold);
+                let [data, control] = sound.ports().map(port);
+                said.push(Said::Sound(of_car(kind), Some((purpose.clone(), rate))));
+                self.voices.retain(|voice| voice.kind != kind);
+                self.voices.push(Voice { kind, rate, end: None, purpose, sound });
 
                 map([("controlPort", control), ("dataPort", data), ("streamConnectionID", name), ("type", kind.into())])
             }
@@ -283,6 +324,24 @@ impl Streams {
             self.tell(&plist::write(&command), false);
         }
     }
+
+    // Closes all that `is_over`. What the car's stream has from then on is said
+    fn silence(&mut self, is_over: impl FnMut(&mut Voice) -> bool, said: &mut Vec<Said>) {
+        let kinds: Vec<_> = self.voices.extract_if(.., is_over).map(|voice| of_car(voice.kind)).collect();
+        for kind in kinds {
+            let next = self.voices.iter().rfind(|voice| of_car(voice.kind) == kind);
+            said.push(Said::Sound(kind, next.map(|voice| (voice.purpose.clone(), voice.rate))));
+        }
+    }
+}
+
+// The kind of the car's stream that has the sound of one of the iPhone's
+fn of_car(kind: i64) -> i64 {
+    if kind == MUSIC {
+        return MAIN;
+    }
+
+    kind
 }
 
 fn port(number: u16) -> Value {
