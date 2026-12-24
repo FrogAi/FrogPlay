@@ -2,7 +2,8 @@
 # from the project's folder, in WSL as root: DONGLE_FIRMWARE=<Ottocast's files> python3 -B -m tests.check <build folder>
 # Behind that go the groups to run, such as "test" when the dongle isn't there, and with none it runs them all
 #
-# The iPhone's tests need more, which tests/carplay/iphone_joins.py and iphone_picture.py say
+# The dongle's and the iPhone's tests also need DONGLE_SETTINGS, as tests/linux/dongle_swap.py says, and the iPhone's
+# need more, which tests/carplay/iphone_joins.py and iphone_picture.py say
 #
 # DONGLE_FIRMWARE holds these, made in that folder. <unpacked> is the folder that tools/firmware/unpack.py makes:
 #   customer          unsquashfs -d customer <unpacked>/update/customer

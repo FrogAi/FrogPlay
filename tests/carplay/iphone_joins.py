@@ -1,8 +1,8 @@
 # Has the iPhone come to the dongle's CarPlay on five starts in a row, and says how long each step took. It needs what
 # tests/linux/dongle.py says, an iPhone beside the dongle, and in DONGLE_SETTINGS the path of a folder for the settings,
-# outside the repository, with what a car says about itself in it as `car`. The first time the iPhone pairs: "CarPlay
-# Dongle" is then in its Bluetooth settings for three minutes. Run it twice for ten starts, five with
-# the iPhone locked and five with it unlocked
+# outside the repository, with `serial` in it as tests/linux/dongle_swap.py says, and what a car says about itself as
+# `car`. The first time the iPhone pairs: "CarPlay Dongle" is then in its Bluetooth settings for three minutes. Run
+# it twice for ten starts, five with the iPhone locked and five with it unlocked
 import os
 import re
 import unittest

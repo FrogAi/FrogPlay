@@ -1,18 +1,21 @@
 //! Our software on the dongle. So far it opens the hotspot, pairs with an iPhone, calls it, signs in with it over
 //! Bluetooth, has it come to our CarPlay on the hotspot, and runs a session with it there. Its first argument names a
-//! folder with the settings: `car`, `carplay`, `country`, `id`, `iphone`, `key` and `password`. `car` is what the car
-//! says about itself, as a property list. `id` and `key` are the ones that our CarPlay pairs with, a UUID and 32 random
-//! bytes. `iphone` is the paired iPhone's key, as Linux gave it, and `carplay` what the iPhone gave when it paired for
-//! CarPlay. Without `iphone` one may pair, and the log gets its key. When an iPhone pairs for CarPlay, the log gets
-//! that too. The second argument, where there is one, names the socket of a program that stands in for the car.
+//! folder with the settings: `car`, `carplay`, `country`, `id`, `iphone`, `key`, `password` and `serial`. `car` is
+//! what the car says about itself, as a property list. `id` and `key` are the ones that our CarPlay pairs with, a UUID
+//! and 32 random bytes. `iphone` is the paired iPhone's key, as Linux gave it, and `carplay` what the iPhone gave when
+//! it paired for CarPlay. Without `iphone` one may pair, and the log gets its key. When an iPhone pairs for CarPlay,
+//! the log gets that too. `serial` is the number that the car knows our iPhone by, 40 hexadecimal digits. The second
+//! argument, where there is one, names the socket of a program that stands in for the car.
 
 mod accessory;
 mod addresses;
 mod apple_chip;
 mod bluetooth;
+mod cable;
 mod car;
 mod clock;
 mod description;
+mod dongle;
 mod hotspot;
 mod iap2;
 mod line;
@@ -22,6 +25,7 @@ mod pairing;
 mod password;
 mod phone;
 mod plist;
+mod pose;
 mod requests;
 mod screen;
 mod secrecy;
@@ -36,6 +40,7 @@ use std::{env, fs};
 use apple_chip::Chip;
 use bluetooth::Bluetooth;
 use car::Car;
+use dongle::Port;
 use hotspot::Hotspot;
 use linux::Waits;
 use phone::Next;
@@ -44,6 +49,12 @@ use wireless::Session;
 
 fn main() {
     let settings = PathBuf::from(env::args().nth(1).unwrap());
+    let stand_in = env::args().nth(2);
+    // First of all, since a car asks at once. The stand-in has the same port, so there's no iPhone on it then
+    if stand_in.is_none() {
+        cable::run(Port::find(), &fs::read_to_string(settings.join("serial")).unwrap());
+    }
+
     let [country, id, password] =
         ["country", "id", "password"].map(|name| fs::read_to_string(settings.join(name)).unwrap());
     let car_says = plist::read(&fs::read(settings.join("car")).unwrap()).unwrap();
@@ -57,7 +68,7 @@ fn main() {
     let mut hotspot = Hotspot::new(&country, &password, &id);
     let mut session = Session::new(SignIn::new(&id, &key, paired), certificate.clone());
     let mut bluetooth = Bluetooth::new(iphone);
-    let mut car = env::args().nth(2).map(|socket| Car::new(Path::new(&socket)));
+    let mut car = stand_in.map(|socket| Car::new(Path::new(&socket)));
     // What the iPhone gets once the hotspot is open
     let mut wanted = Vec::new();
 

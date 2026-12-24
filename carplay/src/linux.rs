@@ -1,5 +1,6 @@
 //! What Rust's library doesn't have of Linux: waiting for several files at once, when a packet came, and the sockets of
-//! Bluetooth and for news about networks. The numbers are from Linux's include/net/bluetooth and include/uapi.
+//! Bluetooth and for news about devices and networks. The numbers are from Linux's include/net/bluetooth and
+//! include/uapi.
 
 use std::ffi::{c_int, c_short, c_ulong};
 use std::fs::File;
@@ -30,13 +31,14 @@ const IN_PROGRESS: i32 = 115;
 pub const BLUETOOTH: u8 = 31;
 /// The address for management, of every chip there is
 pub const MANAGEMENT: [u8; 6] = [BLUETOOTH, 0, 0xff, 0xff, 3, 0];
-/// The address for news about networks as a whole
-pub const NETWORKS: [u8; 12] = [16, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+/// The address for news, about each device or about networks as a whole
+pub const NEWS: [u8; 12] = [16, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
 
 // The longest address, L2CAP's
 const ADDRESS: usize = 14;
 
 pub enum Kind {
+    Devices,
     Management,
     Networks,
     Serial,
@@ -62,7 +64,7 @@ unsafe extern "C" {
     fn bind(socket: c_int, address: *const u8, size: u32) -> c_int;
     fn connect(socket: c_int, address: *const u8, size: u32) -> c_int;
     fn getsockopt(socket: c_int, level: c_int, option: c_int, value: *mut u8, size: *mut u32) -> c_int;
-    fn ioctl(file: c_int, what: c_int, ...) -> c_int;
+    pub fn ioctl(file: c_int, what: c_int, ...) -> c_int;
     fn listen(socket: c_int, waiting: c_int) -> c_int;
     fn poll(files: *mut Watched, count: c_ulong, milliseconds: c_int) -> c_int;
     fn setsockopt(socket: c_int, level: c_int, option: c_int, value: *const u8, size: u32) -> c_int;
@@ -176,8 +178,9 @@ pub fn listener(kind: Kind, address: &[u8]) -> File {
 
 fn open(kind: Kind) -> File {
     let (family, form, protocol) = match kind {
+        Kind::Devices => (NEWS[0], 3, 15),
         Kind::Management => (BLUETOOTH, 3, 1),
-        Kind::Networks => (NETWORKS[0], 3, 0),
+        Kind::Networks => (NEWS[0], 3, 0),
         Kind::Serial => (BLUETOOTH, 1, 3),
         Kind::Services => (BLUETOOTH, 5, 0),
     };

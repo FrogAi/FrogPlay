@@ -31,7 +31,8 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `addresses.rs` | Gives each device on the hotspot an address |
 | `apple_chip.rs` | Has the Apple chip sign, and reads its certificate once in each start |
 | `bluetooth.rs` | Calls the iPhone, takes its call, and holds the connection to it |
-| `car.rs` | The car's half: be an iPhone on a cable, swap roles, the wired CarPlay session |
+| `cable.rs` | The cable to the car: an iPhone on it, the swap of USB roles, and back |
+| `car.rs` | The car's half: the wired CarPlay session |
 | `clock.rs` | The iPhone's clock, which every time in its session is by |
 | `description.rs` | What the iPhone is told about the car |
 | `dongle.rs` | Everything that's special to the U2-Air |
@@ -39,7 +40,7 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `iap2.rs` | Apple's accessory messages, which both halves speak, from either end |
 | `init.rs` | The program `init` |
 | `line.rs` | A connection that nobody ever waits for, encrypted or not |
-| `linux.rs` | What Rust's library doesn't have of Linux: Bluetooth's connections, news about networks, some settings of connections, and waiting for several things at once |
+| `linux.rs` | What Rust's library doesn't have of Linux: Bluetooth's connections, news about devices and networks, some settings of connections, and waiting for several things at once |
 | `main.rs` | The main loop, and the order of a start |
 | `names.rs` | Says on the network where our CarPlay is |
 | `page.rs` | The settings page and its icon |
@@ -47,6 +48,7 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `password.rs` | The password step of the iPhone's first pairing |
 | `phone.rs` | What the iPhone is told in the accessory protocol: who we are, the hotspot, and where our CarPlay is |
 | `plist.rs` | Reads and writes Apple's property lists |
+| `pose.rs` | What the car reads from an iPhone on a cable, and the answers to what it asks one |
 | `requests.rs` | The form of what's asked and answered on a CarPlay connection |
 | `screen.rs` | The iPhone's screen, picture by picture |
 | `secrecy.rs` | The keys that come from a shared secret, and the encrypted pieces of a connection |
@@ -85,6 +87,7 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 | Open the car's screen | The iPhone's picture |
 
 - **The two halves never wait for each other, apart from two things.** The iPhone's session needs the car's description, and the car's screen needs the iPhone's first picture.
+- **The iPhone on the cable is in our program,** through what Linux calls a raw gadget: Linux passes on every question of the car, and the program answers it. Linux's usual ways can't show what an iPhone does. One refuses its sound part, which is in the configuration that the Lexus picks, one takes a single configuration, and Linux's own sound and keyboard parts look different from an iPhone's. Linux's documentation calls raw gadget a tool for tests, since a program can describe a broken device with it. Ours only ever describes this one. It has a thread of its own, so the car gets its answers while everything else still starts.
 - **No car, no call.** On a charger the iPhone is left alone and the dongle can fetch an update. The Lexus asks 0.1 s after it has seen the dongle (measured in the car), so this costs nothing there.
 - **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` then writes 3 to START and takes the recovery mark away. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. Before a restart of its own, our software writes 4.
 - **The car's description is read at every start.** The last one is kept, so the iPhone's half can go ahead with it. If the new one differs, the iPhone's session is set up again.

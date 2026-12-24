@@ -68,7 +68,7 @@ struct Running {
 impl Hotspot {
     /// It keeps the rules of `country`, which is two letters. `id` is the one that our CarPlay pairs with
     pub fn new(country: &str, password: &str, id: &str) -> Self {
-        let mut networks = linux::open_at(Kind::Networks, &linux::NETWORKS);
+        let mut networks = linux::open_at(Kind::Networks, &linux::NEWS);
         // It hears of every change from here on, and now of what there is
         networks.write_all(&message(ALL_NETWORKS, EACH, &[0; NETWORK_HEAD - HEAD])).unwrap();
 

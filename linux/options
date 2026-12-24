@@ -89,7 +89,7 @@ CONFIG_PSTORE_RAM=y
 
 # The radio. Its drivers are modules, beside their firmware, since they don't fit the slot that Linux starts from.
 # CERTIFICATION_ONUS lets Linux take the country rules without the code that checks their signature: they come in our own
-# update, which is signed as a whole
+# update, which is signed as a whole. hostapd finds the Wi-Fi's name only with UNIX (musl's if_nametoindex)
 CONFIG_BT=m
 CONFIG_BT_BREDR=y
 CONFIG_BT_HCIUART=m
@@ -105,6 +105,7 @@ CONFIG_NETDEVICES=y
 CONFIG_PACKET=y
 CONFIG_RTW88=m
 CONFIG_RTW88_8821CS=m
+CONFIG_UNIX=y
 CONFIG_WLAN=y
 CONFIG_WLAN_VENDOR_REALTEK=y
 
@@ -142,7 +143,7 @@ CONFIG_LEDS_CLASS=y
 CONFIG_LEDS_GPIO=y
 CONFIG_NEW_LEDS=y
 
-# USB. Its drivers need NOP_USB_XCEIV and POWER_SUPPLY
+# USB. Its drivers need NOP_USB_XCEIV and POWER_SUPPLY, and RAW_GADGET has our program be an iPhone
 CONFIG_NOP_USB_XCEIV=y
 CONFIG_PHY_SUN4I_USB=y
 CONFIG_POWER_SUPPLY=y
@@ -154,4 +155,5 @@ CONFIG_USB_MUSB_HDRC=y
 CONFIG_USB_MUSB_SUNXI=y
 CONFIG_USB_OHCI_HCD=y
 CONFIG_USB_OHCI_HCD_PLATFORM=y
+CONFIG_USB_RAW_GADGET=y
 CONFIG_USB_SUPPORT=y
