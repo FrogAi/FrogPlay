@@ -28,8 +28,9 @@ BLOCK = 0x10000
 SIZE = 0x1000000
 # Ottocast's settings page changes what comes before this in `private`, and the rest is the dongle's own for good
 IDENTITY = 240
-# What all this was tried with: the flash chip, by the name that xfel gives it, and the slot with both startup stages
-FLASH = ""
+# What all this was tried with: the flash chip, by the name that xfel gives it, and the slot with both startup stages.
+# This name only says that the chip tells by itself how it's written. All that's written is read back
+FLASH = "SFDP"
 STARTUP_STAGES = "d19af60920f3cbe112dd12e88934a6acb44b03fc739e687efc26afecbfeec56d"
 # Chosen
 TIMES = 20

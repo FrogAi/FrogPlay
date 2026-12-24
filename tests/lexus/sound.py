@@ -19,8 +19,7 @@ FORMATS = {
 }
 
 # RTP, as catplay sends it to real cars: version, type, number from 0, time in samples, source. The samples are
-# big-endian, to the car and from it. For the microphone that's a guess: 2:2649 prints bytes that read better the other
-# way around, though it doesn't say from where
+# big-endian, to the car and from it: the original software turns the microphone's around before it prints them (2:2649)
 HEADER = struct.Struct(">BBHII")
 
 # Seconds. A guess: a user of catplay counted 55 packets of 7.5 ms in another car, and the original software starts with

@@ -211,7 +211,7 @@ All from start 2.
 
 - **Music:** `SETUP` with `type` 100, `audioType` `media`, `audioFormat` 32768 (48 kHz stereo) and `audioLatencyMs` 32 (`2:2446` to `2:2456`). The car answers after **0.49 s** with `dataPort` and `streamConnectionID` (`2:2477` to `2:2489`).
 - **Siri:** the same with `speechRecognition`, `audioFormat` 64 (24 kHz mono), `input` on and the phone's own `dataPort` for the microphone (`2:2595` to `2:2608`). 14 times, answered after 0.12 to 0.28 s.
-- **Microphone:** mostly 384 bytes at a time, so 8 ms (`2:2648`), and three times 768 (`2:3859`, `2:4480`, `2:4602`). The log prints only one about every second, so when the first one comes isn't known.
+- **Microphone:** mostly 384 bytes at a time, so 8 ms (`2:2648`), and three times 768 (`2:3859`, `2:4480`, `2:4602`). The log prints only one about every second, so when the first one comes isn't known. Each sample has its high byte first: the original software turns them around before it prints them, as its program shows.
 - **The speed it plays at:** every 2 s while a sound plays, the phone's side hears it from the car. 48,000 for music (`2:2500` to `2:2507`), 24,000 for Siri, once 24,000.0098 (`2:2650`, `2:3394`). The 2 s run on through the whole session and don't start again with each sound. Twice it came late, right behind the answer to a `SETUP` that took long (`2:4131` and `2:4150`, `2:4457` and `2:4476`). So it's most likely the car's answer to a question that the phone's side asks every 2 s (a guess, the log doesn't name one).
 - **End:** `TEARDOWN` with `type` 100 (`2:2545` to `2:2553`).
 

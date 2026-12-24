@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::net::{SocketAddrV6, UdpSocket};
+use std::net::{Ipv6Addr, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
 use crate::clock;
@@ -16,14 +16,15 @@ use crate::plist::{self, Value, map};
 use crate::random;
 use crate::requests::{self, PLIST, Request};
 use crate::sign_in::{Asking, SESSION_KEY};
-use crate::speaker::{Speaker, Stream};
+use crate::speaker::{Speaker, Stream, Wish};
 use crate::streams::{MAIN, OVER};
 use crate::wireless;
 
 // How often the car hears from us, as an iPhone does it. Three other cars hung up half a minute after the last request
 const FEEDBACK_PAUSE: Duration = Duration::from_secs(2);
-// How long an answer may take, as in CatPlay
-const LIMIT: Duration = Duration::from_secs(10);
+// How long an answer may take (chosen). CatPlay has 10 s, but a car that needs 11 for a sound shouldn't lose more than
+// that sound
+const LIMIT: Duration = Duration::from_secs(15);
 
 // How long a stream of the car's for sound stays when the iPhone has nothing for it: the Lexus still plays the end of
 // what it got, and takes half a second for a new one (chosen). The main one goes with the sound itself
@@ -45,8 +46,8 @@ pub enum Said {
     Gone,
     /// Whether it has a stream for its screen now
     Screen(bool),
-    /// What it plays now where a car has one stream of that kind: what it's for, and how many samples a second it has
-    Sound(i64, Option<(String, usize)>),
+    /// What it plays now where a car has one stream of that kind
+    Sound(i64, Option<Wish>),
 }
 
 // What the car is asked, or given for an answer, when its turn comes
@@ -58,7 +59,8 @@ enum Task {
     Feedback,
     Info,
     OpenScreen(i64),
-    OpenSound(Stream),
+    // With the one that the microphone's sound comes to
+    OpenSound(Stream, UdpSocket),
     Proof(Asking),
     Record,
     Setup(Value),
@@ -225,7 +227,7 @@ impl Session {
             // Without these the session goes on. An iPhone can say things that a car doesn't know
             if matches!(
                 task, Task::CloseScreen | Task::CloseSound(_) | Task::Command(_) | Task::Feedback
-                    | Task::OpenSound(_)) {
+                    | Task::OpenSound(..)) {
                 return Ok(());
             }
             return Err(io::Error::other("the car refuses CarPlay"));
@@ -240,7 +242,7 @@ impl Session {
 
         asked.chain(&self.tasks).rev().find_map(|task| match task {
             Task::CloseSound(closed) if *closed == kind => Some(None),
-            Task::OpenSound(stream) if stream.kind == kind => Some(Some(stream)),
+            Task::OpenSound(stream, _) if stream.kind == kind => Some(Some(stream)),
             _ => None,
         })
     }
@@ -279,13 +281,10 @@ impl Session {
                     Err(error) => return Some(Err(error)),
                 }
             }
-            Task::OpenSound(wanted) => {
+            Task::OpenSound(wanted, socket) => {
                 there.set_port(stream()?);
-                let kind = wanted.kind;
-                match Speaker::new(there, wanted) {
-                    Ok(speaker) => self.speakers[place(kind)] = Some(speaker),
-                    Err(error) => return Some(Err(error)),
-                }
+                let place = place(wanted.kind);
+                self.speakers[place] = Some(Speaker::new(there, wanted, socket));
             }
             Task::Proof(asking) => {
                 let start: [u8; 16] = random::bytes();
@@ -344,7 +343,9 @@ impl Session {
                         ("latencyMs", LATENCY.into()), ("streamConnectionID", (*number).into())]);
                     ("SETUP /", PLIST, plist::write(&stream))
                 }
-                Task::OpenSound(stream) => ("SETUP /", PLIST, plist::write(&streams(stream.wanted()))),
+                Task::OpenSound(stream, socket) => {
+                    ("SETUP /", PLIST, plist::write(&streams(stream.wanted(socket))))
+                }
                 Task::Proof(asking) => ("POST /auth-setup", "application/octet-stream", asking.message()),
                 Task::Record => ("RECORD /", PLIST, vec![]),
                 Task::Setup(setup) => ("SETUP /setup", PLIST, plist::write(setup)),
@@ -503,10 +504,10 @@ impl Session {
             }
             Said::Sound(MAIN, None) if !self.has_sound => self.turn_sound(MAIN, None),
             Said::Sound(kind, None) => self.rests[place(kind)] = Some(Instant::now() + REST),
-            Said::Sound(kind, Some((purpose, rate))) => {
-                let stream = self.description.as_ref().and_then(|car| Stream::new(car, kind, &purpose, rate));
+            Said::Sound(kind, Some(wish)) => {
+                let stream = self.description.as_ref().and_then(|car| Stream::new(car, kind, &wish));
                 if stream.is_none() {
-                    println!("the car has no sound of kind {kind} for {purpose}");
+                    println!("the car has no sound of kind {kind} for {}", wish.purpose);
                 }
                 self.turn_sound(kind, stream);
             }
@@ -542,7 +543,11 @@ impl Session {
         if there.is_some() {
             self.tasks.push_back(Task::CloseSound(kind));
         }
-        self.tasks.extend(wanted.map(Task::OpenSound));
+        if let Some(stream) = wanted {
+            let socket = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).unwrap();
+            socket.set_nonblocking(true).unwrap();
+            self.tasks.push_back(Task::OpenSound(stream, socket));
+        }
     }
 }
 

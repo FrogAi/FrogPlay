@@ -1,10 +1,11 @@
 # Drives with the pretend Lexus on this PC: the part of carplay between the cable and the hotspot, in one of its own
-# tests, and an iPhone there that shows a film, plays a song, and speaks or rings. It needs root, for networks of their
-# own
+# tests, and an iPhone there that shows a film, plays a song, and speaks, rings or has a talk. It needs root, for
+# networks of their own
 import array
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from tests.carplay import carplay, iphone_picture
 from tests.lexus import modes, phone
+from tests.lexus import sound as microphone
 
 INFO = Path(phone.__file__).with_name("info.plist")
 ADDRESS = "fe80::ff:fe00:2"  # What Linux makes of the device's own
@@ -38,6 +40,14 @@ class DriveTest(unittest.TestCase):
         self.addCleanup(phone.own_network())
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         make_film(self.folder / "film.h264", 1, "320x120")
+
+    def check_delay(self, end, seconds):
+        # Whoever talks for so many seconds is heard a quarter of a second later, when the car's sound ends at the end.
+        # The Lexus itself takes 80 ms on top of that. Gives when the iPhone and the car began
+        [begun, *_], [opened] = self.gives_sound(modes.PHONE), self.opens_sound()
+        self.assertLess(opened + 0.032 + end - begun - seconds, 0.3)
+
+        return begun, opened
 
     def check_films(self, *lengths):
         # Each is as long as said, from the beginning, and came in time
@@ -86,17 +96,44 @@ class DriveTest(unittest.TestCase):
     def ends(self, kind):
         return [number for number, line in enumerate(self.lines) if line["what"] == f"{kind} ended"]
 
-    def last_gives_sound(self, owner):
-        # When the iPhone last said that it's the owner's
+    def gives_sound(self, owner):
+        # Each time that the iPhone said that it's the owner's
         return [line["time"] for line in self.lines
                 if line["what"] == "POST /command" and line["body"]["type"] == "modesChanged"
-                and line["body"]["params"]["resources"][1]["entity"] == owner][-1]
+                and line["body"]["params"]["resources"][1]["entity"] == owner]
+
+    def opens_sound(self):
+        # Each time that the car had opened its main one
+        return [line["time"] for line in self.lines
+                if line["what"] == "answer to SETUP /" and line["body"]["streams"][0]["type"] == 100]
+
+    def test_a_call(self):
+        make_speech(self.folder, 48000)
+
+        self.drive("0", "1.4 picture\n3 leave\n", speech="telephony 0.3")
+
+        _, end = check_talk(self, self.folder / "kept" / "sound-1.wav", 1.1)
+        self.check_streams()
+        begun, opened = self.check_delay(end, 1.5)
+        # What the car's microphone hears from the stream's first moment on, but for what isn't a whole packet
+        check_microphone(self, self.folder / "heard-0", 48000, 1.5 - (opened - begun) - 0.06)
+
+    def test_a_car_too_slow_for_siri(self):
+        make_speech(self.folder, 24000, 13)
+
+        self.drive("0", "1.4 picture\n14.5 leave\n", "--first-sound", "late", speech="speechRecognition 0.3")
+
+        # What's said by then is lost, and the rest is heard as if the car had been quick
+        _, end = check_talk(self, self.folder / "kept" / "sound-1.wav", 1.1)
+        begun, opened = self.check_delay(end, 13)
+        check_microphone(self, self.folder / "heard-0", 24000, 13 - (opened - begun) - 0.06)
+        self.check_films((60, 60))
 
     def test_a_direction_over_a_song(self):
         make_song(self.folder / "song.aac", 4)
         make_speech(self.folder, 16000)
 
-        self.drive("0", "1.4 picture\n5 leave\n", song="0.3 3.3", speech="101 1.2")
+        self.drive("0", "1.4 picture\n5 leave\n", song="0.3 3.3", speech="default 1.2")
 
         # The song goes on under it
         check_song(self, self.folder, 0, 2.3, 2.7)
@@ -138,13 +175,13 @@ class DriveTest(unittest.TestCase):
         check_song(self, self.folder, 4 * BURST, 0.8, 1.2, number=2)
         # The iPhone gave the sound away, so the car got it back at once and not a second later
         end, _ = self.ends("sound")
-        self.assertLess(self.lines[end]["time"] - self.last_gives_sound(modes.CAR), 0.2)
+        self.assertLess(self.lines[end]["time"] - self.gives_sound(modes.CAR)[-1], 0.2)
 
     def test_a_refused_sound(self):
         make_song(self.folder / "song.aac", 6)
 
         # By then the first part is over, and the car must not hear of the end of what it never had
-        log = self.drive("0", "1.4 picture\n4.5 leave\n", "--refuses-sound", song="0.3 0.5 1.65 3.15")
+        log = self.drive("0", "1.4 picture\n4.5 leave\n", "--first-sound", "refused", song="0.3 0.5 1.65 3.15")
 
         self.assertIn("the car answers 453", log)
         self.check_films((60, 60))
@@ -154,7 +191,7 @@ class DriveTest(unittest.TestCase):
         make_song(self.folder / "song.aac", 4)
         make_speech(self.folder, 48000)
 
-        self.drive("0", "1.4 picture\n5 leave\n", song="0.3 1.65", speech="100 1.8")
+        self.drive("0", "1.4 picture\n5 leave\n", song="0.3 1.65", speech="alert 1.8")
 
         # It has a stream of its own, though the song's was still there
         check_song(self, self.folder, 0, 0.65, 1.05)
@@ -165,16 +202,12 @@ class DriveTest(unittest.TestCase):
         make_song(self.folder / "song.aac", 7)
         make_speech(self.folder, 48000)
 
-        self.drive("0", "1.4 picture\n6.5 leave\n", song="0.3 5.8", speech="100 1.2")
+        self.drive("0", "1.4 picture\n6.5 leave\n", song="0.3 5.8", speech="alert 1.2")
 
         check_speech(self, self.folder, 2, 2)
         _, end, packet = check_song(self, self.folder, 4 * BURST, 1.2, 2.2, bursts=10, number=3)
         # The song went on without being heard, and isn't behind by more than what the car needs for a new stream
-        begun, *_ = [line["time"] for line in self.lines
-                     if line["what"] == "POST /command" and line["body"]["type"] == "modesChanged"
-                     and line["body"]["params"]["resources"][1]["entity"] == modes.PHONE]
-        *_, opened = [line["time"] for line in self.lines
-                      if line["what"] == "answer to SETUP /" and line["body"]["streams"][0]["type"] == 100]
+        begun, opened = self.gives_sound(modes.PHONE)[0], self.opens_sound()[-1]
         self.assertLess(opened - begun - packet * PACKED / 2 / RATE, 0.9)
 
     def test_a_skip(self):
@@ -186,9 +219,7 @@ class DriveTest(unittest.TestCase):
         begin, *_ = check_song(self, self.folder, 4 * BURST, 1, 1.4)
         # One stream has both, and it's heard within half a second. The Lexus itself takes 35 ms until then
         self.assertEqual(len(self.ends("sound")), 1)
-        opened = next(line["time"] for line in self.lines
-                      if line["what"] == "answer to SETUP /" and line["body"]["streams"][0]["type"] == 100)
-        self.assertLess(opened + 0.032 + begin - self.last_gives_sound(modes.PHONE), 0.5 - 0.035)
+        self.assertLess(self.opens_sound()[0] + 0.032 + begin - self.gives_sound(modes.PHONE)[-1], 0.5 - 0.035)
 
     def test_a_song(self):
         make_song(self.folder / "song.aac", 4)
@@ -203,6 +234,16 @@ class DriveTest(unittest.TestCase):
         # The iPhone kept the sound, so the car's stream went on for a second
         self.assertLess(end["time"], self.lines[-1]["time"] - 0.3)
         self.assertGreater(end["packets"] * SAMPLES / 2 / RATE, 3.4)
+
+    def test_siri_five_times(self):
+        make_speech(self.folder, 24000, 0.6)
+
+        self.drive("0", "1.4 picture\n6 leave\n", speech="speechRecognition 0.3 1.3 2.3 3.3 4.3")
+
+        self.assertEqual(len(self.check_streams()), 5)
+        for number in range(5):
+            check_talk(self, self.folder / "kept" / f"sound-{number + 1}.wav", 0.4)
+            check_microphone(self, self.folder / f"heard-{number}", 24000, 0.3)
 
     def test_the_car_takes_its_screen_back(self):
         self.drive("0", "1.4 picture\n1.8 take screen\n2.2 picture\n3.8 leave\n")
@@ -238,6 +279,17 @@ class DriveTest(unittest.TestCase):
         self.drive("", "1.4 picture\n1.6 take screen\n1.8 give screen\n2 leave\n")
 
         self.check_films()
+
+
+def check_microphone(test, path, rate, least):
+    # The iPhone hears the tone that the car's microphone does, for so many seconds at the least
+    test.assertEqual(silences("-f", "s16le", "-ar", str(rate), "-ac", "1", "-i", path), [])
+    sound = array.array("h", path.read_bytes())
+    seconds = len(sound) / rate
+
+    test.assertGreater(seconds, least)
+    waves = sum(before < 0 <= after for before, after in zip(sound, sound[1:]))
+    test.assertAlmostEqual(waves / seconds, microphone.TONE, delta=5)
 
 
 def check_song(test, folder, packet, least, most, bursts=1, number=1):
@@ -290,6 +342,24 @@ def check_speech(test, folder, number, channels):
                         for begin in range(len(sound) - len(speech))))
 
 
+def check_talk(test, path, least):
+    # The car plays it without a gap, for so many seconds at the least, at the best rate that the Lexus has for it.
+    # Gives when it begins and ends
+    with wave.open(str(path)) as file:
+        test.assertEqual((file.getframerate(), file.getnchannels()), (24000, 1))
+        begin, end = 0, file.getnframes() / 24000
+
+    quiet = silences("-i", path)
+    if quiet[:1] and quiet[0][0] <= 0:
+        _, begin = quiet.pop(0)
+    if quiet[-1:] and quiet[-1][1] > end - 0.001:
+        end, _ = quiet.pop()
+    test.assertEqual(quiet, [])
+    test.assertGreater(end - begin, least)
+
+    return begin, end
+
+
 def make_film(path, seconds, size):
     # As an iPhone sends it: 60 pictures a second, each in one unit, and only the first is a whole one. With the noise
     # it has 8 Mbit/s, near the 10 that the car's part has to carry
@@ -308,11 +378,12 @@ def make_song(path, seconds):
         "-b:a", "256k", "-c:a", "aac", path], check=True)
 
 
-def make_speech(folder, rate):
-    # A voice's pitch goes up and down. ffmpeg only gives the packets in a row, and their lengths beside them
+def make_speech(folder, rate, seconds=1.5):
+    # A voice's pitch goes up and down, here from 200 to 400 Hz. ffmpeg only gives the packets in a row, and their
+    # lengths beside them
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-        f"aevalsrc=0.4*sin(2*PI*t*(300+100*sin(2*PI*2*t))):duration=1.5:s={rate}", "-c:a", "libopus",
+        f"aevalsrc=0.4*sin(600*PI*t-50*cos(4*PI*t)):duration={seconds}:s={rate}", "-c:a", "libopus",
         "-frame_duration", "20", folder / "speech.opus"], check=True)
     said = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "packet=size", "-of", "json", folder / "speech.opus"], check=True,
@@ -331,6 +402,16 @@ def pictures(film):
         ["ffmpeg", "-v", "error", "-i", film, "-f", "framemd5", "-"], check=True, stdout=subprocess.PIPE, text=True)
 
     return [line.split(",")[-1] for line in said.stdout.splitlines() if not line.startswith("#")]
+
+
+def silences(*sound):
+    # When each silence of 20 ms or more begins and ends
+    said = subprocess.run(
+        ["ffmpeg", "-nostats", *sound, "-af", "silencedetect=n=-40dB:d=0.02", "-f", "null", "-"], check=True,
+        stderr=subprocess.PIPE, text=True)
+
+    return [(float(begin), float(end))
+            for begin, end in re.findall(r"silence_start: (\S+).*?silence_end: (\S+)", said.stderr, re.DOTALL)]
 
 
 if __name__ == "__main__":

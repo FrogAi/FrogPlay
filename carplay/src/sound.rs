@@ -12,7 +12,7 @@ use symphonia_core::packet::PacketRef;
 use symphonia_core::units::{self, Timestamp};
 
 use crate::linux::{self, Waits};
-use crate::opus::Opus;
+use crate::opus::Unpacker;
 use crate::secrecy::{self, Cipher};
 
 // How AAC's decoder hears of the music's format: AAC-LC, the fourth rate of its list, and two channels (ISO 14496-3,
@@ -24,7 +24,7 @@ const SAMPLES: usize = 1024;
 // In front of a packet's sound, with its number behind the kind. What the encryption vouches for begins at the time
 const HEADER: usize = 12;
 const NUMBER: usize = 2;
-const TIME: usize = 4;
+pub const TIME: usize = 4;
 // Behind it all: the number that it was encrypted with
 const COUNT: usize = 8;
 
@@ -39,6 +39,9 @@ const AGAIN_PAUSE: Duration = Duration::from_millis(100);
 pub const HOLD: Duration = Duration::from_millis(300);
 /// The same for all else, which has no bursts. With 80 ms, mhi2 had 6 to 33 gaps in each spoken direction
 pub const HOLD_SPEECH: Duration = Duration::from_millis(150);
+// The most packets of a talk that wait, 20 ms each: as long as that, and as what the car gets ahead of time when its
+// stream opens (speaker.rs)
+const LIVE: usize = 11;
 // The most packets that wait, about four seconds (chosen). There are more only when nobody takes them
 const MOST: usize = 190;
 
@@ -56,10 +59,13 @@ impl Format {
 
 enum Decoder {
     Aac(Box<AacDecoder>),
-    Opus(Opus),
+    Opus(Unpacker),
 }
 
 pub struct Sound {
+    // Whether all but the newest of what waits is left out
+    is_live: bool,
+
     // For the log: how many packets were asked for again, couldn't be unpacked, came, and never came, how often none
     // was left, which is once at the end of a sound that's played out, and how many waited at the least
     asked: usize,
@@ -96,8 +102,10 @@ pub struct Sound {
 
 impl Sound {
     /// `number` is the iPhone's name for the stream, and it begins `hold` after the first packet. `music` is for that
-    /// alone: the port where the iPhone hears what's missing
-    pub fn new(secret: &[u8], number: i64, iphone: IpAddr, music: Option<u16>, hold: Duration) -> Self {
+    /// alone: the port where the iPhone hears what's missing. `is_live` is for a talk, which would stay behind by as
+    /// long as the car takes to open its stream, or as we're halted
+    pub fn new(
+        secret: &[u8], number: i64, iphone: IpAddr, music: Option<u16>, hold: Duration, is_live: bool) -> Self {
         let [control, data] = [(); 2].map(|()| {
             let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
             socket.set_nonblocking(true).unwrap();
@@ -105,6 +113,8 @@ impl Sound {
         });
 
         Self {
+            is_live,
+
             asked: 0,
             broken: 0,
             came: 0,
@@ -153,21 +163,29 @@ impl Sound {
         [&self.data, &self.control].map(|socket| socket.local_addr().unwrap().port())
     }
 
+    /// Where the iPhone sends it
+    pub fn socket(&self) -> UdpSocket {
+        self.data.try_clone().unwrap()
+    }
+
     /// The next `count` samples of each channel, once it has begun. The `format` stays the same until it's flushed, and
     /// for music it's always [`Format::MUSIC`]
     pub fn take(&mut self, count: usize, format: Format) -> Option<Vec<i16>> {
         if self.turn.is_none() {
-            let (first, _) = self.held.first_key_value()?;
             if self.since?.elapsed() < self.hold {
                 return None;
             }
 
-            self.turn = Some(*first);
+            self.turn = Some(*self.held.first_key_value()?.0);
             if self.music.is_some() {
                 self.decoder = Some(Decoder::Aac(Box::new(aac())));
             } else {
-                self.decoder = Some(Decoder::Opus(Opus::new(format.channels, format.rate)));
+                self.decoder = Some(Decoder::Opus(Unpacker::new(format.channels, format.rate)));
             }
+        }
+        while self.is_live && self.held.len() > LIVE {
+            self.held.pop_first();
+            self.turn = self.held.first_key_value().map(|(number, _)| *number);
         }
 
         let count = count * format.channels;
@@ -323,6 +341,8 @@ mod tests {
 
     // How silence looks for two channels
     const SILENCE: [u8; 6] = [0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c];
+    // And in Opus
+    const QUIET: [u8; 3] = [0xf8, 0xff, 0xfe];
 
     fn packet(number: u16) -> Vec<u8> {
         packed(number, &SILENCE)
@@ -350,9 +370,26 @@ mod tests {
         let iphone = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         iphone.set_nonblocking(true).unwrap();
         let port = iphone.local_addr().unwrap().port();
-        let sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), Some(port), HOLD);
+        let sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), Some(port), HOLD, false);
 
         (sound, iphone)
+    }
+
+    #[test]
+    fn a_talk_stays_with_its_newest_packets() {
+        let mut sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), None, HOLD_SPEECH, true);
+        // Before the car takes the first, and while it takes none
+        for numbers in [0..25, 25..50] {
+            let end = i64::from(numbers.end);
+            for number in numbers {
+                sound.receive(&mut packed(number, &QUIET));
+            }
+            thread::sleep(HOLD_SPEECH);
+
+            // One packet's
+            assert!(sound.take(960, Format::MUSIC).is_some());
+            assert!(sound.held.keys().copied().eq(end - LIVE as i64 + 1..end));
+        }
     }
 
     #[test]
@@ -406,9 +443,9 @@ mod tests {
 
     #[test]
     fn speech_goes_on_over_what_is_missing() {
-        let mut sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), None, HOLD_SPEECH);
-        // How silence looks in Opus, and then something that's none
-        for (number, packet) in [(0, [0xf8, 0xff, 0xfe]), (2, [0xff; 3]), (3, [0xf8, 0xff, 0xfe])] {
+        let mut sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), None, HOLD_SPEECH, false);
+        // The one in the middle is none
+        for (number, packet) in [(0, QUIET), (2, [0xff; 3]), (3, QUIET)] {
             sound.receive(&mut packed(number, &packet));
         }
         sound.work();

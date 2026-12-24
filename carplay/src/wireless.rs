@@ -126,6 +126,13 @@ impl Session {
         self.streams.as_mut()?.sound(kind, count, format)
     }
 
+    /// Gives the iPhone the `samples` that the car's microphone heard next, with `rate` of them a second, if it listens
+    pub fn speak(&mut self, samples: &[i16], rate: usize) {
+        if let Some(streams) = &mut self.streams {
+            streams.speak(samples, rate);
+        }
+    }
+
     /// Gives the iPhone a command, which is a property list, and says whether it's there to hear it. `is_waited` is
     /// whether the car waits for the answer
     pub fn tell(&mut self, command: &[u8], is_waited: bool) -> bool {
@@ -339,6 +346,7 @@ pub mod tests {
     use crate::plist::{Value, map};
     use crate::sign_in::Iphone;
     use crate::sign_in::tests::{THEIR_ID, check, dongle};
+    use crate::speaker::Wish;
 
     /// The iPhone's
     pub fn key() -> Ed25519KeyPair {
@@ -493,7 +501,8 @@ pub mod tests {
         pictures.write_all(&settings).unwrap();
         assert!(!work(&mut session));
 
-        assert_eq!(session.said(), [Said::Screen(true), Said::Sound(100, Some(("alert".into(), 48_000)))]);
+        let wish = Wish { with_microphone: false, rate: 48_000, purpose: "alert".into() };
+        assert_eq!(session.said(), [Said::Screen(true), Said::Sound(100, Some(wish))]);
         assert_eq!(session.picture().unwrap(), settings);
 
         // The car says two things, and waits for the answer to the second

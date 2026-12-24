@@ -22,12 +22,14 @@ COMMANDS = {"disableBluetooth", "duckAudio", "hidSetInputMode", "modesChanged", 
 ENDS_AFTER = 0.05  # Seconds a stream goes on after its TEARDOWN, so what was on its way still counts. Chosen
 HANGS_UP_AFTER = 30  # Seconds without a request. A guess, from three other cars in catplay's issues 64, 75 and 78
 
-# Seconds until an answer, from 3:771 to 3:1104, 2:1150 to 2:1165, 2:2446 to 2:2489 and 2:2595 to 2:2641
+# Seconds until an answer, from 3:771 to 3:1104, 2:1150 to 2:1165 and 2:2446 to 2:2489. For a sound with the microphone
+# it's the longest of the 14 in start 2
 AUTH_SETUP_AFTER = 0.5
 CALLS_BEFORE = 0.01
 COMMANDS_AFTER = 0.11
 INFO_AFTER = 0.02
-MICROPHONE_AFTER = 0.13
+LATE_AFTER = 11  # Longer than the 10 s that CatPlay gives an answer
+MICROPHONE_AFTER = 0.28
 PICTURE_AFTER = 0.02
 RECORD_AFTER = 0.07
 REFUSES_AFTER = 0.5  # Chosen: nothing else comes from the car by then, so the phone has to go on by itself
@@ -287,13 +289,15 @@ class Session:
                         self.car.kept.note("car", "refused")
                         web.write(writer, "RTSP/1.0 403 Forbidden", {"CSeq": headers["cseq"]})
                         break
-                    # What a car says then is chosen, from RTSP's own list
-                    if self.car.refuses_sound and method == "SETUP" and self.opens_sound(body):
-                        self.car.refuses_sound = False
-                        await asyncio.sleep(REFUSES_AFTER)
-                        self.car.kept.note("car", "refused")
-                        web.write(writer, "RTSP/1.0 453 Not Enough Bandwidth", {"CSeq": headers["cseq"]})
-                        continue
+                    if self.car.first_sound and method == "SETUP" and self.opens_sound(body):
+                        first_sound, self.car.first_sound = self.car.first_sound, None
+                        if first_sound == "refused":
+                            await asyncio.sleep(REFUSES_AFTER)
+                            self.car.kept.note("car", "refused")
+                            # Chosen, from RTSP's own list
+                            web.write(writer, "RTSP/1.0 453 Not Enough Bandwidth", {"CSeq": headers["cseq"]})
+                            continue
+                        await asyncio.sleep(LATE_AFTER)
 
                     answer = await self.answer(method, path, body)
                     self.car.kept.note("car", f"answer to {method} {path}", body=answer)

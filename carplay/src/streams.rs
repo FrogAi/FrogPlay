@@ -11,11 +11,13 @@ use crate::clock::{self, Clock};
 use crate::iap2::Message;
 use crate::line::Door;
 use crate::linux::Waits;
+use crate::microphone::Microphone;
 use crate::plist::{self, Value, map};
 use crate::requests;
 use crate::screen::{self, Screen};
 use crate::secrecy::{KEY, Pieces};
 use crate::sound::{self, Format, Sound};
+use crate::speaker::Wish;
 use crate::wired::Said;
 
 /// The kinds of streams with sound: the main one, music, and one that plays over them. A car has the first two in one
@@ -64,13 +66,13 @@ pub struct Streams {
 // A stream with sound
 struct Voice {
     kind: i64,
-    rate: usize,
 
     // Until when what's left of it may still be heard, once the iPhone has closed it
     end: Option<Instant>,
-    // What it's for, in the iPhone's words
-    purpose: String,
+    // As long as the iPhone listens
+    microphone: Option<Microphone>,
     sound: Sound,
+    wish: Wish,
 }
 
 impl Streams {
@@ -154,6 +156,7 @@ impl Streams {
                 MAIN | OVER => {
                     for voice in self.voices.iter_mut().filter(|voice| voice.kind == kind) {
                         voice.end = Some(Instant::now() + END);
+                        voice.microphone = None;
                     }
                 }
                 // Nobody wants to hear more of that
@@ -179,6 +182,14 @@ impl Streams {
     /// newest has it
     pub fn sound(&mut self, kind: i64, count: usize, format: Format) -> Option<Vec<i16>> {
         self.voices.iter_mut().rfind(|voice| of_car(voice.kind) == kind)?.sound.take(count, format)
+    }
+
+    /// Gives the iPhone the `samples` that the car's microphone heard next, with `rate` of them a second, if it listens
+    pub fn speak(&mut self, samples: &[i16], rate: usize) {
+        let newest = self.voices.iter_mut().rfind(|voice| of_car(voice.kind) == MAIN);
+        if let Some(microphone) = newest.and_then(|voice| voice.microphone.as_mut()) {
+            microphone.hear(samples, rate);
+        }
     }
 
     /// Gives the iPhone a command, which is a property list, and says whether it's there to hear it. `is_waited` is
@@ -282,7 +293,8 @@ impl Streams {
             MAIN | MUSIC | OVER => {
                 let format = asked.get("audioFormat")?.number()?;
                 let purpose = asked.get("audioType")?.text()?.to_string();
-                println!("it's for {purpose}, in format {format:#x}");
+                let with_microphone = asked.get("input") == Some(&true.into());
+                println!("it's for {purpose}, in format {format:#x}, with the microphone: {with_microphone}");
                 let (hold, music, rate);
                 if kind == MUSIC {
                     hold = sound::HOLD;
@@ -294,11 +306,19 @@ impl Streams {
                     (_, rate) = *OPUS.iter().find(|(number, _)| *number == format)?;
                 }
 
-                let sound = Sound::new(&self.secret, name.number()?, self.iphone, music, hold);
+                let number = name.number()?;
+                let sound = Sound::new(&self.secret, number, self.iphone, music, hold, with_microphone);
+                let mut microphone = None;
+                if with_microphone {
+                    let iphone = (self.iphone, asked.get("dataPort")?.number()?.try_into().ok()?).into();
+                    microphone = Some(Microphone::new(&self.secret, number, rate, sound.socket(), iphone));
+                }
+
                 let [data, control] = sound.ports().map(port);
-                said.push(Said::Sound(of_car(kind), Some((purpose.clone(), rate))));
+                let wish = Wish { with_microphone, rate, purpose };
+                said.push(Said::Sound(of_car(kind), Some(wish.clone())));
                 self.voices.retain(|voice| voice.kind != kind);
-                self.voices.push(Voice { kind, rate, end: None, purpose, sound });
+                self.voices.push(Voice { kind, end: None, microphone, sound, wish });
 
                 map([("controlPort", control), ("dataPort", data), ("streamConnectionID", name), ("type", kind.into())])
             }
@@ -330,7 +350,7 @@ impl Streams {
         let kinds: Vec<_> = self.voices.extract_if(.., is_over).map(|voice| of_car(voice.kind)).collect();
         for kind in kinds {
             let next = self.voices.iter().rfind(|voice| of_car(voice.kind) == kind);
-            said.push(Said::Sound(kind, next.map(|voice| (voice.purpose.clone(), voice.rate))));
+            said.push(Said::Sound(kind, next.map(|voice| voice.wish.clone())));
         }
     }
 }

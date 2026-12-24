@@ -1,7 +1,8 @@
 //! A drive with the pretend Lexus of tests/lexus, which tests/carplay/test_drive.py starts, and dongle_drive.py on the
 //! dongle: all of the program between the cable and the hotspot, with an iPhone that shows a film for as long as it has
-//! the screen, plays a song, and speaks or rings.
+//! the screen, plays a song, and speaks, rings or has a talk.
 
+mod ear;
 mod song;
 
 use std::collections::VecDeque;
@@ -51,9 +52,12 @@ type Packets = Vec<(u8, Vec<u8>)>;
 #[derive(Clone)]
 struct Media {
     film: Packets,
+    // Where what it hears goes
+    folder: PathBuf,
+    // What its speech is for, and when it begins each time
+    purpose: String,
     song: Vec<Vec<u8>>,
-    // With the kind of its stream, and when it begins
-    speech: Option<(i64, Duration)>,
+    speeches: VecDeque<Duration>,
     spoken: Vec<Vec<u8>>,
     times: VecDeque<[Duration; 2]>,
 }
@@ -72,6 +76,8 @@ struct Iphone {
     song: Option<Song>,
     speech: Option<Song>,
     start: Instant,
+    // Where its talk is among the appStates
+    talk: Option<usize>,
 }
 
 struct Film {
@@ -105,7 +111,7 @@ impl Iphone {
         let start = Instant::now();
         let mut iphone = Self {
             asked: 4, clock, events, feedback: start, film: None, line, media, modes, secret, song: None, speech: None,
-            start };
+            start, talk: None };
         if iphone.modes.claims.iter().any(|claim| claim.get("resourceID") == Some(&SCREEN.into())) {
             iphone.tell_modes();
         } else {
@@ -129,7 +135,7 @@ impl Iphone {
             "changeModes" => {
                 self.modes.change(command.get("params").unwrap());
                 self.tell_modes();
-                answer = map([("params", self.modes.state()), ("status", 0.into())]);
+                answer = map([("params", self.state()), ("status", 0.into())]);
             }
             "requestUI" => self.take_screen(),
             _ => {}
@@ -179,7 +185,7 @@ impl Iphone {
         if self.song.is_none() && self.media.times.front().is_some_and(|[begin, _]| *begin <= now) {
             self.give(SOUND, IPHONE);
             let (secret, number) = (self.secret, i64::from(self.asked));
-            self.song = Some(Song::new(&secret, number, MUSIC, |stream| self.set_up(stream)));
+            self.song = Some(Song::new(&secret, number, "media", |stream| self.set_up(stream)));
         }
         if let Some(song) = &mut self.song {
             song.work(&self.media.song);
@@ -193,16 +199,18 @@ impl Iphone {
         port_in(&opened.get("streams").unwrap().list()[0], "dataPort")
     }
 
-    // Speaks once, over a song or whatever else there is, and closes the stream with the last packet. To ring, it needs
-    // the sound for itself
+    // Speaks over a song or whatever else there is, and closes the stream with the last packet. For all but a direction
+    // it needs the sound for itself
     fn speak(&mut self) {
-        if let Some((kind, begin)) = self.media.speech && begin <= self.start.elapsed() {
-            if kind == MAIN {
+        let now = self.start.elapsed();
+        if self.speech.is_none() && self.media.speeches.pop_front_if(|begin| *begin <= now).is_some() {
+            let purpose = self.media.purpose.clone();
+            self.talk = ["speechRecognition", "telephony"].iter().position(|talk| *talk == purpose);
+            if purpose != "default" {
                 self.give(SOUND, IPHONE);
             }
             let (secret, number) = (self.secret, i64::from(self.asked));
-            self.speech = Some(Song::new(&secret, number, kind, |stream| self.set_up(stream)));
-            self.media.speech = None;
+            self.speech = Some(Song::new(&secret, number, &purpose, |stream| self.set_up(stream)));
         }
 
         let Some(speech) = &mut self.speech else {
@@ -211,12 +219,27 @@ impl Iphone {
         speech.work(&self.media.spoken);
         if speech.sent.len() == self.media.spoken.len() {
             let kind = speech.kind;
+            if let Some(ear) = &speech.ear {
+                let heard: Vec<_> = ear.heard.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+                fs::write(self.media.folder.join(format!("heard-{}", self.media.speeches.len())), heard).unwrap();
+            }
             self.speech = None;
+            self.talk = None;
             self.end(kind);
             if kind == MAIN && self.song.is_none() {
                 self.give(SOUND, CAR);
             }
         }
+    }
+
+    fn state(&self) -> Value {
+        let mut state = self.modes.state();
+        if let Some(talk) = self.talk && let Value::Map(state) = &mut state
+            && let Some(Value::List(talks)) = state.get_mut("appStates") && let Value::Map(talk) = &mut talks[talk] {
+            talk.insert("entity".into(), 1.into());
+        }
+
+        state
     }
 
     fn take_screen(&mut self) {
@@ -232,7 +255,7 @@ impl Iphone {
     }
 
     fn tell_modes(&mut self) {
-        let command = map([("params", self.modes.state()), ("type", "modesChanged".into())]);
+        let command = map([("params", self.state()), ("type", "modesChanged".into())]);
         self.ask("POST /command", &command);
     }
 
@@ -347,20 +370,20 @@ fn port_in(said: &Value, name: &str) -> u16 {
     said.get(name).unwrap().number().unwrap() as u16
 }
 
-fn times(name: &str) -> Vec<Duration> {
-    env::var(name).unwrap_or_default().split_whitespace()
-        .map(|seconds| Duration::from_secs_f64(seconds.parse().unwrap())).collect()
+fn times(all: &str) -> Vec<Duration> {
+    all.split_whitespace().map(|seconds| Duration::from_secs_f64(seconds.parse().unwrap())).collect()
 }
 
 // DRIVE is the folder with the film, the song and the speech, which has each packet's length in front of it. The car
 // finds the cable there too, unless CABLE names a file for that. IPHONE says how many seconds after the car has told
 // about itself the iPhone comes, leaves, comes back, and so on, and SONG how many after that it plays, stops, plays on,
-// and so on. SPEECH has the kind of the stream for the speech, and how many seconds after it came the iPhone speaks
+// and so on. SPEECH has what the speech is for, and how many seconds after it came the iPhone speaks each time
 #[test]
 #[ignore = "tests/carplay/test_drive.py runs it"]
 fn a_drive() {
     let folder = PathBuf::from(env::var("DRIVE").unwrap());
     let speech = env::var("SPEECH").unwrap_or_default();
+    let (purpose, speeches) = speech.split_once(' ').unwrap_or_default();
     let mut rest = fs::read(folder.join("speech")).unwrap_or_default();
     let mut spoken = Vec::new();
     while let Some((length, _)) = rest.split_first_chunk() {
@@ -369,13 +392,14 @@ fn a_drive() {
     }
     let media = Media {
         film: packets(&fs::read(folder.join("film.h264")).unwrap()),
+        folder: folder.clone(),
+        purpose: purpose.into(),
         song: song::packets(&fs::read(folder.join("song.aac")).unwrap_or_default()),
-        speech: speech.split_once(' ')
-            .map(|(kind, begin)| (kind.parse().unwrap(), Duration::from_secs_f64(begin.parse().unwrap()))),
+        speeches: times(speeches).into(),
         spoken,
-        times: times("SONG").chunks(2).map(|part| [part[0], part[1]]).collect(),
+        times: times(&env::var("SONG").unwrap()).chunks(2).map(|part| [part[0], part[1]]).collect(),
     };
-    let times = times("IPHONE");
+    let times = times(&env::var("IPHONE").unwrap());
 
     let mut session = session();
     let port = session.calls.local_addr().unwrap().port();

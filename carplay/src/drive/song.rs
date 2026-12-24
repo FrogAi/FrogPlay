@@ -1,19 +1,22 @@
 //! A sound as an iPhone sends it. Of a song some packets come at once, and then none for as long as they last. A few
-//! get lost, and come again when they're asked for. Of all else each packet comes when it's due.
+//! get lost, and come again when they're asked for. Of all else each packet comes when it's due, but for a few that are
+//! late, and in a call and for Siri the iPhone listens too.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
+use super::ear::Ear;
 use crate::linux;
 use crate::plist::{Value, map};
 use crate::secrecy::{self, Cipher};
-use crate::streams::{MAIN, MUSIC};
+use crate::streams::{MAIN, MUSIC, OVER};
 
-// Of so many packets of a song one gets lost
-const LOST: usize = 25;
+// Of so many packets one gets lost in a song, and in all else is late by that. Those behind it wait for it (chosen)
+const SOME: usize = 25;
+const LATE: Duration = Duration::from_millis(100);
 
-const HEADER: usize = 12;
-const TIME: usize = 4;
+pub const HEADER: usize = 12;
+pub const TIME: usize = 4;
 
 pub struct Song {
     // How many packets come at once
@@ -26,26 +29,35 @@ pub struct Song {
     control: UdpSocket,
     dongle: SocketAddr,
     due: Instant,
+    pub ear: Option<Ear>,
     pause: Duration,
     /// What went out, lost or not
     pub sent: Vec<Vec<u8>>,
 }
 
 impl Song {
-    /// `open` has the dongle open a stream, and gives the port for it. Of the `kind` [`MAIN`] it's a phone that rings
-    pub fn new(secret: &[u8], number: i64, kind: i64, open: impl FnOnce(Value) -> u16) -> Self {
-        let (purpose, format, burst, step, rate) = match kind {
-            MAIN => ("alert", 0x4000_0000, 1, 960, 48_000),
-            MUSIC => ("media", 0x80_0000, 18, 1024, 48_000),
-            _ => ("default", 0x1000_0000, 1, 320, 16_000),
+    /// `open` has the dongle open a stream for that `purpose`, and gives the port for it
+    pub fn new(secret: &[u8], number: i64, purpose: &str, open: impl FnOnce(Value) -> u16) -> Self {
+        let (kind, format, burst, step, rate) = match purpose {
+            "alert" | "telephony" => (MAIN, 0x4000_0000, 1, 960, 48_000),
+            "media" => (MUSIC, 0x80_0000, 18, 1024, 48_000),
+            "speechRecognition" => (MAIN, 0x2000_0000, 1, 480, 24_000),
+            _ => (OVER, 0x1000_0000, 1, 320, 16_000),
         };
 
         let control = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         control.set_nonblocking(true).unwrap();
-        let port = open(map([
+        let mut stream = map([
             ("audioFormat", format.into()), ("audioType", purpose.into()),
             ("controlPort", i64::from(control.local_addr().unwrap().port()).into()),
-            ("streamConnectionID", number.into()), ("type", kind.into())]));
+            ("streamConnectionID", number.into()), ("type", kind.into())]);
+        let mut ear = None;
+        if let "speechRecognition" | "telephony" = purpose && let Value::Map(stream) = &mut stream {
+            let new = Ear::new(secret, number, rate as usize);
+            stream.extend([("dataPort".into(), i64::from(new.port()).into()), ("input".into(), true.into())]);
+            ear = Some(new);
+        }
+        let port = open(stream);
 
         Self {
             burst,
@@ -56,6 +68,7 @@ impl Song {
             control,
             dongle: (Ipv4Addr::LOCALHOST, port).into(),
             due: Instant::now(),
+            ear,
             pause: Duration::from_secs(1) * step * burst as u32 / rate,
             sent: vec![],
         }
@@ -70,7 +83,14 @@ impl Song {
                 linux::send(&self.control, &[&[0x80, 0xd6, 0, 0, 0, 0], &packet[2..]].concat(), from);
             }
         }
-        if Instant::now() < self.due {
+        if let Some(ear) = &mut self.ear {
+            ear.work(self.dongle);
+        }
+        let mut due = self.due;
+        if self.kind != MUSIC && self.sent.len() % SOME == SOME - 1 {
+            due += LATE;
+        }
+        if Instant::now() < due {
             return;
         }
 
@@ -84,7 +104,7 @@ impl Song {
             packet.extend(sound);
             packet.extend((number as u64).to_le_bytes());
 
-            if self.kind != MUSIC || number % LOST != LOST - 1 {
+            if self.kind != MUSIC || number % SOME != SOME - 1 {
                 linux::send(&self.control, &packet, self.dongle);
             }
             self.sent.push(packet);

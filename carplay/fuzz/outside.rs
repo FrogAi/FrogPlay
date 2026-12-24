@@ -112,7 +112,7 @@ fuzz_target!(|data: &[u8]| {
 
     // Music and speech from an iPhone that has the key, and what comes again when it's asked for, from anyone
     for music in [Some(9), None] {
-        let mut sound = Sound::new(&[1; KEY], 1, Ipv4Addr::LOCALHOST.into(), music, Duration::ZERO);
+        let mut sound = Sound::new(&[1; KEY], 1, Ipv4Addr::LOCALHOST.into(), music, Duration::ZERO, false);
         let mut cipher = Cipher::new(secrecy::stream_key(&[1; KEY], 1), [0; 8]);
         let iphone = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         for (number, part) in data.chunks(400).cycle().take(22).enumerate() {

@@ -1,7 +1,7 @@
-//! One of the car's streams for sound: what the iPhone plays goes on to it unpacked, one packet each time it's due.
+//! One of the car's streams for sound: what the iPhone plays goes on to it unpacked, one packet each time it's due, and
+//! what the car's microphone hears comes back.
 
-use std::io;
-use std::net::{Ipv6Addr, SocketAddrV6, UdpSocket};
+use std::net::{SocketAddrV6, UdpSocket};
 
 use crate::clock;
 use crate::linux::{self, Waits};
@@ -15,6 +15,9 @@ const SAMPLES: usize = 352;
 // (chosen). CatPlay has 100 ms, and the original software 375
 const AHEAD: u64 = (73 << 32) / 1000;
 
+// In front of a packet's samples
+const HEADER: usize = 12;
+
 // What a car calls the unpacked formats that Opus can give, the best first
 const FORMATS: [(i64, Format); 8] = [
     (0x4000, Format { channels: 1, rate: 48_000 }), (0x8000, Format::MUSIC),
@@ -22,9 +25,23 @@ const FORMATS: [(i64, Format); 8] = [
     (0x10, Format { channels: 1, rate: 16_000 }), (0x20, Format { channels: 2, rate: 16_000 }),
     (0x4, Format { channels: 1, rate: 8_000 }), (0x8, Format { channels: 2, rate: 8_000 })];
 
+/// What a sound of the iPhone's needs of the car
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wish {
+    pub with_microphone: bool,
+
+    /// How many samples a second it has
+    pub rate: usize,
+
+    /// What it's for, in the iPhone's words, which are the car's too
+    pub purpose: String,
+}
+
 /// What a car can be asked to open
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stream {
+    with_microphone: bool,
+
     pub kind: i64,
     // What the car calls the format
     number: i64,
@@ -49,41 +66,50 @@ pub struct Speaker {
 }
 
 impl Stream {
-    /// What the `car` has for a sound of the iPhone's with that `purpose` and `rate`: the same rate, or else its best
-    pub fn new(car: &Value, kind: i64, purpose: &str, rate: usize) -> Option<Self> {
-        let listed;
+    /// What the `car` has for a sound of the iPhone's: the same rate, or else its best
+    pub fn new(car: &Value, kind: i64, wish: &Wish) -> Option<Self> {
+        let &Wish { with_microphone, rate, ref purpose } = wish;
+        let mut listed;
         if purpose == "media" {
             // The original software asks the Lexus for this one, and AAC gives no other
             listed = 0x8000;
         } else {
             let mut formats = car.get("audioFormats")?.list().iter();
             let format = formats.find(|format| {
-                format.get("type") == Some(&kind.into()) && format.get("audioType") == Some(&purpose.into())
+                format.get("type") == Some(&kind.into()) && format.get("audioType") == Some(&purpose.as_str().into())
             })?;
             listed = format.get("audioOutputFormats")?.number()?;
+            // Both ways have the same
+            if with_microphone {
+                listed &= format.get("audioInputFormats")?.number()?;
+            }
         }
 
         let mut formats = FORMATS.into_iter().filter(|(number, _)| listed & number != 0);
         let (number, format) = formats.clone().find(|(_, format)| format.rate == rate).or_else(|| formats.next())?;
 
-        Some(Self { kind, number, format, purpose: purpose.into() })
+        Some(Self { with_microphone, kind, number, format, purpose: purpose.clone() })
     }
 
-    /// The words that ask for it. The original software gives the Lexus 32 ms until it's heard
-    pub fn wanted(&self) -> Value {
-        map([
+    /// The words that ask for it, with the `socket` for what the microphone hears. The original software gives the
+    /// Lexus 32 ms until it's heard
+    pub fn wanted(&self, socket: &UdpSocket) -> Value {
+        let mut wanted = map([
             ("audioFormat", self.number.into()), ("audioLatencyMs", 32.into()),
-            ("audioType", self.purpose.as_str().into()), ("type", self.kind.into())])
+            ("audioType", self.purpose.as_str().into()), ("type", self.kind.into())]);
+        if self.with_microphone && let Value::Map(wanted) = &mut wanted {
+            let port = i64::from(socket.local_addr().unwrap().port());
+            wanted.extend([("dataPort".into(), port.into()), ("input".into(), true.into())]);
+        }
+
+        wanted
     }
 }
 
 impl Speaker {
-    /// `car` is where it has opened the `stream`
-    pub fn new(car: SocketAddrV6, stream: Stream) -> io::Result<Self> {
-        let socket = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0))?;
-        socket.set_nonblocking(true)?;
-
-        Ok(Self {
+    /// `car` is where it has opened the `stream`, which was asked for with the `socket`
+    pub fn new(car: SocketAddrV6, stream: Stream, socket: UdpSocket) -> Self {
+        Self {
             number: 0,
             time: 0,
 
@@ -93,21 +119,31 @@ impl Speaker {
             car,
             socket,
             stream,
-        })
+        }
     }
 
     pub fn wait(&self, waits: &mut Waits) {
+        waits.readable(&self.socket);
         waits.until(clock::moment(self.due));
     }
 
-    /// When the `iphone` has nothing to play or is none, silence goes on
+    /// When the `iphone` has nothing to play or is none, silence goes on, and nobody gets to know what the microphone
+    /// hears
     pub fn work(&mut self, mut iphone: Option<&mut Session>) {
+        let Stream { format, kind, .. } = self.stream;
+
+        while let Some((packet, from)) = linux::received(&self.socket) {
+            if from.ip() == *self.car.ip() && let Some(sound) = packet.get(HEADER..) && let Some(iphone) = &mut iphone {
+                let samples: Vec<_> = sound.as_chunks().0.iter().copied().map(i16::from_be_bytes).collect();
+                iphone.speak(&samples, format.rate);
+            }
+        }
+
         // After a halt, what the car should have played by now is left out. All that follows would come as late as that
         let late = clock::now().saturating_sub(self.due).saturating_sub(AHEAD) / self.length;
         self.due += late * self.length;
         self.time = self.time.wrapping_add(late as u32 * SAMPLES as u32);
 
-        let Stream { format, kind, .. } = self.stream;
         while self.due <= clock::now() {
             let samples = iphone.as_mut().and_then(|iphone| iphone.sound(kind, SAMPLES, format))
                 .unwrap_or_else(|| vec![0; SAMPLES * format.channels]);
@@ -123,7 +159,7 @@ impl Speaker {
 
 #[cfg(test)]
 mod tests {
-    use std::net::SocketAddr;
+    use std::net::{Ipv6Addr, SocketAddr};
     use std::time::Duration;
     use std::{iter, thread};
 
@@ -131,21 +167,32 @@ mod tests {
     use crate::streams::{MAIN, OVER};
     use crate::wireless::tests::session;
 
-    // With the car's end of it
-    fn speaker(stream: Stream) -> (Speaker, UdpSocket) {
+    fn socket() -> UdpSocket {
         let socket = UdpSocket::bind((Ipv6Addr::LOCALHOST, 0)).unwrap();
         socket.set_nonblocking(true).unwrap();
-        let SocketAddr::V6(car) = socket.local_addr().unwrap() else {
+
+        socket
+    }
+
+    // With the car's end of it
+    fn speaker(stream: Stream) -> (Speaker, UdpSocket) {
+        let car = socket();
+        let SocketAddr::V6(place) = car.local_addr().unwrap() else {
             panic!();
         };
 
-        (Speaker::new(car, stream).unwrap(), socket)
+        (Speaker::new(place, stream, socket()), car)
+    }
+
+    fn wish(with_microphone: bool, rate: usize, purpose: &str) -> Wish {
+        Wish { with_microphone, rate, purpose: purpose.into() }
     }
 
     #[test]
     fn a_call_goes_on_at_its_own_rate() {
         let (mut speaker, car) = speaker(Stream {
-            kind: MAIN, number: 0x10, format: Format { channels: 1, rate: 16_000 }, purpose: "telephony".into() });
+            with_microphone: false, kind: MAIN, number: 0x10, format: Format { channels: 1, rate: 16_000 },
+            purpose: "telephony".into() });
 
         speaker.work(None);
         // Each lasts 22 ms, and 73 are there at once. With 48 kHz it would be 10 packets
@@ -155,25 +202,29 @@ mod tests {
 
     #[test]
     fn a_car_gets_the_iphones_rate_or_its_own_best() {
-        let format = |kind: i64, purpose: &str, listed: i64| {
-            map([("audioOutputFormats", listed.into()), ("audioType", purpose.into()), ("type", kind.into())])
+        let format = |kind: i64, purpose: &str, listed: i64, heard: i64| {
+            map([
+                ("audioInputFormats", heard.into()), ("audioOutputFormats", listed.into()),
+                ("audioType", purpose.into()), ("type", kind.into())])
         };
-        // As the Lexus has them
+        // As the Lexus has them, but for a microphone that's worse
         let car = map([("audioFormats", vec![
-            format(MAIN, "alert", 0x8800), format(MAIN, "telephony", 0x54), format(OVER, "default", 0x4400)].into())]);
-        let number = |kind, purpose, rate| Stream::new(&car, kind, purpose, rate).map(|stream| stream.number);
+            format(MAIN, "alert", 0x8800, 0), format(MAIN, "telephony", 0x54, 0x14),
+            format(OVER, "default", 0x4400, 0)].into())]);
+        let number = |kind, wish| Stream::new(&car, kind, &wish).map(|stream| stream.number);
 
-        assert_eq!(number(MAIN, "alert", 48_000), Some(0x8000));
-        assert_eq!(number(MAIN, "telephony", 16_000), Some(0x10));
-        assert_eq!(number(MAIN, "telephony", 48_000), Some(0x40));
-        assert_eq!(number(OVER, "default", 16_000), Some(0x4000));
-        assert_eq!(number(MAIN, "default", 16_000), None);
+        assert_eq!(number(MAIN, wish(false, 48_000, "alert")), Some(0x8000));
+        assert_eq!(number(MAIN, wish(false, 16_000, "telephony")), Some(0x10));
+        assert_eq!(number(MAIN, wish(false, 48_000, "telephony")), Some(0x40));
+        assert_eq!(number(MAIN, wish(true, 48_000, "telephony")), Some(0x10));
+        assert_eq!(number(OVER, wish(false, 16_000, "default")), Some(0x4000));
+        assert_eq!(number(MAIN, wish(false, 16_000, "default")), None);
     }
 
     #[test]
     fn a_halt_leaves_out_what_is_late() {
         let mut iphone = session();
-        let (mut speaker, car) = speaker(Stream::new(&map([]), MAIN, "media", 48_000).unwrap());
+        let (mut speaker, car) = speaker(Stream::new(&map([]), MAIN, &wish(false, 48_000, "media")).unwrap());
         // The time of each packet that the car gets now
         let mut times = || {
             speaker.work(Some(&mut iphone));

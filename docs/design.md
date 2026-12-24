@@ -50,10 +50,11 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `linux.rs` | What Rust's library doesn't have of Linux: Bluetooth's connections, news about devices and networks, some settings of connections, and waiting for several things at once |
 | `log.rs` | The log of starts |
 | `main.rs` | The main loop, and the order of a start |
+| `microphone.rs` | What the car's microphone hears, as the iPhone wants it |
 | `modes.rs` | Who has the screen and the sound while no iPhone is there to say it |
 | `names.rs` | What's said and asked on a network about who has CarPlay where |
 | `networks.rs` | Finds the car's network, and has Linux use it |
-| `opus.rs` | Unpacks Opus |
+| `opus.rs` | Unpacks Opus, and packs what the microphone hears |
 | `page.rs` | The settings page and its icon |
 | `pairing.rs` | Bluetooth's settings, and who may pair and connect |
 | `password.rs` | The password step of the iPhone's first pairing |
@@ -68,7 +69,7 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `set_up.rs` | What every first program needs from Linux |
 | `sign_in.rs` | Signs the iPhone in on its CarPlay connection: the pairing, the short check, and the chip's proof. Asks the car for its chip's proof |
 | `sound.rs` | A sound of the iPhone's: holds it packed, asks for what's missing of music, and unpacks it when its turn comes |
-| `speaker.rs` | One of the car's streams for sound: which format it gets, and packet by packet by our own clock |
+| `speaker.rs` | One of the car's streams for sound: which format it gets, packet by packet by our own clock, and what its microphone sends back |
 | `states.rs` | The three lines that `init` waits for |
 | `storage.rs` | The settings and the pairing, which outlive a loss of power |
 | `streams.rs` | What a session has beside the connection where the iPhone asks: one where we do, the clock, the streams |
@@ -141,7 +142,7 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 **Directions, messages and ringing** are Opus, and begin after 0.15 s, since they come packet by packet. A direction goes to the car's second stream for sound, which plays over the first, and all else shares the first with the music: the newest has it. Opus gives any rate by itself, so each gets the iPhone's own where the car has that for it, and the car's best where not. The iPhone closes such a stream once it has sent the last packet. What still waits here then goes to the car to its end, or the car would never get a sound that's shorter than the half second it takes to open its stream. Only a newer sound for the same stream of the car's cuts it off. When the iPhone gives the sound away together with it, the car's stream closes right behind the last packet, and whether the Lexus still plays that is for the car to show. A song that stays open under a ring isn't kept meanwhile, and comes back where it is by then.
 
-**The microphone** goes the other way: unpacked from the car, packed as Opus for the iPhone, at the car's own rates.
+**A talk,** which is a call or Siri, is such a sound of the iPhone's with the car's microphone beside it. The car is asked for both ways at once, at the iPhone's own rate where it has that for both, and the best that it has where not. What the microphone hears comes unpacked at the car's own rate, and goes on to the iPhone as Opus, 20 ms a packet, as soon as there's enough for one. Opus takes any rate of the car's, so nothing is converted. It ends when the iPhone closes its stream, or gets a newer sound that isn't a talk. No more than the newest 0.22 s of a talk wait here, since it would otherwise stay behind by as long as the car took to open its stream, or as we were halted. That's 0.15 s, and the 73 ms that the car gets ahead of time. Whoever calls is heard 0.24 s later, as measured on the PC, and the Lexus says that it takes 0.08 s itself. While a car takes 11 s to open its stream, what's said is lost, but neither the rest nor the session.
 
 **Buttons, touchpad and vibration** pass through as they come. The iPhone is told that the touchpad can vibrate, and its commands for that go to the car.
 

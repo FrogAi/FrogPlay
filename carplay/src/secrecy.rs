@@ -12,6 +12,8 @@ pub const KEY: usize = 32;
 const COUNT: usize = 8;
 // The name of the key for what the iPhone sends in a stream
 const FROM_IPHONE: &str = "DataStream-Output-Encryption-Key";
+// And for what it gets there
+const TO_IPHONE: &str = "DataStream-Input-Encryption-Key";
 const LENGTH: usize = 2;
 // The most in a piece of ours, as Apple's own code has it (HAP/HAPIPSecurityProtocol.h)
 const PIECE: usize = 1024;
@@ -21,7 +23,8 @@ pub const TAG: usize = 16;
 
 /// What goes one way. Each part has a number, and only opens as the one it was
 pub struct Cipher {
-    number: u64,
+    /// Of the next part
+    pub number: u64,
 
     key: LessSafeKey,
 }
@@ -112,7 +115,7 @@ impl Pieces {
 
     /// For a stream with this number, both ways
     pub fn stream(secret: &[u8], number: i64) -> Self {
-        Self::new(secret, &salt(number), [FROM_IPHONE, "DataStream-Input-Encryption-Key"])
+        Self::new(secret, &salt(number), [FROM_IPHONE, TO_IPHONE])
     }
 
     // The names are of the key for what comes in, and of the other
@@ -130,6 +133,11 @@ pub fn key(secret: &[u8], salt: &str, name: &str) -> [u8; KEY] {
     extracted.expand(&[name.as_bytes()], &CHACHA20_POLY1305).unwrap().fill(&mut key).unwrap();
 
     key
+}
+
+/// For what the car's microphone hears for the stream with this number
+pub fn microphone_key(secret: &[u8], number: i64) -> [u8; KEY] {
+    key(secret, &salt(number), TO_IPHONE)
 }
 
 /// For what the iPhone sends in the stream with this number
@@ -183,9 +191,13 @@ pub mod tests {
             key(&secret, "Pair-Verify-Encrypt-Salt", "Pair-Verify-Encrypt-Info").to_vec(),
             hex("4088b4ce1491e289da3f5462e5faee3d061d2c3f8734cefeb0216982a7eb32a7"));
         // The iPhone writes half of the numbers as negative ones
+        let number = 16383638551771759633_u64 as i64;
         assert_eq!(
-            stream_key(&secret, 16383638551771759633_u64 as i64).to_vec(),
+            stream_key(&secret, number).to_vec(),
             hex("2fd26ad3ea352e8fec259b4f60d802c57014b9dd64b9aeeac117368119ec39f0"));
+        assert_eq!(
+            microphone_key(&secret, number).to_vec(),
+            hex("b8eeb9b07d0cff31534e957d83926e4836100b961d9fc5bd07fc6d46d78e395f"));
     }
 
     #[test]
