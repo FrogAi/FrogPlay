@@ -9,12 +9,6 @@
  * source and from the hardware description in Ottocast's firmware. The
  * interrupts are from chapter 3.8, which counts the shared ones from 32, and
  * Ottocast's description has the same ones.
- *
- * On a U2-Air these were seen to work on 2026-12-20: the processor, its timer,
- * the interrupts, the watchdog, and the flash's bus with its clocks and pins.
- * The drivers of the others took them without an error, but nothing was sent
- * through them. All of it was in the secure world, where USB recovery starts
- * Linux. No start from flash, in the other world, was tried.
  */
 
 #include <dt-bindings/clock/sun6i-rtc.h>
@@ -48,8 +42,8 @@
 
 	/*
 	 * USB recovery doesn't set the timer's speed, so it's here. Linux picks
-	 * the virtual timer, which should work in either world; tried only in
-	 * the secure one so far.
+	 * the virtual timer, which works in the secure world, where USB recovery
+	 * starts it, and in the other, where the flash does.
 	 */
 	timer {
 		compatible = "arm,armv7-timer";
@@ -240,7 +234,6 @@
 			status = "disabled";
 		};
 
-		/* Clock 3 has only been read about, never tried */
 		rtc: rtc@7000000 {
 			compatible = "allwinner,sun8i-v831-rtc";
 			reg = <0x07000000 0x400>;

@@ -48,7 +48,7 @@ fn wait() {
 
 fn main() {
     drivers::load("/files/modules");
-    // The last driver's, on any channel of any chip
+    // On any channel of any chip
     linux::open_at(Kind::Serial, &[linux::BLUETOOTH, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
     println!("Bluetooth is there");
 

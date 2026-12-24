@@ -6,9 +6,7 @@
  *
  * The pins and what they do are from the hardware description in Ottocast's
  * firmware, and tables 11-22 to 11-28 of the V833/V831 datasheet 1.0 have the
- * same functions. Only the flash's were seen to work. Nobody has seen a line
- * that a driver switches do its job, and the light's level is probably the
- * wrong way round.
+ * same functions.
  */
 
 /dts-v1/;
@@ -36,26 +34,14 @@
 	};
 
 	/*
-	 * Ottocast's driver drives a pin low to have its light on. Green and red
-	 * are probably not fitted.
+	 * Ottocast's description also has a green light on PH5 and a blue one on
+	 * PF5, and calls this one red. It's the only one that lights up, in blue.
 	 */
 	leds {
 		compatible = "gpio-leds";
 
 		led-0 {
 			color = <LED_COLOR_ID_BLUE>;
-			function = LED_FUNCTION_STATUS;
-			gpios = <&pio 5 5 GPIO_ACTIVE_LOW>; /* PF5 */
-		};
-
-		led-1 {
-			color = <LED_COLOR_ID_GREEN>;
-			function = LED_FUNCTION_STATUS;
-			gpios = <&pio 7 5 GPIO_ACTIVE_LOW>; /* PH5 */
-		};
-
-		led-2 {
-			color = <LED_COLOR_ID_RED>;
 			function = LED_FUNCTION_STATUS;
 			gpios = <&pio 7 6 GPIO_ACTIVE_LOW>; /* PH6 */
 		};

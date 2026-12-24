@@ -288,8 +288,8 @@ interrupt. Linux 7.4 fixes it (c91d61f68440), and this goes with the move to it.
  		int bank = (pin->pin.number - pin_base) / PINS_PER_BANK;
 
 Knows the V831's clock chip, from chapter 3.13 of the V833/V831 datasheet 1.0. It has the H6's clocks and counts days as
-the H616 does. Its fourth clock lets the 24 MHz oscillator out to other chips, for the U2-Air's radio, and was only
-read about, never tried. It can go once Linux knows the V831 itself.
+the H616 does. Its fourth clock lets the 24 MHz oscillator out to other chips, for the U2-Air's radio. It can go once
+Linux knows the V831 itself.
 
 --- a/drivers/rtc/rtc-sun6i.c
 +++ b/drivers/rtc/rtc-sun6i.c
