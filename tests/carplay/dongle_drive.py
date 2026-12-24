@@ -1,6 +1,7 @@
 # Drives with the pretend Lexus at the other end of the dongle's USB port, and a film, a song and a call in place of
 # what an iPhone shows and plays. They need what tests/linux/dongle.py says, Zig 0.17.1 on the PATH, and the path of a
-# Linux with tests/linux/swap.options in DONGLE_SWAP_LINUX
+# Linux with tests/linux/swap.options in DONGLE_SWAP_LINUX. usbipd sends the dongle's data on to WSL over TCP. Now and
+# then a segment gets lost there and only comes again after 0.3 s, so a single gap that long is the PC's
 import json
 import os
 import re

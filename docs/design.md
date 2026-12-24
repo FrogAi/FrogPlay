@@ -1,6 +1,6 @@
 # Design
 
-How the software on the dongle is put together. It isn't built yet: this is what gets built. A number says where it comes from: *measured* on a dongle, *counted* from sizes and speeds, *estimated*, or *chosen*.
+How the software on the dongle is put together. The update isn't built yet, nor is what a line says that of. A number says where it comes from: *measured* on a dongle, *counted* from sizes and speeds, *estimated*, or *chosen*.
 
 ## Programs
 
@@ -138,7 +138,7 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 **The car's first picture is always a whole one,** whichever half is ready first. The iPhone starts each stream of pictures with one, and all of them wait in the iPhone's own connection until the car's screen is open. So nothing is kept here, and the iPhone isn't asked for one.
 
-**Sound to the car** arrives packed and leaves unpacked, at a rate that the car lists. It waits packed, and music begins 0.3 s after its first packet, since the iPhone sends it in bursts (chosen, until the dongle has measured them). From then on the car gets each packet by our clock, which is the one it asks for, 73 ms before it's due (chosen), so a short halt here isn't heard. A song stays as far behind as it began, which is more when the car was slow to open its stream or the Wi-Fi was silent for a moment. The next pause or skip makes up for it: it throws away what's held, at once. The car's stream stays open for a second without music, silent, since the Lexus takes half a second to open a new one, and a skip would have to wait for that.
+**Sound to the car** arrives packed and leaves unpacked, at a rate that the car lists. It waits packed, and music begins 0.3 s after its first packet, since the iPhone sends it in bursts (chosen, until the dongle has measured them). From then on the car gets each packet by our clock, which is the one it asks for, 73 ms before it's due (chosen), so a short halt here isn't heard. A song stays as far behind as it began, but for the two clocks, which drift apart by about 0.1 s in an hour (counted). After some hours without a pause it may run dry once and wait 0.3 s again. It's more when the car was slow to open its stream or the Wi-Fi was silent for a moment. The next pause or skip makes up for it: it throws away what's held, at once. The car's stream stays open for a second without music, silent, since the Lexus takes half a second to open a new one, and a skip would have to wait for that.
 
 **Directions, messages and ringing** are Opus, and begin after 0.15 s, since they come packet by packet. A direction goes to the car's second stream for sound, which plays over the first, and all else shares the first with the music: the newest has it. Opus gives any rate by itself, so each gets the iPhone's own where the car has that for it, and the car's best where not. The iPhone closes such a stream once it has sent the last packet. What still waits here then goes to the car to its end, or the car would never get a sound that's shorter than the half second it takes to open its stream. Only a newer sound for the same stream of the car's cuts it off. When the iPhone gives the sound away together with it, the car's stream closes right behind the last packet, and whether the Lexus still plays that is for the car to show. A song that stays open under a ring isn't kept meanwhile, and comes back where it is by then.
 
@@ -154,7 +154,7 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone's picture arrives.
 
-- **Pairing is open** when no iPhone is paired, and for a few minutes when the setup tool on the PC asks for it. It never opens because the paired iPhone is away.
+- **Pairing is open** when no iPhone is paired. It never opens because the paired iPhone is away. The PC can have the dongle forget its iPhone over USB recovery (`tools/recovery/forget.py`), and then the next one may pair.
 - **Only the paired iPhone is called.** Ottocast's software calls whatever connected last, and once that was a laptop.
 - **Other devices may join the hotspot,** as one did in each start in the car. The iPhone is the one that has the keys from pairing.
 
@@ -163,12 +163,12 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 | What | Then |
 | :- | :- |
 | The iPhone ends Bluetooth during CarPlay | CarPlay goes on. The accessory messages move into the Wi-Fi session, so the car's position still reaches the iPhone |
-| Our program crashes | `init` starts it again. It first goes back to being an iPhone on a cable, then asks the iPhone over Wi-Fi |
+| Our program crashes | `init` starts it again. It first goes back to being an iPhone on a cable, then calls the iPhone |
 | Our program or Linux hangs | The watchdog restarts the dongle |
 | The car hangs up, goes away, or never comes back after the swap | The dongle goes back to being an iPhone on a cable, so the car can start over |
 | The driver ends CarPlay | The same, and the iPhone isn't called until the car asks to swap (`0x51`) |
-| The car has been gone for 5 minutes and the power is still on | The radio goes off until a car asks, or for an update on |
-| The iPhone drops out | Ask it over Wi-Fi first, then call it over Bluetooth |
+| The car has been gone for 5 minutes and the power is still on | The radio goes off until a car asks, or for an update on. Not built yet |
+| The iPhone drops out | Call it over Bluetooth. Asking it over Wi-Fi first isn't built yet |
 | The iPhone isn't there, or is locked and doesn't hear the call | Call again half a second after the last call is reported over. An iPhone in use hears every call in about a second. One that nobody touches hears them at some times and not at others, and a locked one may hear none for 12 minutes (measured at the desk), so a longer rest only loses time |
 | The iPhone was told where our CarPlay is, and it hasn't signed in there within 10 s (chosen) | Hang up, and call it again after 6 s (chosen) |
 | The storage takes no more | CarPlay goes on with the new value until the power goes, and the log says so |
@@ -177,7 +177,7 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 
 The light is on while something still has to be saved, and off once it is. So it's on while CarPlay runs, and goes off within a second of its end.
 
-Every wait for the car, the iPhone, a driver or a program has a limit. They're all in one list at the top of the file they belong to, each with where its number comes from.
+Every wait for the car, the iPhone, a driver or a program has a limit, but for one: a car that's there and never asks for CarPlay may be asking its driver first. They're all in one list at the top of the file they belong to, each with where its number comes from.
 
 ## An update
 
@@ -193,8 +193,8 @@ When a car asks, the update stops where it is and the hotspot comes back. An iPh
 
 ## What the PC can ask
 
-- **At the install,** over USB recovery, the setup tool writes the country and the home Wi-Fi into the storage.
-- **While the dongle is a USB device,** it can ask for USB recovery (`tools/recovery/ask.py`), which no car asks for and an iPhone refuses. Not built yet are two more: open pairing for a few minutes, and stay a USB device until the next start. The last one is the test mode, for the desk.
+- **At the install,** over USB recovery, the setup tool writes the country into the storage, and another one when the first was wrong. The home Wi-Fi isn't built yet.
+- **While the dongle is a USB device,** it can ask for USB recovery (`tools/recovery/ask.py`), which no car asks for and an iPhone refuses. Not built yet is one more: stay a USB device until the next start, the test mode for the desk.
 
 ## The flash
 
@@ -239,7 +239,7 @@ The last 100 starts. It's what our programs print anyway, and Linux's own errors
 - Then comes a line when each step in "The order of a start" is reached, and one with why each session ended. What the car or the iPhone says and nobody here knows is there by its number and size, never with what was in it.
 - When the dongle is ready, when CarPlay runs and when that ends, `init` adds how busy the processor was and what memory is left. That's for the car visits and goes after them.
 - `init` takes out every hardware address.
-- Lines are written while CarPlay comes up, the last one with the first picture, since the car may take the power without a session's end. While CarPlay runs they wait in memory, up to 64 KB (chosen), and are written when it ends.
+- Lines are written while CarPlay comes up, the last one with the first picture, since the car may take the power without a session's end. While CarPlay runs they wait in memory, the newest 64 KB (chosen), and are written when it ends.
 
 ## Limits
 
