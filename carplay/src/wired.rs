@@ -187,9 +187,14 @@ impl Session {
             self.take(said);
         }
 
-        while self.line.read()? {}
-        while let Some(answer) = requests::take(&mut self.line.received)? {
-            self.answered(&answer)?;
+        // A car that hangs up may have said why right before
+        loop {
+            while let Some(answer) = requests::take(&mut self.line.received)? {
+                self.answered(&answer)?;
+            }
+            if !self.line.read()? {
+                break;
+            }
         }
         if self.asked.as_ref().is_some_and(|(_, limit)| *limit <= now) {
             return Err(io::Error::other("the car didn't answer in time"));
