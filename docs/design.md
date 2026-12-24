@@ -11,7 +11,7 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `hostapd` | The hotspot | `carplay` ends too, and `init` starts both again |
 
 - `init` is a small program of its own inside Linux's file, since `carplay` lies in the packed files that it has to open first. Both copies hold the same Linux, so it reads in the loader's word START which one it belongs to. When that's neither, it ends without a write. So Linux started from memory on a dongle that still has Ottocast's software never touches the flash.
-- `init` owns all that only an installed dongle has: the clock chip's words, the record of both copies, the log of starts and the light. It learns what to do from three lines that `carplay` prints (`states.rs`). So `carplay` is the same program in a test from memory, and nothing in it asks whether it's installed.
+- `init` owns all that only an installed dongle has: the count of starts in the clock chip, the record of both copies, the log of starts and the light. It learns what to do from three lines that `carplay` prints (`states.rs`). So `carplay` is the same program in a test from memory, and nothing in it asks whether it's installed.
 - `carplay` starts `hostapd` with the settings from the storage. For an update it stops it and starts `wpa_supplicant` in its place, since the radio can't do both at once.
 - What ends by itself is started again once. If it ends again before CarPlay has run, or the radio isn't there within its limit, the dongle restarts. That's one more failed start, so a version that can't run loses its turn.
 - No other program runs. Linux does the Bluetooth connections, the hotspot's radio, and the network. `carplay` does the rest itself, giving out addresses and finding names on the network included.
@@ -35,6 +35,7 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `cable.rs` | The cable to the car: an iPhone on it, the swap of USB roles, and back |
 | `car.rs` | What the car is told in the accessory protocol: which iPhone we are |
 | `clock.rs` | The iPhone's clock, which every time in its session is by, and ours, which the car goes by |
+| `clock_chip.rs` | The words that outlive a restart, and the restart itself |
 | `copies.rs` | The record of both copies in the flash: which one goes first |
 | `description.rs` | What the iPhone is told about the car |
 | `display.rs` | The car's screen, picture by picture |
@@ -105,7 +106,7 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 - **The iPhone on the cable is in our program,** through what Linux calls a raw gadget: Linux passes on every question of the car, and the program answers it. Linux's usual ways can't show what an iPhone does. One refuses its sound part, which is in the configuration that the Lexus picks, one takes a single configuration, and Linux's own sound and keyboard parts look different from an iPhone's. Linux's documentation calls raw gadget a tool for tests, since a program can describe a broken device with it. Ours only ever describes this one. It has a thread of its own, so the car gets its answers while everything else still starts.
 - **The network to the car comes up by itself,** beside the accessory protocol, and neither waits for the other.
 - **No car, no call.** On a charger the iPhone is left alone and the dongle can fetch an update. The Lexus asks us to swap 1.0 to 1.5 s after its first question (measured in the car). A call at that question would come sooner. Whether that's worth it is for the work on the starting time.
-- **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` says so, and `init` writes 3 to START and takes the recovery mark away. When that takes more than 20 seconds (chosen, ten times what it takes), `init` restarts the dongle. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. A 4 in START is for a restart that was planned, such as the one after an update. Nothing writes it yet.
+- **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` says so, and `init` writes 3 to START and takes the recovery mark away. When that takes more than 20 seconds (chosen, ten times what it takes), `init` restarts the dongle. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. A 4 in START is for a restart that was planned: the one into USB recovery that the PC asks for, and later the one after an update.
 - **The car's description is read at every start,** and the iPhone's session waits for it. The Lexus gives its screen and its controls new IDs each time (measured in the car), so an iPhone that went ahead with the last ones would have to start over.
 - **The car is held after its session is set up, before its screen opens.** The log keeps how long the car stays there, and whether it gives up.
 - **The hotspot stays up when the iPhone is slow.** Ottocast's software takes it down after 12 s and starts over, which lost about 21 s each time (measured in the car).
@@ -188,7 +189,7 @@ When a car asks, the update stops where it is and the hotspot comes back. An iPh
 ## What the PC can ask
 
 - **At the install,** over USB recovery, the setup tool writes the country and the home Wi-Fi into the storage.
-- **While the dongle is a USB device,** it can ask for three things that no car asks for: open pairing for a few minutes, go into USB recovery, or stay a USB device until the next start. The last one is the test mode, for the desk.
+- **While the dongle is a USB device,** it can ask for USB recovery (`tools/recovery/ask.py`), which no car asks for and an iPhone refuses. Not built yet are two more: open pairing for a few minutes, and stay a USB device until the next start. The last one is the test mode, for the desk.
 
 ## The flash
 
@@ -219,6 +220,8 @@ The next start goes to the newer copy that's under its limit: 5 failed starts, o
 A new version that gets five starts without a car goes behind the old one, and only the version after it is fetched. That stays, since to our software a broken USB port looks the same as no car.
 
 **The storage** holds the settings, the pairing, and the hotspot's name and key. It has no file system. Everything in it is a record like the loader's: a name, a rising number, a size, the data and a checksum, one behind the other. The newest good one with a name counts. A cut while writing leaves a bad record at the end, and the one before still counts. Two blocks take turns: when one is full, the other is erased and gets all that counts, and the first stays whole until then. What only has to be random, such as the hotspot's key, `carplay` makes itself at its first start, so none of it goes through the PC. A version that needs a setting in a new form saves it under a new name and leaves the old one alone, so going back works.
+
+**The install** writes all of it over USB recovery (`tools/recovery/install.py`). First Ottocast's U-Boot starts the loader 20 times from memory, with a copy that lies where only Ottocast's update mode looks. Then the loader goes in, then everything else, and the record last. A loss of power before the loader leaves Ottocast's software, and one after it leads back to USB recovery. Only the half second while the loader is written has nothing to fall back on.
 
 **The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. Each begins with its number, its first start, and a checksum of both.
 

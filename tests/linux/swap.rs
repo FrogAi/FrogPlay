@@ -2,9 +2,12 @@
 //! program of a Linux built with swap.options, run with `dummy_hcd.num=2 <the car's wait>`, in milliseconds. The cable
 //! gets the second port, and the car comes back on the first, with a half of the accessory protocol and a network as
 //! the Lexus has them. The first time it leaves by itself, and the second time the dongle's turn ends while it's there.
+//! One that comes too late asks for USB recovery then, as the PC does.
 
 #[path = "../../carplay/src/cable.rs"]
 mod cable;
+#[path = "../../carplay/src/clock_chip.rs"]
+mod clock_chip;
 #[allow(dead_code)]
 #[path = "../../carplay/src/dongle.rs"]
 mod dongle;
@@ -31,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, iter, thread};
 
+use clock_chip::ClockChip;
 use dongle::Port;
 use gadget::{make_gadget, wait_until};
 use linux::Kind;
@@ -241,6 +245,11 @@ fn main() {
             println!("the turn was over before the car came");
             wait_until(Duration::MAX, || device(APPLE).is_some());
             println!("the iPhone is back");
+
+            // As `init` leaves it once a start is good. The restart comes before the wait is over
+            ClockChip::open().set(clock_chip::RECOVERY, 0);
+            ask(&open(&device(APPLE).unwrap()), 0x40, 0xee, 0, 0);
+            thread::sleep(LIMIT);
             return;
         }
 

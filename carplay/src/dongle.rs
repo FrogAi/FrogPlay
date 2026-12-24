@@ -1,12 +1,17 @@
-//! What's special to the U2-Air. So far that's its USB port, which is a device for the car at first, and its host after
-//! the swap of roles. Linux's pretend ports have no roles, so there the other end goes off in place of that.
+//! What's special to the U2-Air: the way into its USB recovery, and its USB port, which is a device for the car at
+//! first, and its host after the swap of roles. Linux's pretend ports have no roles, so there the other end goes off in
+//! place of that.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::clock_chip::{self, ClockChip, PLANNED, RECOVERY, START};
+
 // The part of the chip that the port belongs to as a host (V831 datasheet, memory mapping)
 const HOST: &str = "5101000.usb";
 const PORTS: &str = "/sys/class/udc";
+// Has the V831's first startup stage stay in USB recovery, which takes it away again
+const MARK: u32 = 0x5aa5_a55a;
 // Linux then gives a device its address first, and waits less before (include/linux/usb.h, USB_PORT_QUIRK_OLD_SCHEME
 // and USB_PORT_QUIRK_FAST_ENUM). It saved 0.15 s of 0.34 on a pretend port, measured on the dongle
 const QUICK: &str = "3";
@@ -47,6 +52,15 @@ impl Port {
     pub fn be_host(&self) {
         fs::write(&self.role, self.host).unwrap();
     }
+}
+
+/// Restarts into USB recovery
+pub fn recover() -> ! {
+    let chip = ClockChip::open();
+    chip.set(START, chip.get(START) & 0xffff_0000 | PLANNED);
+    chip.set(RECOVERY, MARK);
+
+    clock_chip::restart()
 }
 
 // Where Linux keeps the settings of the one port that `host` has

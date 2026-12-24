@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from loader import build
-from tests.linux import dongle, emulator
+from tests.linux import emulator
 from tests.loader import test_loader
 from tests.loader.test_loader import A, B, BLOCKS, FIRST_TRY, FLASH, SECOND_TRY
 from tools.recovery import flash, memory, second_stage
@@ -58,8 +58,8 @@ class DongleLoaderTest(unittest.TestCase):
         memory.write(PROGRAMS, self.programs)
         second_stage.start(self.loader, build.PLACE)
 
-        dongle.wait_until_recovery(False)
-        dongle.wait_until_recovery(True)
+        memory.wait_until_recovery(False)
+        memory.wait_until_recovery(True)
 
         words = struct.unpack("<5I", memory.read(CLOCK_CHIP, 20))
         memory.set_up(self.chip)
@@ -73,8 +73,8 @@ class DongleLoaderTest(unittest.TestCase):
         memory.set_up(self.chip)
         memory.start(build.build(source=HERE / "rounds.rs"))
 
-        dongle.wait_until_recovery(False)
-        dongle.wait_until_recovery(True)
+        memory.wait_until_recovery(False)
+        memory.wait_until_recovery(True)
 
         total, same, _, slowest = struct.unpack("<4I", memory.read(CLOCK_CHIP, 16))
         print(f"The slowest of {same} rounds took {slowest / 24000:.0f} ms for {len(boot) >> 10} KB")

@@ -1,9 +1,15 @@
-# Packs what lies beside our Linux in the flash into one file, as Linux mounts it at /files. The same files always make
-# the same one
+# Packs what tests/check.py built into the files that go into the flash. What lies beside our Linux becomes one file, as
+# Linux mounts it at /files, and the same files always make the same one. In WSL, from the project's folder:
+#   python3 -B -m tools.pack <build folder> <version> <new folder>
+# <version> is a whole number that goes up with each
 import subprocess
+import sys
 import tempfile
 
 from pathlib import Path
+
+from loader import build as loader
+from tools.launcher import build
 
 
 def pack(files):
@@ -37,3 +43,17 @@ def software(linux, radio, carplay):
         "hostapd": radio / "hostapd",
         **{f"modules/{file.name}": file for file in (linux.parent / "modules").iterdir()},
     }
+
+
+if __name__ == "__main__":
+    built, version, target = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+    linux = built / "linux/linux.bin"
+    carplay = built / "cargo" / build.DONGLE / "release/carplay"
+
+    target.mkdir()
+    (target / "files.bin").write_bytes(pack(software(linux, built / "radio", carplay)))
+    # The loader reads whole words
+    data = linux.read_bytes()
+    (target / "linux.bin").write_bytes(data + bytes(-len(data) % 4))
+    (target / "loader.bin").write_bytes(loader.image(loader.build()))
+    (target / "version").write_text(version)

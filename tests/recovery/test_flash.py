@@ -68,6 +68,13 @@ class FlashTest(unittest.TestCase):
 
         self.assertEqual(self.path.read_bytes(), self.backup)
 
+    def test_backup_that_isnt_whole_is_refused(self):
+        for copy in ["first", "second"]:
+            (self.folder / f"{copy}.bin").write_bytes(self.backup[:-1])
+
+        with self.assertRaisesRegex(ValueError, "the whole flash"):
+            flash.load_backup(self.folder)
+
     def test_copies_that_differ_are_refused(self):
         (self.folder / "first.bin").write_bytes(b"one")
         (self.folder / "second.bin").write_bytes(b"two")
@@ -103,6 +110,12 @@ class FlashTest(unittest.TestCase):
             end += size
 
         self.assertEqual(end, SIZE)
+
+    def test_startup_stages_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "never written"):
+            flash.write(0x50000, b"new")
+
+        self.assertEqual(self.path.read_bytes(), self.backup)
 
     def test_too_much_data_is_refused(self):
         with self.assertRaisesRegex(ValueError, "holds 65536 bytes"):

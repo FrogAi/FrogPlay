@@ -1,19 +1,20 @@
 //! The cable to the car. The dongle is an iPhone there until the car asks to swap roles, and then the car's host. When
 //! the car doesn't come as a device, or leaves, or its turn ends, the dongle is an iPhone again, and the car can start
-//! over. It has a thread of its own, so the car gets its answers while the rest of the program still starts.
+//! over. The PC can have it go into USB recovery in place of a swap. It has a thread of its own, so the car gets its
+//! answers while the rest of the program still starts.
 
 use std::fs::File;
 use std::io;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::dongle::Port;
+use crate::dongle::{self, Port};
 use crate::linux::{self, Kind, Waits};
-use crate::pose::Iphone;
+use crate::pose::{self, Iphone};
 use crate::usb::{ACCESSORY, Usb};
 
-// Linux doesn't say when the car has our yes, so it gets this long for it (chosen, other software took 8 with the
-// Lexus)
+// Linux doesn't say when the other end has our yes, so it gets this long for it (chosen, other software took 8 with
+// the Lexus)
 const YES: Duration = Duration::from_millis(10);
 // Four times what the Lexus took from its question to being there, 0.72 to 0.73 s in three starts (chosen)
 const CAR: Duration = Duration::from_secs(3);
@@ -32,9 +33,13 @@ pub fn run(port: Port, serial: &str) -> File {
 
     thread::spawn(move || {
         loop {
-            iphone.answer();
-            println!("the car swaps");
+            let asked = iphone.answer();
             thread::sleep(YES);
+            if asked == pose::RECOVER {
+                println!("the PC asks for USB recovery");
+                dongle::recover();
+            }
+            println!("the car swaps");
             match hold_car(&port, linux::call(Kind::Cable, &TURNS).unwrap()) {
                 Ok(()) => println!("the car's turn is over"),
                 Err(error) => println!("the car is gone: {error}"),

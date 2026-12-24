@@ -82,9 +82,8 @@ class InitTest(unittest.TestCase):
 .*1 \d+ while CarPlay runs: it's in the log: false, and the lights are 1+
 .*1 \d+ after it: it's in the log: true, and the lights are 0+
 .*1 \d+ carplay ended with exit status: 0\n""".replace("^1", "\n1"))
-        # The drivers are there already when it's started again. The second end in a row restarts the dongle, and nothing
-        # of it leads to recovery. What was said last is only sure to be in Linux's kept log, where the next start finds
-        # it
+        # The drivers are there already when it's started again. The second end in a row restarts the dongle, not into
+        # recovery. What was said last is only sure to be in Linux's kept log, where the next start finds it
         self.assertRegex(emulator.log(start), "(?s)" + ".*".join([
             "Bluetooth is there", "Bluetooth is there", "carplay is started again", "the dongle restarts"]))
         self.assertEqual(ending(start), (0, 0))

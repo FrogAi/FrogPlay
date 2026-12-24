@@ -38,6 +38,8 @@ const SET_INTERFACE: [u8; 2] = [1, 11];
 const ABILITIES: [u8; 2] = [0xc0, 0x53];
 const POWER: [u8; 2] = [0x40, 0x40];
 const SWAP: [u8; 2] = [0x40, 0x51];
+/// Into USB recovery, for the PC. No car asks for it, and an iPhone refuses it (chosen)
+pub const RECOVER: [u8; 2] = [0x40, 0xee];
 
 // CarPlay with a swap of roles
 const CAN: [u8; 4] = [1, 0, 0, 0];
@@ -135,15 +137,20 @@ impl Iphone {
         Self { configuration: 0, open: Vec::new(), serial: serial.into(), port: file }
     }
 
-    /// Answers the car until it has its yes to a swap
-    pub fn answer(&mut self) {
+    /// Answers until there's a yes to a swap or to RECOVER, and says to which
+    pub fn answer(&mut self) -> [u8; 2] {
         loop {
             let mut news = News { kind: 0, size: 8, request: [0; 8] };
             // Linux writes no more of the request than `size` says
             linux(unsafe { ioctl(self.port.as_raw_fd(), NEXT, &mut news) });
             match news.kind {
                 DISCONNECTED | RESET => self.start_over(),
-                REQUEST if self.take(news.request) => return,
+                REQUEST => {
+                    let [direction, what, ..] = news.request;
+                    if self.take(news.request) && [RECOVER, SWAP].contains(&[direction, what]) {
+                        return [direction, what];
+                    }
+                }
                 _ => {}
             }
         }
@@ -196,7 +203,7 @@ impl Iphone {
         }
     }
 
-    // Whether that was a yes to a swap
+    // Whether that was a yes
     fn take(&mut self, [direction, what, low, high, .., size_low, size_high]: [u8; 8]) -> bool {
         let request = [direction, what];
         let size = u16::from_le_bytes([size_low, size_high]);
@@ -207,7 +214,7 @@ impl Iphone {
             ABILITIES => Some(CAN.to_vec()),
             CONFIGURATION => Some(vec![self.configuration]),
             DESCRIPTION => described(high, low, &self.serial),
-            POWER | SET_INTERFACE | SWAP => Some(Vec::new()),
+            POWER | RECOVER | SET_INTERFACE | SWAP => Some(Vec::new()),
             SET_CONFIGURATION if usize::from(low) <= CONFIGURATIONS.len() => {
                 self.configure(low);
                 Some(Vec::new())
@@ -223,11 +230,12 @@ impl Iphone {
 
         // An answer fails when the car has started over since it asked. Linux refuses every later request then, until
         // this one is refused
-        if !answer.is_some_and(|answer| self.send(answer, size.into())) {
+        let sent = answer.is_some_and(|answer| self.send(answer, size.into()));
+        if !sent {
             unsafe { ioctl(self.port.as_raw_fd(), REFUSE, 0) };
-            return false;
         }
-        request == SWAP
+
+        sent
     }
 }
 

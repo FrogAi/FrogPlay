@@ -46,6 +46,7 @@ class LoaderTest(unittest.TestCase):
         b = {B: copy("B")}
         good_a = {A: copy("A", STATE=FINE)}
         both = {BLOCKS[0]: record(1, a, b)}
+        trial = {A: memory.assemble(memory.HERE / "trial.S", CLOCK_CHIP=CLOCK_CHIP, WATCHDOG=WATCHDOG)}
         damaged = bytearray(copy("A"))
         damaged[-1] ^= 1
         # What follows A in the flash, B included, up to four bytes past the most that the loader takes
@@ -73,6 +74,7 @@ class LoaderTest(unittest.TestCase):
                 BLOCKS[0]: record(1, a, b)[:32].ljust(64, b"\xff") + record(2, b, a)}, 0, 1),
             "record in the last place": (a | b | {BLOCKS[1]: record(1, a, b) * 1023 + record(2, b, a)}, 0, 1),
             "runs well": (good_a | b | {BLOCKS[0]: record(1, good_a, b)}, 0, 3),
+            "trial": (trial | {BLOCKS[0]: record(1, trial, {})}, 0, 1),
         }
         with ThreadPoolExecutor(4) as pool:
             running = {name: pool.submit(starts, cls.loader, *case) for name, case in cases.items()}
@@ -103,8 +105,8 @@ class LoaderTest(unittest.TestCase):
             listed = subprocess.run(["mkimage", "-l", file.name], check=True, stdout=subprocess.PIPE, text=True).stdout
 
         self.assertEqual(len(image), BLOCK)
-        self.assertRegex(listed, r"ARM Linux Kernel Image \(no loading done\) \(uncompressed\)")
-        self.assertRegex(listed, r"Load Address: 0+\nEntry Point: +0+\n")
+        self.assertRegex(listed, r"ARM Linux Kernel Image \(uncompressed\)")
+        self.assertRegex(listed, r"Load Address: 4007f840\nEntry Point: +4007f840")
 
     def test_newest_good_record_counts(self):
         for name in ["newest in the first block", "newest in the second block", "record behind a damaged one",
@@ -123,6 +125,10 @@ class LoaderTest(unittest.TestCase):
     def test_start_after_a_good_one(self):
         self.assertEqual(self.starts["planned restart"], [("A", A | FIRST_TRY, B | PLANNED, 0)])
         self.assertEqual(self.starts["runs well"], [("A", A | FINE, 0, 0)] + 2 * [("A", A | FINE, A | FINE, 0)])
+
+    def test_trial_says_that_it_ran(self):
+        # tools/recovery/install.py asks for this before it writes the loader
+        self.assertEqual(self.starts["trial"], [("", A | FINE, 0, MARK)])
 
     def test_two_hangs_in_a_row_end_in_recovery(self):
         self.assertEqual(self.starts["both hang"], [

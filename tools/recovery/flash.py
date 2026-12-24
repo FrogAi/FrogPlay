@@ -46,6 +46,9 @@ def load_backup(folder):
     first, second = [(folder / f"{copy}.bin").read_bytes() for copy in ["first", "second"]]
     if first != second:
         raise ValueError("The backup's two copies differ")
+    start, size = SLOTS["UDISK"]
+    if len(first) != start + size:
+        raise ValueError(f"The backup has {len(first)} bytes, and the whole flash {start + size}")
 
     return first
 
@@ -65,6 +68,9 @@ def read(start, size):
 
 
 def write(start, data):
+    if start < SLOTS["env"][0]:
+        raise ValueError("The startup stages are never written")
+
     advice = (f"The write to {start:#x} didn't finish or couldn't be checked. Leave the dongle plugged in, and write "
               "it again")
 
@@ -91,8 +97,10 @@ def write_slot(backup, name, data):
 
 
 def xfel(*arguments, advice=AGAIN):
-    # What it prints goes to the error stream, so a program can print what it read
-    process = subprocess.Popen(["xfel", *arguments], stdout=sys.stderr)
+    # What it prints goes to the error stream, so a program can print what it read. In a session of its own, Ctrl+C and
+    # `timeout` don't reach it: cut off in the middle of a read, it leaves USB recovery stuck until someone unplugs the
+    # dongle
+    process = subprocess.Popen(["xfel", *arguments], start_new_session=True, stdout=sys.stderr)
     try:
         process.wait(LIMIT)
     except subprocess.TimeoutExpired as error:

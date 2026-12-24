@@ -2,6 +2,7 @@
 //! its copy of our software and starts `carplay`. From then on it keeps the log of starts, says when the start was a
 //! good one, and starts `carplay` again when that ends. It never feeds the watchdog.
 
+mod clock_chip;
 mod copies;
 mod flash;
 mod log;
@@ -12,28 +13,25 @@ use std::ffi::{CString, c_int, c_ulong};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::mem;
-use std::os::unix::fs::FileExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use clock_chip::{ClockChip, PLANNED, RECOVERY, START};
 use copies::Copies;
 use flash::Part;
 use log::Log;
 
-// The clock chip's words, which outlive a restart. loader/main.rs says what START and FOUND hold. COUNTED is START as
-// long as this program has counted a start that isn't good yet
-const START: u64 = 0;
+// The clock chip's words that nothing else here needs: what START was before this start, and START as long as this
+// program has counted a start that isn't good yet
 const FOUND: u64 = 1;
-const RECOVERY: u64 = 2;
 const COUNTED: u64 = 5;
 
-// The lower half of START
+// The lower half of START, beside PLANNED
 const FIRST_TRY: u32 = 1;
 const GOOD: u32 = 3;
-const PLANNED: u32 = 4;
 
 // Where docs/design.md has the Linux of each copy, and the name of its files
 const COPIES: [(u32, &str); 2] = [(0xb_0000, "files-a"), (0x2d_0000, "files-b")];
@@ -51,8 +49,6 @@ const WAITS: usize = 64 << 10;
 const ADDRESS: usize = 17;
 const KILL: c_int = 9;
 const READ_ONLY: c_ulong = 1;
-// RB_AUTOBOOT (include/uapi/linux/reboot.h)
-const RESTART: c_int = 0x0123_4567;
 
 // Both are from include/linux/kern_levels.h and include/uapi/linux/kmsg.h: Linux's own errors, and all of a program's
 const ERROR: u32 = 3;
@@ -60,41 +56,12 @@ const PROGRAM: u32 = 8;
 
 unsafe extern "C" {
     fn kill(process: c_int, signal: c_int) -> c_int;
-    fn reboot(how: c_int) -> c_int;
 }
 
 enum News {
     Ended(ExitStatus),
     /// With when that was, in milliseconds since Linux started
     Said(u64, String),
-}
-
-struct ClockChip(File);
-
-impl ClockChip {
-    fn open() -> Self {
-        let words = fs::read_dir("/sys/class/rtc/rtc0/device").unwrap().map(|entry| entry.unwrap().path().join("nvmem"))
-            .find(|path| path.exists()).unwrap();
-
-        Self(File::options().read(true).write(true).open(words).unwrap())
-    }
-
-    fn get(&self, word: u64) -> u32 {
-        let mut value = [0; 4];
-        self.0.read_exact_at(&mut value, word * 4).unwrap();
-        u32::from_le_bytes(value)
-    }
-
-    fn set(&self, word: u64, value: u32) {
-        self.0.write_all_at(&value.to_le_bytes(), word * 4).unwrap();
-    }
-
-    // The mark goes last, so a cut in between leaves the way into recovery
-    fn finish(&self, start: u32, how: u32) {
-        self.set(START, start & 0xffff_0000 | how);
-        self.set(COUNTED, 0);
-        self.set(RECOVERY, 0);
-    }
 }
 
 /// How the last start ended, by what the loader found
@@ -126,13 +93,6 @@ fn noted(result: io::Result<()>) {
     if let Err(error) = result {
         println!("the record of both copies didn't change: {error}");
     }
-}
-
-fn restart() -> ! {
-    println!("the dongle restarts");
-    // It only comes back when that failed, and then the watchdog does it
-    unsafe { reboot(RESTART) };
-    panic!("{}", io::Error::last_os_error());
 }
 
 /// A line of Linux's log, as /dev/kmsg has it: `<level>,<number>,<microseconds>,<more>;<text>`, and nothing for one
@@ -249,11 +209,11 @@ fn main() {
                 noted(copies.ready());
                 until = None;
             }
-            Err(_) => restart(),
+            Err(_) => clock_chip::restart(),
             Ok(News::Ended(status)) => {
                 println!("carplay ended with {status}");
                 if ended {
-                    restart();
+                    clock_chip::restart();
                 }
                 busy = false;
                 ended = true;
@@ -261,7 +221,10 @@ fn main() {
             }
             Ok(News::Said(time, text)) => {
                 if text == states::READY && !ready {
-                    chip.finish(start, GOOD);
+                    chip.set(START, start & 0xffff_0000 | GOOD);
+                    chip.set(COUNTED, 0);
+                    // Last, so a cut in between leaves the way into recovery
+                    chip.set(RECOVERY, 0);
                     ready = true;
                     until = Some(Instant::now() + NOBODY);
                 } else if text == states::RUNS {

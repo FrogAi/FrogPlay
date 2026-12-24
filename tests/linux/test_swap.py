@@ -6,6 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from tests.linux import emulator
+from tests.linux.test_start import IN_RECOVERY, ending
+from tools.recovery.install import START
 
 # Of the device and of its four configurations. The Lexus read these from the software that it works with
 SIZES = [18, 39, 149, 62, 117]
@@ -22,9 +24,10 @@ class SwapTest(unittest.TestCase):
 
         # How long the car takes
         with ThreadPoolExecutor() as pool:
-            cls.car_comes, cls.car_is_late = [
-                emulator.log(start) for start in pool.map(
-                    lambda wait: emulator.start(linux, programs, f"dummy_hcd.num=2 {wait}"), [700, 5000])]
+            comes, cls.late = pool.map(
+                lambda wait: emulator.start(linux, programs, f"dummy_hcd.num=2 {wait}"), [700, 5000])
+        cls.car_comes = emulator.log(comes)
+        cls.car_is_late = emulator.log(cls.late)
 
     def test_an_iphone_is_there(self):
         self.assertIn(
@@ -63,6 +66,13 @@ class SwapTest(unittest.TestCase):
     def test_car_is_late(self):
         self.assertRegex(self.car_is_late, r"(?s)the car swaps.*the iPhone left.*no car came.*the iPhone is back")
         self.assertNotIn("the car is there", self.car_is_late)
+
+    def test_pc_sends_it_into_recovery(self):
+        self.assertIn("the car asked 40.ee and got []", self.car_is_late)
+        self.assertIn("the PC asks for USB recovery", self.car_is_late)
+        self.assertEqual(ending(self.late), IN_RECOVERY)
+        # A restart that was planned
+        self.assertEqual(self.late.registers[START], 4)
 
     def test_only_a_cars_questions_are_answered(self):
         self.assertEqual(re.findall(r"(?m)^the car asked (\S+) and got (\S+)", self.car_comes), [

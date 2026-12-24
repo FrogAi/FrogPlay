@@ -15,6 +15,7 @@ mod bluetooth;
 mod cable;
 mod car;
 mod clock;
+mod clock_chip;
 mod description;
 mod display;
 mod dongle;

@@ -1,5 +1,6 @@
 # Has carplay open the dongle's hotspot, set up its Bluetooth, and call an iPhone that isn't there, once the pretend
-# Lexus of tests/lexus is. It needs what tests/carplay/carplay.py says, and `serial` as tests/linux/dongle_swap.py says
+# Lexus of tests/lexus is, and go into USB recovery when the PC asks. It needs what tests/carplay/carplay.py says, and
+# `serial` as tests/linux/dongle_swap.py says
 import os
 import re
 import shutil
@@ -9,6 +10,8 @@ import unittest
 from pathlib import Path
 
 from tests.carplay import carplay, lexus_by_usb, test_drive
+from tests.linux import dongle, dongle_swap, emulator
+from tools.recovery.ask import RECOVER, ask, iphones
 
 # Of Linux's settings, a bit each (BlueZ's doc/mgmt-protocol.rst). Whether the chip has the newer encryption is its own
 # matter
@@ -17,6 +20,8 @@ FOUND = 1 << 3
 PAIRABLE = 1 << 4
 # On, open to calls, pairs without a number, and Bluetooth's older kind, which CarPlay uses
 SET_UP = 1 << 0 | 1 << 1 | 1 << 6 | 1 << 7
+# Chosen
+RECOVERIES = 10
 # Room for two calls: one looks for 5.12 seconds, and then it rests for 6
 SECONDS = 20
 
@@ -44,6 +49,23 @@ class DongleCarplayTest(unittest.TestCase):
         self.assertSettings(log, SET_UP | FOUND | PAIRABLE)
         self.assertIn("the hotspot is open", log)
         self.assertNotIn("calling the iPhone", log)
+
+    def test_pc_sends_it_into_recovery(self):
+        serial = (Path(os.environ["DONGLE_SETTINGS"]) / "serial").read_bytes()
+        # It never gets to the end of these
+        seconds = 2 * dongle_swap.LIMIT
+        linux, files, arguments, storage = carplay.prepared(seconds, {"country": b"US", "serial": serial})
+
+        def beside():
+            with dongle_swap.wait_for(lambda: iphones().get(serial.decode())).open("rb+", buffering=0) as device:
+                ask(device, *RECOVER)
+
+        for number in range(RECOVERIES):
+            log = emulator.log(dongle.start(
+                linux, "start_carplay.rs", arguments, files, seconds, beside, {carplay.STORAGE: storage}))
+
+            self.assertRegex(log, r"the PC asks for USB recovery\nthe dongle restarts", number)
+            self.assertNotIn("carplay ran for", log, number)
 
     def test_only_the_paired_iphone_is_called(self):
         # An address that no device is sold with, as its second bit says, and a key without a number to compare

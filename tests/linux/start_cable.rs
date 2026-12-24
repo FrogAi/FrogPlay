@@ -4,6 +4,8 @@
 
 #[path = "../../carplay/src/cable.rs"]
 mod cable;
+#[path = "../../carplay/src/clock_chip.rs"]
+mod clock_chip;
 #[path = "../../carplay/src/dongle.rs"]
 mod dongle;
 #[allow(dead_code)]

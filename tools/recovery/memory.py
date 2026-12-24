@@ -3,12 +3,16 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 from pathlib import Path
 
 from tools.recovery import flash
 
 HERE = Path(__file__).parent
+# Seconds the dongle gets to leave recovery, and to come back, which took 18 in ten starts of
+# tests/linux/first_program.rs
+LIMIT = 90
 # Where Ottocast's U-Boot puts what it starts, behind the header it reads. A Linux from here goes there too (chosen)
 LINUX = 0x4007F840
 # Where the hardware description has Linux keep its log, and how that starts, from Linux's fs/pstore/ram_core.c. The
@@ -25,6 +29,8 @@ SETTINGS = (0x38, 96)
 # Where xfel 1.4.0's chips/v831.c puts the program that sets the memory up, and its settings. start.S takes its place
 SETUP = 0x22000
 SETUP_SETTINGS = 0x27400
+# Allwinner's USB number, in recovery
+VENDOR = "1f3a"
 # What that program leaves behind when the memory works, and where
 SETUP_WORKED = (0x27200, b"DRAM")
 # From Linux's arch/arm/boot/compressed/head.S, and where it stands in zImage
@@ -127,6 +133,15 @@ def start(linux, programs=None, arguments=""):
         write(PROGRAMS, programs)
     write(LINUX, linux)
     run(SETUP, first)
+
+
+def wait_until_recovery(wanted, limit=LIMIT):
+    end = time.monotonic() + limit
+    # Asking xfel instead could hang it, when the dongle leaves in the middle of its answer
+    while any(file.read_text().strip() == VENDOR for file in Path("/sys/bus/usb/devices").glob("*/idVendor")) != wanted:
+        if time.monotonic() > end:
+            raise TimeoutError(f"Waited {limit} s for the dongle's USB recovery to be {wanted}")
+        time.sleep(0.5)
 
 
 def write(start, data):
