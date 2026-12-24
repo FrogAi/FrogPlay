@@ -105,6 +105,10 @@ impl Waits {
 
 /// The next one that called, with its address, if there is one
 pub fn accepted(socket: &File) -> Option<(File, [u8; ADDRESS])> {
+    if !is_readable(socket) {
+        return None;
+    }
+
     let mut address = [0; ADDRESS];
     let mut size = ADDRESS as u32;
     // Linux writes no more than `size` says
@@ -139,9 +143,7 @@ pub fn call(kind: Kind, address: &[u8]) -> io::Result<File> {
 
 /// How a call went, once that's known
 pub fn called(file: &File) -> Option<io::Result<()>> {
-    let mut watched = [Watched { file: file.as_raw_fd(), wanted: WRITABLE, happened: 0 }];
-    // One entry, which Linux fills in
-    if unsafe { poll(watched.as_mut_ptr(), 1, 0) } == 0 {
+    if !is_ready(file, WRITABLE) {
         return None;
     }
 
@@ -174,6 +176,19 @@ pub fn go_far(socket: &UdpSocket) {
     let (level, option) = FURTHEST;
     // Linux only reads the value
     check(unsafe { setsockopt(socket.as_raw_fd(), level, option, 255i32.to_ne_bytes().as_ptr(), 4) });
+}
+
+/// Whether something came, or a call. When there's nothing, which is most of the time, asking costs far less than
+/// trying: to accept a call, Linux makes a whole socket before it looks for one, and to read, we clear the room first
+pub fn is_readable(file: &impl AsRawFd) -> bool {
+    is_ready(file, READABLE)
+}
+
+fn is_ready(file: &impl AsRawFd, wanted: c_short) -> bool {
+    let mut watched = [Watched { file: file.as_raw_fd(), wanted, happened: 0 }];
+
+    // One entry, which Linux fills in
+    unsafe { poll(watched.as_mut_ptr(), 1, 0) != 0 }
 }
 
 /// The longest message that the other end takes
@@ -257,6 +272,10 @@ pub fn port(number: u16, network: &str) -> UdpSocket {
 
 /// What's there by now, for all but a serial connection one message
 pub fn read(file: &mut File) -> io::Result<Option<Vec<u8>>> {
+    if !is_readable(file) {
+        return Ok(None);
+    }
+
     // More than the longest of any kind here, which is Linux's list of networks
     let mut data = vec![0; 16 << 10];
     match file.read(&mut data) {
@@ -272,6 +291,10 @@ pub fn read(file: &mut File) -> io::Result<Option<Vec<u8>>> {
 
 /// The next packet that came, if there is one, with who sent it
 pub fn received(socket: &UdpSocket) -> Option<(Vec<u8>, SocketAddr)> {
+    if !is_readable(socket) {
+        return None;
+    }
+
     // More than the longest one of any kind here, which is music: 1,536 bytes at most (ISO 14496-3), and what's around
     // it
     let mut data = vec![0; 2048];

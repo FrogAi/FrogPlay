@@ -134,7 +134,7 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 ## What goes through
 
-**The picture** isn't unpacked. The main loop reads one whole picture, opens the iPhone's encryption in place, puts on the car's in place, and writes it. That's one copy into the program and one out, both Linux's. It has to hold a whole picture, since the iPhone's proof that nothing was changed is at its end. It holds one at most: when the car is slower, the program stops reading, and the iPhone has to wait. Whether it then leaves pictures out or sends them late gets measured, against the limit below.
+**The picture** isn't unpacked. The main loop reads one whole picture, opens the iPhone's encryption in place, puts on the car's, and writes it. It has to hold a whole picture, since the iPhone's proof that nothing was changed is at its end. It holds one at most: when the car is slower, the program stops reading, and the iPhone has to wait. Whether it then leaves pictures out or sends them late gets measured, against the limit below.
 
 **The car's first picture is always a whole one,** whichever half is ready first. The iPhone starts each stream of pictures with one, and all of them wait in the iPhone's own connection until the car's screen is open. So nothing is kept here, and the iPhone isn't asked for one.
 
@@ -142,7 +142,7 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 **Directions, messages and ringing** are Opus, and begin after 0.15 s, since they come packet by packet. A direction goes to the car's second stream for sound, which plays over the first, and all else shares the first with the music: the newest has it. Opus gives any rate by itself, so each gets the iPhone's own where the car has that for it, and the car's best where not. The iPhone closes such a stream once it has sent the last packet. What still waits here then goes to the car to its end, or the car would never get a sound that's shorter than the half second it takes to open its stream. Only a newer sound for the same stream of the car's cuts it off. When the iPhone gives the sound away together with it, the car's stream closes right behind the last packet, and whether the Lexus still plays that is for the car to show. A song that stays open under a ring isn't kept meanwhile, and comes back where it is by then.
 
-**A talk,** which is a call or Siri, is such a sound of the iPhone's with the car's microphone beside it. The car is asked for both ways at once, at the iPhone's own rate where it has that for both, and the best that it has where not. What the microphone hears comes unpacked at the car's own rate, and goes on to the iPhone as Opus, 20 ms a packet, as soon as there's enough for one. Opus takes any rate of the car's, so nothing is converted. It ends when the iPhone closes its stream, or gets a newer sound that isn't a talk. No more than the newest 0.22 s of a talk wait here, since it would otherwise stay behind by as long as the car took to open its stream, or as we were halted. That's 0.15 s, and the 73 ms that the car gets ahead of time. Whoever calls is heard 0.24 s later, as measured on the PC, and the Lexus says that it takes 0.08 s itself. While a car takes 11 s to open its stream, what's said is lost, but neither the rest nor the session.
+**A talk,** which is a call or Siri, is such a sound of the iPhone's with the car's microphone beside it. The car is asked for both ways at once, at the iPhone's own rate where it has that for both, and the best that it has where not. What the microphone hears comes unpacked at the car's own rate, and goes on to the iPhone as Opus, 20 ms a packet, as soon as there's enough for one. Opus takes any rate of the car's, so nothing is converted. It uses its part for music, at 64 kbit/s and the least effort. Of a voice at 24 kHz, that kept more than all of Opus's own choices for speech: the strength of its frequencies was off by 0.7 dB in place of 1.3, on the PC with two computer voices. It takes 3% of the processor in place of 21. It ends when the iPhone closes its stream, or gets a newer sound that isn't a talk. No more than the newest 0.22 s of a talk wait here, since it would otherwise stay behind by as long as the car took to open its stream, or as we were halted. That's 0.15 s, and the 73 ms that the car gets ahead of time. Whoever calls is heard 0.24 s later, as measured on the PC, and the Lexus says that it takes 0.08 s itself. While a car takes 11 s to open its stream, what's said is lost, but neither the rest nor the session.
 
 **Buttons, touchpad and vibration** pass through as they come, and so does whether it's night. The iPhone is told that the touchpad can vibrate, and its commands for that go to the car.
 
@@ -276,13 +276,15 @@ With music and a moving map at 10 Mbit/s (chosen). A call takes the music's plac
 | :- | -: | :- |
 | Wi-Fi | 30 | 26, counted from 61 to 67 at 25 Mbit/s |
 | USB to the car | 10 | 8, counted from 14 to 16 at 10 Mbit/s both ways |
-| Encryption, opened once and closed once | 10 | 6, estimated |
-| A call, packed and unpacked | 10 | 6, estimated |
-| Music, unpacked | 5 | 3, counted from its instructions |
+| Encryption, opened once and closed once | 10 | 9, measured: 3.6 for the iPhone's and 5.6 for the car's |
+| A call, packed and unpacked | 10 | 6, measured at 24 kHz, which is the Lexus's best: 3.1 and 2.9 |
+| Music, unpacked | 5 | 3, measured |
 | Everything else in `carplay` | 10 | estimated |
 | **All, with a call** | **70** | |
 
-What Wi-Fi, USB, encryption and sound really take together has to stay under half, and the chip under 80 °C over ten minutes at the desk.
+What Wi-Fi, USB, encryption and sound really take together has to stay under half, and the chip under 80 °C over ten minutes at the desk. Added up, the first four rows are 49, and ten minutes with the processor full ended at 64 °C.
+
+All of it together is only measured without Wi-Fi so far. With a film of 9 Mbit/s and a call, `carplay` takes 40 on the dongle, with its encryption, the call, and what Linux does for it when it reads and writes. Linux takes 11 more by itself. Wi-Fi's 23 at that rate would make it 74, which is over the 70. But the film came from a made-up iPhone on the dongle, whose connection costs time too, and that goes when a real one sends it. So the first ten minutes with an iPhone show whether this holds (`tests/carplay/iphone_picture.py`). If it doesn't, the first thing to save is in the main loop: it asks each of its files by itself whether something came, which is up to a third of the time that it spends in Linux.
 
 ### Time
 

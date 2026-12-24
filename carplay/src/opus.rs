@@ -5,8 +5,9 @@ use std::ffi::c_int;
 use std::ptr::{self, NonNull};
 
 use opusic_sys::{
-    OPUS_APPLICATION_VOIP, OPUS_OK, OpusDecoder, OpusEncoder, opus_decode, opus_decoder_create, opus_decoder_destroy,
-    opus_encode, opus_encoder_create, opus_encoder_destroy};
+    OPUS_APPLICATION_RESTRICTED_LOWDELAY, OPUS_OK, OPUS_SET_BITRATE_REQUEST, OPUS_SET_COMPLEXITY_REQUEST, OpusDecoder,
+    OpusEncoder, opus_decode, opus_decoder_create, opus_decoder_destroy, opus_encode, opus_encoder_create,
+    opus_encoder_ctl, opus_encoder_destroy};
 
 // In milliseconds: the longest packet there is (RFC 6716, 2.1.4), and the iPhone's
 const LONGEST: usize = 120;
@@ -14,7 +15,13 @@ const USUAL: usize = 20;
 // The most bytes in a packet with one part, which those of the usual length are (RFC 6716, 3.1 and 3.2.1)
 const MOST: usize = 1 + 1275;
 
-/// For speech in one channel
+// What a voice is packed with: so many bits a second (chosen), and the least of Opus's efforts, which go up to 10.
+// More of it made a voice no better
+const BITS: c_int = 64_000;
+const EFFORT: c_int = 0;
+
+/// For a voice in one channel. It only uses Opus's part for music. With so many bits, that keeps more of a voice than
+/// Opus's own choices do, measured at 16 and 24 kHz, and takes less of the processor (docs/design.md)
 pub struct Packer {
     encoder: NonNull<OpusEncoder>,
 }
@@ -30,9 +37,14 @@ impl Packer {
     /// `rate` is how many samples there are in a second: 8, 12, 16, 24 or 48 thousand
     pub fn new(rate: usize) -> Self {
         let mut error = OPUS_OK;
-        let encoder = unsafe { opus_encoder_create(rate as i32, 1, OPUS_APPLICATION_VOIP, &mut error) };
+        let encoder = unsafe { opus_encoder_create(rate as i32, 1, OPUS_APPLICATION_RESTRICTED_LOWDELAY, &mut error) };
+        let encoder = NonNull::new(encoder).expect("Opus has no such rate");
+        for (what, value) in [(OPUS_SET_BITRATE_REQUEST, BITS), (OPUS_SET_COMPLEXITY_REQUEST, EFFORT)] {
+            // Each of them takes one number
+            assert_eq!(unsafe { opus_encoder_ctl(encoder.as_ptr(), what, value) }, OPUS_OK);
+        }
 
-        Self { encoder: NonNull::new(encoder).expect("Opus has no such rate") }
+        Self { encoder }
     }
 
     /// `samples` are [`usual`]

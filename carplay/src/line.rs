@@ -145,6 +145,10 @@ pub fn call(to: SocketAddrV6) -> io::Result<Line> {
 
 /// The next one that called, with its address, if there is one
 pub fn called(calls: &TcpListener) -> Option<(OwnedFd, IpAddr)> {
+    if !linux::is_readable(calls) {
+        return None;
+    }
+
     let (stream, from) = calls.accept().ok()?;
     stream.set_nodelay(true).unwrap();
     stream.set_nonblocking(true).unwrap();
