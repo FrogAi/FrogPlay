@@ -1,6 +1,6 @@
 //! Takes the place of `carplay` in the packed files of test_init.py, since the emulator has no radio. It loads the
 //! drivers and opens Bluetooth, says what `init` waits for, looks at what that does, ends, and ends at once when it's
-//! started again. With a file named `stuck` beside it, it never gets ready.
+//! started again. With a file named `stuck` beside it, it never gets ready, and with `stuck-later` not the second time.
 
 #[path = "../../carplay/src/drivers.rs"]
 mod drivers;
@@ -37,6 +37,15 @@ fn look(when: &str) {
     println!("{when}: the log has both lines: {has:?}, and the lights are {lights}");
 }
 
+// Until `init` ends it
+fn wait() {
+    let mut watchdog = open_watchdog();
+    loop {
+        feed(&mut watchdog);
+        thread::sleep(Duration::from_secs(1));
+    }
+}
+
 fn main() {
     drivers::load("/files/modules");
     // The last driver's, on any channel of any chip
@@ -46,22 +55,23 @@ fn main() {
     // Linux begins with none of the files that a start has made
     if fs::exists("/started").unwrap() {
         println!("carplay is started again");
+        if fs::exists("/files/stuck-later").unwrap() {
+            wait();
+        }
         return;
     }
     fs::write("/started", "").unwrap();
     println!("carplay is started with {:?}", env::args().skip(1).collect::<Vec<_>>());
 
     if fs::exists("/files/stuck").unwrap() {
-        let mut watchdog = open_watchdog();
-        loop {
-            feed(&mut watchdog);
-            thread::sleep(Duration::from_secs(1));
-        }
+        wait();
     }
 
     println!("{}", states::READY);
     println!("{}", states::RUNS);
     println!("{SAID}");
+    // The car's screen is opened a second time
+    println!("{}", states::RUNS);
     look("while CarPlay runs");
     println!("{}: the test says so", states::TURN_ENDS);
     look("after it");

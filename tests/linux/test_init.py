@@ -47,6 +47,7 @@ class InitTest(unittest.TestCase):
                 "from memory": good,
                 "good": good,
                 "never ready": in_flash(files | {"stuck": carplay}),
+                "never ready again": in_flash(files | {"stuck-later": carplay}),
             }
 
         # What the loader leaves in START and FOUND, and the last start in COUNTED. The other copy hung in its first try
@@ -55,6 +56,7 @@ class InitTest(unittest.TestCase):
             "good": (A | FIRST_TRY, B | FIRST_TRY, B | FIRST_TRY),
             # Before it could count that
             "never ready": (A | FIRST_TRY, B | FIRST_TRY, 0),
+            "never ready again": (A | FIRST_TRY, 0, 0),
         }
         with ThreadPoolExecutor() as pool:
             running = {name: pool.submit(emulator.start, linux, there={
@@ -104,6 +106,12 @@ class InitTest(unittest.TestCase):
         self.assertIn("wlan0: STA <address> is here", log)
         self.assertIn("the dongle restarts", emulator.log(start))
         self.assertEqual(test_start.ending(start), test_start.IN_RECOVERY)
+
+    def test_one_that_never_gets_ready_again(self):
+        start = self.starts["never ready again"]
+
+        self.assertRegex(emulator.log(start), "(?s)carplay is started again.*the dongle restarts")
+        self.assertEqual(test_start.ending(start), (0, 0))
 
     def test_one_from_memory_writes_nothing(self):
         start = self.starts["from memory"]

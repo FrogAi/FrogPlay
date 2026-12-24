@@ -42,7 +42,8 @@ const LIMIT: Duration = Duration::from_secs(20);
 const NOBODY: Duration = Duration::from_secs(60);
 // How many lines of a crash are worth keeping (chosen)
 const CRASH: usize = 40;
-// As much as waits for the log at most, about 600 lines (chosen). Something that goes on and on would fill the memory
+// As much as waits for the log at most, about 600 lines (chosen). Something that goes on and on would fill the memory,
+// and the newest lines have why a session ended
 const WAITS: usize = 64 << 10;
 
 // How many characters a hardware address has
@@ -78,6 +79,13 @@ fn ending(found: u32) -> String {
             let end = without_addresses(&lines[lines.len().saturating_sub(CRASH)..].join("\n"));
             format!("a crash, with {how} in START. The last words:\n{end}")
         }
+    }
+}
+
+fn keep(waiting: &mut String, lines: &str) {
+    waiting.push_str(lines);
+    while waiting.len() > WAITS {
+        waiting.drain(..=waiting.find('\n').unwrap());
     }
 }
 
@@ -231,22 +239,27 @@ fn main() {
                 }
                 busy = false;
                 ended = true;
+                ready = false;
                 run_carplay(tell.clone());
+                until = Some(Instant::now() + LIMIT);
             }
             Ok(News::Said(time, text)) => {
-                if log.is_some() && waiting.len() < WAITS {
-                    waiting += &format!("{number} {time} {text}\n");
+                if log.is_some() {
+                    keep(&mut waiting, &format!("{number} {time} {text}\n"));
                 }
-                // It's something else once this start was good, or when the PC has just asked for USB recovery
-                if text == states::READY && chip.get(START) == start {
-                    chip.set(START, start & 0xffff_0000 | GOOD);
-                    chip.set(COUNTED, 0);
-                    // Last, so a cut in between leaves the way into recovery
-                    chip.set(RECOVERY, 0);
+                if text == states::READY {
+                    // It's something else once this start was good, or when the PC has just asked for USB recovery
+                    if chip.get(START) == start {
+                        chip.set(START, start & 0xffff_0000 | GOOD);
+                        chip.set(COUNTED, 0);
+                        // Last, so a cut in between leaves the way into recovery
+                        chip.set(RECOVERY, 0);
+                    }
                     ready = true;
                     until = Some(Instant::now() + NOBODY);
                     waiting += &format!("{number} {time} {}\n", load());
-                } else if text == states::RUNS {
+                // The car can take its screen back and give it again, many times in one session
+                } else if text == states::RUNS && !busy {
                     noted(copies.ran());
                     // The car may take the power without a session's end, and this is when the first picture came
                     waiting += &format!("{number} {time} {}\n", load());
@@ -274,6 +287,16 @@ mod tests {
         assert_eq!(said("3,341,5140900,-;rtw88: no answer\n SUBSYSTEM=mmc\n"), Some((5140, "rtw88: no answer".into())));
         assert_eq!(said("12,342,7000,-;wlan0: STA 02:00:00:00:00:01 IEEE 802.11: associated\n"),
             Some((7, "wlan0: STA <address> IEEE 802.11: associated".into())));
+    }
+
+    #[test]
+    fn newest_lines_stay() {
+        let mut waiting = "the first\n".into();
+        (0..WAITS / 10).for_each(|_| keep(&mut waiting, "123456789\n"));
+        keep(&mut waiting, "the end\n");
+
+        assert!(waiting.starts_with("123456789\n") && waiting.ends_with("the end\n"));
+        assert!(waiting.len() <= WAITS);
     }
 
     #[test]
