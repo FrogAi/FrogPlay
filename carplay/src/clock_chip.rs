@@ -7,6 +7,8 @@ use std::os::unix::fs::FileExt;
 
 pub const START: u64 = 0;
 pub const RECOVERY: u64 = 2;
+/// START as long as init.rs has counted a start that isn't good yet
+pub const COUNTED: u64 = 5;
 
 /// In START's lower half
 pub const PLANNED: u32 = 4;

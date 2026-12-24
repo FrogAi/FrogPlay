@@ -1,7 +1,10 @@
 //! Starts `carplay`, packed as `init` with what the tests in tests/carplay name, for as many seconds as its first
-//! argument says. With a second one the pretend Lexus on the PC is the car. It ends in USB recovery, with what both
-//! printed in Linux's kept log.
+//! argument says. The second one may be `car`, with the pretend Lexus on the PC as the car. It ends in USB recovery,
+//! with what both printed in Linux's kept log. With `recovery` as the second one, only `carplay` itself can lead there.
 
+#[allow(dead_code)]
+#[path = "../../carplay/src/clock_chip.rs"]
+mod clock_chip;
 mod gadget;
 #[path = "../../carplay/src/set_up.rs"]
 mod set_up;
@@ -12,6 +15,7 @@ use std::process::Command;
 use std::time::Duration;
 use std::{env, thread};
 
+use clock_chip::ClockChip;
 use watchdog::{feed, hang, open_watchdog};
 
 // The PC gets this long until it has the port. It took about ten seconds until now, so with room (chosen)
@@ -26,7 +30,12 @@ fn main() {
 
     set_up::set_up();
     let mut watchdog = open_watchdog();
-    let _port = arguments.next().map(|_| {
+    let role = arguments.next();
+    // The PC's part of a start from memory has set it. The dongle's own software starts after a restart without it
+    if role.as_deref() == Some("recovery") {
+        ClockChip::open().set(clock_chip::RECOVERY, 0);
+    }
+    let _port = role.filter(|role| role == "car").map(|_| {
         let port = usb_line::wait_for_pc(PC, || feed(&mut watchdog));
         println!("the PC plays the car");
         carplay.arg(usb_line::PORT);

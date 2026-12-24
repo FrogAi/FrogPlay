@@ -21,6 +21,15 @@ PACKAGE_SEED = 0x5F0A6C39
 READ_COMMAND = (0x6A94, bytes.fromhex("2de9f041a0b09046"))
 SKIPPED = bytes.fromhex("00207047")
 
+# What U-Boot's settings say as long as it starts Linux from the `boot` slot, from Ottocast's factory file. After an
+# update that didn't finish they say something else
+NORMAL = [
+    b"boot_normal=sunxi_flash read 0x4007f800 ${boot_partition};bootm 0x4007f800",
+    b"boot_partition=boot",
+    b"bootcmd=run setargs_nor boot_normal",
+    b"ly_boot_mode=normal",
+]
+
 # Where the few instructions go that start OP-TEE, in memory that nobody uses until Linux runs (chosen)
 START = 0x40100000
 
@@ -35,7 +44,7 @@ def check_settings():
         raise ValueError("U-Boot's two copies of its settings differ, so it would write the flash")
     if zlib.crc32(first[4:]) != int.from_bytes(first[:4], "little"):
         raise ValueError("U-Boot's settings are broken, so it would use others")
-    if b"\0bootcmd=run setargs_nor boot_normal\0" not in first:
+    if not set(NORMAL) <= set(first[4:].split(b"\0")):
         raise ValueError("U-Boot has been told to start something else")
 
 

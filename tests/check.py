@@ -29,6 +29,7 @@ import unittest
 
 from pathlib import Path
 
+from loader import build as loader
 from tools import pack
 from tools.launcher import build
 from tools.recovery import flash
@@ -94,10 +95,14 @@ def check(folder, groups):
     for word in groups:
         run_group(word, GROUPS[word])
 
-    release = cargo / build.DONGLE / "release"
-    passed.write_text("".join(
-        f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n"
-        for file in [release / "carplay", release / "launch", linux]))
+    # tools/pack.py takes nothing else
+    done = {
+        "files.bin": packed,
+        "launch": (cargo / build.DONGLE / "release/launch").read_bytes(),
+        "linux.bin": linux.read_bytes(),
+        "loader.bin": loader.image(loader.build()),
+    }
+    passed.write_text("".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in done.items()))
     print(f"Every test passed. The programs they passed on are in {passed}")
 
 

@@ -1,3 +1,6 @@
+# Reads and writes the flash of a dongle in USB recovery. By itself it writes the saved copy of one of Ottocast's slots.
+# In WSL as root, from the project's folder, with the folder of xfel 1.4.0 on the PATH:
+#   python3 -B -m tools.recovery.flash <backup> <slot> <copy>
 import subprocess
 import sys
 import tempfile
@@ -40,6 +43,14 @@ SLOTS = {
     "private": (0xE60000, 0x010000),
     "UDISK": (0xE70000, 0x190000),
 }
+
+
+def chip():
+    # By xfel's own list
+    said = subprocess.run(
+        ["xfel", "spinor"], check=True, start_new_session=True, stdout=subprocess.PIPE, text=True).stdout
+
+    return said.split("'")[1]
 
 
 def load_backup(folder):
@@ -103,6 +114,11 @@ def xfel(*arguments, advice=AGAIN):
     process = subprocess.Popen(["xfel", *arguments], start_new_session=True, stdout=sys.stderr)
     try:
         process.wait(LIMIT)
+    except KeyboardInterrupt:
+        # Another one beside it would do the same
+        print("Waiting for xfel to finish, which takes up to two minutes", file=sys.stderr)
+        process.wait()
+        raise
     except subprocess.TimeoutExpired as error:
         # Killing it would hang on the same stuck USB call
         raise ValueError(

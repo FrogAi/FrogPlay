@@ -4,7 +4,9 @@
 #   python3 -B -m tools.recovery.install <backup> <software> <country>
 #   python3 -B -m tools.recovery.install <backup>
 # <backup> holds the dongle's whole flash as first.bin and second.bin, <software> is what tools/pack.py made, and
-# <country> the two letters of where the dongle is used, such as US
+# <country> the two letters of where the dongle is used, such as US. Ottocast's software goes back as it is in <backup>,
+# so that has to be made right before the first install, into a new folder:
+#   python3 -B -m tools.recovery.backup <backup>
 import hashlib
 import shutil
 import struct
@@ -13,7 +15,7 @@ import zlib
 
 from pathlib import Path
 
-from loader.build import PLACE
+from loader import build
 from tools.recovery import flash, memory, records, second_stage
 
 # The clock chip's first word, where the loader says which copy it starts, and that one how it went
@@ -26,8 +28,9 @@ BLOCK = 0x10000
 SIZE = 0x1000000
 # Ottocast's settings page changes what comes before this in `private`, and the rest is the dongle's own for good
 IDENTITY = 240
-# Of the slot with the two startup stages that all this was tried with
-STARTUP_STAGES = ""
+# What all this was tried with: the flash chip, by the name that xfel gives it, and the slot with both startup stages
+FLASH = ""
+STARTUP_STAGES = "d19af60920f3cbe112dd12e88934a6acb44b03fc739e687efc26afecbfeec56d"
 # Chosen
 TIMES = 20
 
@@ -44,6 +47,9 @@ def change(now, wanted, parts):
 
 def check(backup):
     # Everything that has to be right before the first write, and the flash as it is now
+    if flash.chip() != FLASH:
+        raise ValueError("This dongle's flash chip isn't the one that our software was tried with")
+
     now = bytearray(flash.read(0, SIZE))
 
     start, end = place("uboot")
@@ -57,6 +63,14 @@ def check(backup):
     if now[own:end] != backup[own:end]:
         raise ValueError(
             "The backup is from another dongle, or a setting was changed on Ottocast's page after it was made")
+
+    # Ottocast's software starts from here too
+    start, end = place("loader")
+    if now[start:end] == backup[start:end]:
+        for name in ["boot", "rootfs", "customer"]:
+            start, size = flash.SLOTS[name]
+            if now[start:start + size] != backup[start:start + size]:
+                raise ValueError(f"Ottocast's {name} has changed since the backup was made, so make a new one first")
 
     second_stage.check_settings()
 
@@ -76,8 +90,13 @@ def install(backup, software, country):
     checksum = zlib.crc32(linux)
     first, other = [(place(name)[0], len(linux), checksum, version, 0, 0) for name in ["linux-a", "linux-b"]]
     parts = {
-        "files-a": files, "files-b": files, "linux-a": linux, "linux-b": linux, "loader": loader,
-        "records": records.write_copies(first, other)}
+        "files-a": files,
+        "files-b": files,
+        "linux-a": linux,
+        "linux-b": linux,
+        "loader": loader,
+        "records": records.write_copies(first, other),
+    }
     # The dongle keeps the rest of its settings itself
     start, end = place("settings")
     if "country" not in records.settings(now[start:end]):
@@ -89,7 +108,8 @@ def install(backup, software, country):
         try_loader(now, loader, linux)
 
     # From the moment that the loader is in, a cut ends in USB recovery, since the record of the copies comes last. The
-    # one that can't be saved is a cut in the half second before that
+    # one that can't be saved is a cut in the half second before that, or after an error in there and before this has
+    # been run again
     change(now, replaced(wanted, {"records": b""}), [(start, end), place("records"), (end, SIZE)])
     change(now, wanted, [place("records")])
     compare(wanted)
@@ -112,30 +132,54 @@ def replaced(now, parts):
     return wanted
 
 
+def starts(now):
+    # Whether what Ottocast's U-Boot starts is whole, by the checksum in its header
+    start, _ = place("loader")
+    _, _, _, size, _, _, checksum, *_ = build.HEADER.unpack_from(now, start)
+    start += build.HEADER.size
+
+    return zlib.crc32(now[start:start + size]) == checksum
+
+
 def try_loader(now, loader, linux):
     # Has Ottocast's own U-Boot start exactly this loader from memory, with a copy as large as a Linux in the flash.
-    # That one and its record go where only Ottocast's update mode looks, so its software still starts after a cut
+    # That one and its record go where only Ottocast's update mode looks, so its software still starts after a cut. Ours
+    # would be damaged, and then a cut ends in USB recovery
     chip = Path(shutil.which("xfel")).parent / "chips/v831.c"
     start, size = flash.SLOTS["recovery"]
     program = memory.assemble(memory.HERE / "trial.S", CLOCK_CHIP=START, WATCHDOG=WATCHDOG)
     copy = (program + linux).ljust(size, b"\xff")[:size]
 
-    record = records.write_copies((start, size, zlib.crc32(copy), 0, 0, 0), (0, 0, 0, 0, 0, 0))
-    wanted = replaced(now, {"records": record})
+    # The record says which loader that was, in place of a version, and in the end that it passed. After a write of the
+    # loader that failed nothing in the flash starts anymore, so then it can't be tried again
+    wanted = bytearray(now)
     wanted[start:start + size] = copy
-    change(now, wanted, [(start, start + size), place("records")])
+    tried, passed = [
+        replaced(wanted, {"records": records.write_copies(
+            (start, size, zlib.crc32(copy), zlib.crc32(loader), 0, good), (0, 0, 0, 0, 0, 0))}) for good in [0, 1]]
+    if now == passed:
+        return
+    if not starts(now):
+        raise ValueError("The last write of the loader failed. Run this again with the software from back then")
+
+    change(now, tried, [(start, start + size), place("records")])
 
     for number in range(1, TIMES + 1):
         memory.set_up(chip)
         flash.xfel("write32", hex(START), "0")
-        second_stage.start(loader, PLACE)
+        second_stage.start(loader, build.PLACE)
         memory.wait_until_recovery(False)
         memory.wait_until_recovery(True)
 
-        ended, = struct.unpack("<I", memory.read(START, 4))
-        if ended != start | FINE:
-            raise ValueError(f"The loader failed at start {number}, with {ended:#x} in START, so it wasn't written")
+        # What the loader found is 0 too, unless one that's in the flash already started that copy after this one hung
+        ended, found = struct.unpack("<2I", memory.read(START, 8))
+        if (ended, found) != (start | FINE, 0):
+            raise ValueError(
+                f"The loader failed at start {number}, with {ended:#x} and {found:#x} in the clock chip, so it wasn't "
+                "written. Before you unplug the dongle, put Ottocast's software back, or the version that was there")
         print(f"The loader started {number} of {TIMES} times")
+
+    change(now, passed, [place("records")])
 
 
 def undo(backup):

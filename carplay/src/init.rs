@@ -19,15 +19,15 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clock_chip::{ClockChip, PLANNED, RECOVERY, START};
+use clock_chip::{COUNTED, ClockChip, PLANNED, RECOVERY, START};
 use copies::Copies;
 use flash::Part;
 use log::Log;
 
-// The clock chip's words that nothing else here needs: what START was before this start, and START as long as this
-// program has counted a start that isn't good yet
+// The clock chip's words that nothing else here needs: what START was before this start, and how far the 24 MHz counter
+// was as the loader began
 const FOUND: u64 = 1;
-const COUNTED: u64 = 5;
+const TICKS: u64 = 3;
 
 // The lower half of START, beside PLANNED
 const FIRST_TRY: u32 = 1;
@@ -123,6 +123,13 @@ fn listen(tell: Sender<News>) {
     }
 }
 
+/// How busy the processor was until now, and what memory is left. Only the car visits need it, so it goes after them
+fn load() -> String {
+    let [processor, memory] = ["/proc/stat", "/proc/meminfo"].map(|file| fs::read_to_string(file).unwrap());
+    let left = memory.lines().find(|line| line.starts_with("MemAvailable")).unwrap();
+    format!("{}, {left}", processor.lines().next().unwrap())
+}
+
 fn run_carplay(tell: Sender<News>) {
     let mut carplay = Command::new("/files/carplay").arg("settings").process_group(0).spawn().unwrap();
     thread::spawn(move || {
@@ -149,6 +156,15 @@ fn without_addresses(text: &str) -> String {
     text
 }
 
+fn write_down(log: &mut Option<Log<Part>>, waiting: &mut String) {
+    let lines = mem::take(waiting);
+    if let Some(kept) = log && let Err(error) = kept.add(&lines) {
+        // Said a second time, this would come back here forever
+        *log = None;
+        println!("the log of starts ends: {error}");
+    }
+}
+
 fn main() {
     set_up::set_up();
 
@@ -157,6 +173,7 @@ fn main() {
     let found = chip.get(FOUND);
     let mut copies = Copies::open(Part::open("records"), start & 0xffff_0000).unwrap()
         .expect("the loader didn't start this Linux");
+    let failed = copies.failed();
     let hung = found & 0xffff == FIRST_TRY && found & 0xffff_0000 != start & 0xffff_0000;
     noted(copies.count(hung && found != chip.get(COUNTED)));
     chip.set(COUNTED, start);
@@ -170,7 +187,9 @@ fn main() {
 
     let mut log = Log::open(Part::open("log")).inspect_err(|error| println!("there's no log of starts: {error}")).ok();
     let number = log.as_ref().map_or(0, |log| log.start);
-    let mut waiting = format!("{number} 0 version {}. Before it, {}\n", copies.version(), ending(found));
+    let mut waiting = format!(
+        "{number} 0 version {} from {files}, after {failed} failed starts in a row. The loader began at {} ms. Before \
+         it, {}\n", copies.version(), chip.get(TICKS) / 24_000, ending(found));
     let listener = tell.clone();
     thread::spawn(move || listen(listener));
 
@@ -185,12 +204,7 @@ fn main() {
         let news = match told.try_recv() {
             Err(TryRecvError::Empty) => {
                 if !busy {
-                    let lines = mem::take(&mut waiting);
-                    if let Some(kept) = &mut log && let Err(error) = kept.add(&lines) {
-                        // Said a second time, this would come back here forever
-                        log = None;
-                        println!("the log of starts ends: {error}");
-                    }
+                    write_down(&mut log, &mut waiting);
                 }
                 if lit == waiting.is_empty() {
                     lit = !lit;
@@ -220,23 +234,29 @@ fn main() {
                 run_carplay(tell.clone());
             }
             Ok(News::Said(time, text)) => {
-                if text == states::READY && !ready {
+                if log.is_some() && waiting.len() < WAITS {
+                    waiting += &format!("{number} {time} {text}\n");
+                }
+                // It's something else once this start was good, or when the PC has just asked for USB recovery
+                if text == states::READY && chip.get(START) == start {
                     chip.set(START, start & 0xffff_0000 | GOOD);
                     chip.set(COUNTED, 0);
                     // Last, so a cut in between leaves the way into recovery
                     chip.set(RECOVERY, 0);
                     ready = true;
                     until = Some(Instant::now() + NOBODY);
+                    waiting += &format!("{number} {time} {}\n", load());
                 } else if text == states::RUNS {
                     noted(copies.ran());
+                    // The car may take the power without a session's end, and this is when the first picture came
+                    waiting += &format!("{number} {time} {}\n", load());
+                    write_down(&mut log, &mut waiting);
                     busy = true;
                     ended = false;
                     until = None;
                 } else if text.starts_with(states::TURN_ENDS) {
                     busy = false;
-                }
-                if log.is_some() && waiting.len() < WAITS {
-                    waiting += &format!("{number} {time} {text}\n");
+                    waiting += &format!("{number} {time} {}\n", load());
                 }
             }
         }

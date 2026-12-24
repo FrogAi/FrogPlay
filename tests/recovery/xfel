@@ -32,6 +32,8 @@ match sys.argv[1:]:
             print(*sys.argv[1:], file=file)
     case ["read", *rest]:
         read(os.environ["MEMORY"], *rest)
+    case ["spinor"]:
+        print("Found spi nor flash 'a chip' with 16777216 bytes")
     case ["spinor", "read", start, size, target]:
         if "CUT_READ" in os.environ:
             sys.exit("ERROR: USB transfer failed")

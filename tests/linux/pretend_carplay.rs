@@ -24,17 +24,17 @@ use watchdog::{feed, open_watchdog};
 // How long `init` gets for what it does each time, a hundred times what it takes (chosen)
 const PAUSE: Duration = Duration::from_millis(500);
 const SAID: &str = "the phone with 02:00:00:00:00:01 is here";
-const WORD: &[u8] = b"the phone with <address> is here";
+const WORD: &str = "the phone with <address> is here";
 
 fn look(when: &str) {
     thread::sleep(PAUSE);
     let log = fs::read(format!("/dev/mtd{}", flash::number("log"))).unwrap();
-    let is_there = log.windows(WORD.len()).any(|part| part == WORD);
+    let has = [states::RUNS, WORD].map(|word| log.windows(word.len()).any(|part| part == word.as_bytes()));
     let lights: String = fs::read_dir("/sys/class/leds").unwrap().map(|light| {
         fs::read_to_string(light.unwrap().path().join("brightness")).unwrap().trim().to_string()
     }).collect();
 
-    println!("{when}: it's in the log: {is_there}, and the lights are {lights}");
+    println!("{when}: the log has both lines: {has:?}, and the lights are {lights}");
 }
 
 fn main() {

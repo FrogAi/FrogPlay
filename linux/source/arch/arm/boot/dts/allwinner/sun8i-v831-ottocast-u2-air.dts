@@ -35,26 +35,29 @@
 		bootargs = "watchdog.stop_on_reboot=0";
 	};
 
-	/* Green and red are probably not fitted */
+	/*
+	 * Ottocast's driver drives a pin low to have its light on. Green and red
+	 * are probably not fitted.
+	 */
 	leds {
 		compatible = "gpio-leds";
 
 		led-0 {
 			color = <LED_COLOR_ID_BLUE>;
 			function = LED_FUNCTION_STATUS;
-			gpios = <&pio 5 5 GPIO_ACTIVE_HIGH>; /* PF5 */
+			gpios = <&pio 5 5 GPIO_ACTIVE_LOW>; /* PF5 */
 		};
 
 		led-1 {
 			color = <LED_COLOR_ID_GREEN>;
 			function = LED_FUNCTION_STATUS;
-			gpios = <&pio 7 5 GPIO_ACTIVE_HIGH>; /* PH5 */
+			gpios = <&pio 7 5 GPIO_ACTIVE_LOW>; /* PH5 */
 		};
 
 		led-2 {
 			color = <LED_COLOR_ID_RED>;
 			function = LED_FUNCTION_STATUS;
-			gpios = <&pio 7 6 GPIO_ACTIVE_HIGH>; /* PH6 */
+			gpios = <&pio 7 6 GPIO_ACTIVE_LOW>; /* PH6 */
 		};
 	};
 

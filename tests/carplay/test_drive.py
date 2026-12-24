@@ -39,10 +39,11 @@ class DriveTest(unittest.TestCase):
             self.assertEqual(kept, sent[:len(kept)])
             self.assertEqual(len(kept), end["pictures"])
             self.assertTrue(least <= len(kept) <= most, len(kept))
-            self.assertLess(abs(end["late"]), 0.1)
+            self.assertLess(abs(end["late"]), iphone_picture.LATE + abs(self.set_back))
 
     def drive(self, iphone, script, *options):
         (self.folder / "script").write_text(script)
+        before = time.time() - time.monotonic()
 
         dongle = subprocess.Popen(
             ["unshare", "--net", "sh", "-c", 'ip link set lo up && exec "$0" "$@"', self.program, "--exact",
@@ -59,6 +60,8 @@ class DriveTest(unittest.TestCase):
             sys.executable, "-m", "tests.lexus", self.folder / "cable", "car", INFO, self.folder / "kept", "--script",
             self.folder / "script", *options], stderr=subprocess.PIPE, text=True, timeout=LIMIT)
         log, _ = dongle.communicate(timeout=LIMIT)
+        # WSL does that by up to 0.7 s, twice a minute at times, and the dongle's end goes by the clock it changes
+        self.set_back = before - (time.time() - time.monotonic())
 
         self.lines = [json.loads(line) for line in (self.folder / "kept" / "session.jsonl").read_text().splitlines()]
         self.assertEqual((car.returncode, dongle.returncode), (0, 0), f"{car.stderr}\n{log}")

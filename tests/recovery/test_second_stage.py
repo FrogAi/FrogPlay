@@ -15,7 +15,7 @@ DESCRIPTION = 0x4A200000
 OPTEE = 0x41980000
 U_BOOT = 0x4A000000
 
-SETTINGS = b"\0bootcmd=run setargs_nor boot_normal\0"
+SETTINGS = b"\0".join(second_stage.NORMAL)
 
 
 class SecondStageTest(unittest.TestCase):
@@ -54,10 +54,11 @@ class SecondStageTest(unittest.TestCase):
         self.assertEqual(self.files["COMMANDS"].read_text(), "read32 0x22000\nexec 0x22000\n")
 
     def test_flash_that_u_boot_would_write_is_refused(self):
-        other = settings(b"\0bootcmd=run setargs_nor boot_recovery\0")
+        other = settings(SETTINGS.replace(b"=boot\0", b"=recovery\0"))
         for copies, reason in [
             ([settings(SETTINGS), other], "differ"),
             ([b"\0" + settings(SETTINGS)[1:]] * 2, "broken"),
+            *[([settings(SETTINGS.replace(line, line[:-1]))] * 2, "something else") for line in second_stage.NORMAL],
             ([other] * 2, "something else")]:
             with self.subTest(reason):
                 self.files["FLASH"].write_bytes(flash_with(copies=copies))

@@ -105,8 +105,8 @@ class LoaderTest(unittest.TestCase):
             listed = subprocess.run(["mkimage", "-l", file.name], check=True, stdout=subprocess.PIPE, text=True).stdout
 
         self.assertEqual(len(image), BLOCK)
-        self.assertRegex(listed, r"ARM Linux Kernel Image \(uncompressed\)")
-        self.assertRegex(listed, r"Load Address: 4007f840\nEntry Point: +4007f840")
+        self.assertRegex(listed, r"ARM Linux Kernel Image \(no loading done\) \(uncompressed\)")
+        self.assertRegex(listed, r"Load Address: 0+\nEntry Point: +0+\n")
 
     def test_newest_good_record_counts(self):
         for name in ["newest in the first block", "newest in the second block", "record behind a damaged one",

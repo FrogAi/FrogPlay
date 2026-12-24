@@ -2,6 +2,7 @@
 # Linux mounts it at /files, and the same files always make the same one. In WSL, from the project's folder:
 #   python3 -B -m tools.pack <build folder> <version> <new folder>
 # <version> is a whole number that goes up with each
+import hashlib
 import subprocess
 import sys
 import tempfile
@@ -49,11 +50,19 @@ if __name__ == "__main__":
     built, version, target = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
     linux = built / "linux/linux.bin"
     carplay = built / "cargo" / build.DONGLE / "release/carplay"
+    packed = {
+        "files.bin": pack(software(linux, built / "radio", carplay)),
+        "linux.bin": linux.read_bytes(),
+        "loader.bin": loader.image(loader.build()),
+    }
+
+    passed = (built / "passed.txt").read_text()
+    for name, data in packed.items():
+        if f"{hashlib.sha256(data).hexdigest()}  {name}" not in passed:
+            sys.exit(f"{name} isn't the one that passed tests/check.py")
 
     target.mkdir()
-    (target / "files.bin").write_bytes(pack(software(linux, built / "radio", carplay)))
-    # The loader reads whole words
-    data = linux.read_bytes()
-    (target / "linux.bin").write_bytes(data + bytes(-len(data) % 4))
-    (target / "loader.bin").write_bytes(loader.image(loader.build()))
+    for name, data in packed.items():
+        # The loader reads Linux in whole words
+        (target / name).write_bytes(data + bytes(-len(data) % 4))
     (target / "version").write_text(version)

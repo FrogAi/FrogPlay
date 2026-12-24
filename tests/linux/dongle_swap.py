@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from tests.linux import dongle, emulator
-from tools.recovery.ask import ask, iphones
+from tools.recovery import ask
 
 # Seconds the PC gets to have the dongle, and to see it leave (chosen)
 LIMIT = 30
@@ -31,7 +31,7 @@ class DongleSwapTest(unittest.TestCase):
                 for number in range(times):
                     # Every second one asks for more power first, as some hosts do
                     swap(serial, number % 2)
-                wait_for(lambda: iphones().get(serial))
+                wait_for(lambda: ask.iphones().get(serial))
             # The log says why, and the next start has to wait until this one is over
             except (OSError, ValueError) as failure:
                 failures.append(failure)
@@ -57,12 +57,12 @@ class DongleSwapTest(unittest.TestCase):
 
 
 def swap(serial, power):
-    file = wait_for(lambda: iphones().get(serial))
+    file = wait_for(lambda: ask.iphones().get(serial))
     with file.open("rb+", buffering=0) as device:
-        abilities = ask(device, 0xC0, 0x53, 0, 4)
+        abilities = ask.request(device, 0xC0, 0x53, 0, 4)
         if power:
-            ask(device, 0x40, 0x40, 500)
-        ask(device, 0x40, 0x51, 1)
+            ask.request(device, 0x40, 0x40, 500)
+        ask.request(device, 0x40, 0x51, 1)
     if abilities != bytes([1, 0, 0, 0]):
         raise ValueError(f"The dongle can {abilities.hex()}")
     wait_for(lambda: not file.exists())

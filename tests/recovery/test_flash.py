@@ -1,9 +1,12 @@
 import os
 import random
+import signal
 import tempfile
+import time
 import unittest
 
 from pathlib import Path
+from threading import Thread
 from unittest import mock
 
 from tools.recovery import flash
@@ -81,6 +84,26 @@ class FlashTest(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "differ"):
             flash.load_backup(self.folder)
+
+    def test_ctrl_c_waits_for_a_write(self):
+        stuck = self.folder / "stuck"
+        stuck.touch()
+
+        def press():
+            while self.path.read_bytes()[0xE30000:0xE30003] != b"\xff\xff\xff":
+                time.sleep(0.01)
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0.5)
+            stuck.unlink()
+
+        Thread(target=press).start()
+        with mock.patch.dict(os.environ, {"STUCK": str(stuck)}), self.assertRaises(KeyboardInterrupt):
+            flash.write(0xE30000, b"new")
+
+        self.assertEqual(self.path.read_bytes()[0xE30000:0xE30003], b"new")
+
+    def test_its_chip(self):
+        self.assertEqual(flash.chip(), "a chip")
 
     def test_only_the_slot_changes(self):
         flash.write_slot(self.backup, "customer", b"new")

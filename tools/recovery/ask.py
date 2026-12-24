@@ -17,7 +17,7 @@ IPHONE = ["05ac", "12a8"]
 RECOVER = (0x40, 0xEE)
 
 
-def ask(file, direction, what, value=0, size=0):
+def request(file, direction, what, value=0, size=0):
     data = ctypes.create_string_buffer(size)
     # Python gives back how much came only when it can write to the request
     got = fcntl.ioctl(file, ASK, bytearray(struct.pack(
@@ -46,7 +46,7 @@ if __name__ == "__main__":
     for file in iphones().values():
         try:
             with file.open("rb+", buffering=0) as device:
-                ask(device, *RECOVER)
+                request(device, *RECOVER)
             break
         # A real iPhone refuses it
         except BrokenPipeError:

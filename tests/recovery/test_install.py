@@ -8,6 +8,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
+from loader import build
 from tools.recovery import flash, install, memory, records, second_stage
 
 
@@ -15,7 +16,10 @@ class Dongle:
     # Its flash and its clock chip. Before each write it notes what the next start would do if that one were cut, once
     # with the block erased and once half written
     def __init__(self, test):
-        self.backup = random.Random(1).randbytes(install.SIZE)
+        backup = bytearray(random.Random(1).randbytes(install.SIZE))
+        start, end = install.place("loader")
+        backup[start:end] = build.image(backup[start + build.HEADER.size:end])
+        self.backup = bytes(backup)
         self.cuts = {}
         # Of each version, what lies beside its Linux
         self.files = {}
@@ -24,14 +28,15 @@ class Dongle:
         self.starts = 0
         self.stops_at = None
         self.words = {}
+        self.writes = []
 
         start, end = install.place("uboot")
         stages = hashlib.sha256(self.backup[start:end]).hexdigest()
         for where, name, value in [
-            (flash, "read", self.read), (flash, "write", self.write), (flash, "xfel", self.xfel),
-            (install, "STARTUP_STAGES", stages), (install.shutil, "which", lambda name: "/xfel"),
-            (install, "print", mock.Mock()), (memory, "assemble", lambda *_, **__: b"trial"),
-            (memory, "read", self.read_word),
+            (flash, "chip", lambda: "a chip"), (flash, "read", self.read), (flash, "write", self.write),
+            (flash, "xfel", self.xfel), (install, "FLASH", "a chip"), (install, "STARTUP_STAGES", stages),
+            (install, "print", mock.Mock()), (install.shutil, "which", lambda name: "/xfel"),
+            (memory, "assemble", lambda *_, **__: b"trial"), (memory, "read", self.read_words),
             (memory, "set_up", mock.Mock()), (memory, "wait_until_recovery", mock.Mock()),
             (second_stage, "check_settings", mock.Mock()), (second_stage, "start", self.start)]:
             patch = mock.patch.object(where, name, value, create=name == "print")
@@ -66,19 +71,30 @@ class Dongle:
     def read(self, start, size):
         return bytes(self.now[start:start + size])
 
-    def read_word(self, start, size):
-        return struct.pack("<I", self.words[start])
+    def read_words(self, start, size):
+        return struct.pack("<2I", self.words[start], self.words[start + 4])
 
     def start(self, loader, _):
         # What the loader and trial.S do, which test_loader.py runs for real
+        if self.next_start(self.now) == "nothing":
+            raise AssertionError("A start that hangs couldn't be saved")
+
+        installed = self.now[slice(*install.place("loader"))] in self.loaders
         self.loaders.append(loader.ljust(install.BLOCK, b"\xff"))
         start, end = install.place("records")
         first, size, checksum, *_ = records.copies(self.now[start:end])[0]
         self.starts += 1
-        if zlib.crc32(self.now[first:first + size]) == checksum and self.starts != self.stops_at:
+        self.words[install.START + 4] = 0
+        if zlib.crc32(self.now[first:first + size]) != checksum:
+            return
+        if self.starts != self.stops_at:
             self.words[install.START] = first | install.FINE
+        elif installed:
+            # It hung, and the one in the flash gave the same copy its second try
+            self.words |= {install.START: first | install.FINE, install.START + 4: first | 1}
 
     def write(self, start, data):
+        self.writes.append(start)
         for half in [b"", data[:len(data) // 2]]:
             cut = bytearray(self.now)
             cut[start:start + len(data)] = half.ljust(len(data), b"\xff")
@@ -105,9 +121,11 @@ class InstallTest(unittest.TestCase):
         folder = self.folder / str(version)
         folder.mkdir()
         # A new version often changes neither the loader nor Linux
-        for name, part, seed in [("files", "files-a", version), ("linux", "linux-a", -1), ("loader", "loader", -2)]:
+        for name, part, seed in [("files", "files-a", version), ("linux", "linux-a", -1)]:
             _, size = flash.LAYOUT[part]
             (folder / f"{name}.bin").write_bytes(random.Random(seed).randbytes(changed.get(name, size)))
+        loader = random.Random(changed.get("loader", -2)).randbytes(build.SIZE - build.HEADER.size)
+        (folder / "loader.bin").write_bytes(build.image(loader))
         (folder / "version").write_text(str(version))
         self.dongle.files[version] = (folder / "files.bin").read_bytes()
 
@@ -120,7 +138,7 @@ class InstallTest(unittest.TestCase):
         install.install(dongle.backup, self.software(1), "US")
         self.assertEqual(dongle.starts, install.TIMES)
         self.assertEqual(dongle.cuts["nothing"], {loader})
-        self.assertLessEqual(dongle.cuts.keys(), {"nothing", "ottocast", "recovery", 0, 1})
+        self.assertLessEqual(dongle.cuts.keys(), {"nothing", "ottocast", "recovery", 1})
         self.assertEqual(dongle.next_start(dongle.now), 1)
 
         # The next version finds the same loader, and leaves what the dongle keeps
@@ -136,11 +154,13 @@ class InstallTest(unittest.TestCase):
 
         # One with another loader is tried again
         dongle.cuts.clear()
-        install.install(dongle.backup, self.software(3, loader=1000), "US")
+        software = self.software(3, loader=-3)
+        install.install(dongle.backup, software, "US")
         self.assertEqual(dongle.starts, 2 * install.TIMES)
         self.assertEqual(dongle.cuts["nothing"], {loader})
-        # The trial's copy says version 0, and restarts into USB recovery
-        self.assertLessEqual(dongle.cuts.keys(), {"nothing", "recovery", 0, 2, 3})
+        # The trial's copy restarts into USB recovery
+        trial = zlib.crc32((software / "loader.bin").read_bytes())
+        self.assertLessEqual(dongle.cuts.keys(), {"nothing", "recovery", trial, 2, 3})
         self.assertEqual(dongle.next_start(dongle.now), 3)
 
         # And back
@@ -165,11 +185,28 @@ class InstallTest(unittest.TestCase):
         install.undo(self.dongle.backup)
         self.assertEqual(self.dongle.now, wanted)
 
+    def test_a_loader_that_fails_once_isnt_updated(self):
+        software = self.software(1)
+        install.install(self.dongle.backup, software, "US")
+        before = self.in_part("loader")
+        self.dongle.stops_at = install.TIMES + 7
+
+        with self.assertRaisesRegex(ValueError, "failed at start 7"):
+            install.install(self.dongle.backup, self.software(2, loader=-3), "US")
+
+        self.assertEqual(self.in_part("loader"), before)
+        self.dongle.stops_at = None
+        install.install(self.dongle.backup, software, "US")
+        self.assertEqual(self.dongle.next_start(self.dongle.now), 1)
+
     def test_a_run_that_was_cut_short_goes_on(self):
         software = self.software(1)
         write = self.dongle.write
-        # In the trial's copy, the loader, the drivers and the last record
-        for cut in [3, 32, 100, 200]:
+        install.install(self.dongle.backup, software, "US")
+        writes = self.dongle.writes[:]
+        parts = [writes.index(install.place(name)[0]) for name in ["loader", "linux-b", "files-b"]]
+        # And in the trial's copy, and in the last record
+        for cut in [3, *parts, len(writes) - 1]:
             with self.subTest(cut):
                 self.dongle.now[:] = self.dongle.backup
                 left = iter(range(cut))
@@ -186,6 +223,27 @@ class InstallTest(unittest.TestCase):
 
                 self.assertEqual(self.dongle.next_start(self.dongle.now), 1)
 
+    def test_a_write_of_the_loader_that_failed_takes_the_same_one(self):
+        software = self.software(1)
+        write = self.dongle.write
+
+        def fail(start, data):
+            write(start, data)
+            if start == install.place("loader")[0]:
+                self.dongle.now[start + len(data) // 2:start + len(data)] = b"\xff" * (len(data) // 2)
+                raise ValueError("cut")
+
+        with mock.patch.object(flash, "write", fail), self.assertRaisesRegex(ValueError, "cut"):
+            install.install(self.dongle.backup, software, "US")
+
+        # A try restarts the dongle, and nothing in it starts now
+        with self.assertRaisesRegex(ValueError, "the software from back then"):
+            install.install(self.dongle.backup, self.software(2, loader=-3), "US")
+        self.assertEqual(self.dongle.starts, install.TIMES)
+
+        install.install(self.dongle.backup, software, "US")
+        self.assertEqual(self.dongle.next_start(self.dongle.now), 1)
+
     def test_what_isnt_right_is_refused(self):
         software = self.software(1)
         other = bytearray(self.dongle.backup)
@@ -198,12 +256,20 @@ class InstallTest(unittest.TestCase):
             "another dongle": lambda: install.install(other, software, "US"),
             "another dongle, or": lambda: install.install(blank, software, "US"),
             "holds 2228224 bytes": lambda: install.install(
-                self.dongle.backup, self.software(2, linux=0x220001), "US")}.items():
+                self.dongle.backup, self.software(2, linux=0x220001), "US"),
+        }.items():
             with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
                 act()
 
-        with mock.patch.object(install, "STARTUP_STAGES", ""), self.assertRaisesRegex(ValueError, "startup stages"):
+        start, _ = install.place("files-a")
+        self.dongle.now[start] ^= 1
+        with self.assertRaisesRegex(ValueError, "rootfs has changed"):
             install.install(self.dongle.backup, software, "US")
+        self.dongle.now[start] ^= 1
+
+        for value, reason in [("FLASH", "flash chip"), ("STARTUP_STAGES", "startup stages")]:
+            with mock.patch.object(install, value, ""), self.assertRaisesRegex(ValueError, reason):
+                install.install(self.dongle.backup, software, "US")
 
         self.assertEqual(self.dongle.now, self.dongle.backup)
 

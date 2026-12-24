@@ -1,4 +1,5 @@
 import os
+import re
 import struct
 import tempfile
 import unittest
@@ -6,13 +7,13 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tests.linux import emulator
-from tests.linux.test_start import IN_RECOVERY, ending
+from tests.linux import emulator, test_start
 from tools import pack
 from tools.recovery import flash, memory, records
 
 # The clock chip's words, as carplay/src/init.rs has them
 WORDS = 0x07000100
+TICKS = WORDS + 12
 COUNTED = WORDS + 20
 
 A, _ = flash.LAYOUT["linux-a"]
@@ -59,6 +60,7 @@ class InitTest(unittest.TestCase):
             running = {name: pool.submit(emulator.start, linux, there={
                 WORDS: struct.pack("<2I", *words[name][:2]),
                 COUNTED: struct.pack("<I", words[name][2]),
+                TICKS: struct.pack("<I", 385 * 24000),
                 emulator.FLASH: cls.flashes[name],
                 memory.LOG: memory.LOG_HEADER.pack(memory.LOG_MARK, len(CRASHED), len(CRASHED)) + CRASHED,
             }) for name in cls.flashes}
@@ -76,17 +78,21 @@ class InitTest(unittest.TestCase):
         # Its count is back at 0, and CarPlay ran. The other one's is as it was, since it counted its last start itself
         self.assertEqual(records.copies(self.in_part("good", "records")), [(*NEW[:4], 0, 1), OLD])
         self.assertEqual([start.registers[place] for place in [WORDS, COUNTED]], [A | GOOD, 0])
-        self.assertTrue(log.startswith("1 0 version 2. Before it, a crash, with 1 in START. The last words:\n"), log)
+        self.assertTrue(log.startswith(
+            "1 0 version 2 from files-a, after 1 failed starts in a row. The loader began at 385 ms. Before it, a "
+            "crash, with 1 in START. The last words:\n"), log)
         self.assertRegex(log, r"""(?s)^1 \d+ Bluetooth is there
 .*1 \d+ carplay is started with \["settings"\]
-.*1 \d+ while CarPlay runs: it's in the log: false, and the lights are 1+
-.*1 \d+ after it: it's in the log: true, and the lights are 0+
+.*1 \d+ while CarPlay runs: the log has both lines: \[true, false\], and the lights are 1+
+.*1 \d+ after it: the log has both lines: \[true, true\], and the lights are 0+
 .*1 \d+ carplay ended with exit status: 0\n""".replace("^1", "\n1"))
+        # When it's ready, when CarPlay runs, and after that
+        self.assertEqual(len(re.findall(r"\n1 \d+ cpu +[\d ]+, MemAvailable: +\d+ kB", log)), 3)
         # The drivers are there already when it's started again. The second end in a row restarts the dongle, not into
         # recovery. What was said last is only sure to be in Linux's kept log, where the next start finds it
         self.assertRegex(emulator.log(start), "(?s)" + ".*".join([
             "Bluetooth is there", "Bluetooth is there", "carplay is started again", "the dongle restarts"]))
-        self.assertEqual(ending(start), (0, 0))
+        self.assertEqual(test_start.ending(start), (0, 0))
 
     def test_one_that_never_gets_ready(self):
         start = self.starts["never ready"]
@@ -97,14 +103,14 @@ class InitTest(unittest.TestCase):
         self.assertIn("a crash, with 1 in START. The last words:\n", log)
         self.assertIn("wlan0: STA <address> is here", log)
         self.assertIn("the dongle restarts", emulator.log(start))
-        self.assertEqual(ending(start), IN_RECOVERY)
+        self.assertEqual(test_start.ending(start), test_start.IN_RECOVERY)
 
     def test_one_from_memory_writes_nothing(self):
         start = self.starts["from memory"]
 
         self.assertIn("the loader didn't start this Linux", emulator.log(start))
         self.assertEqual(start.there[emulator.FLASH], self.flashes["from memory"])
-        self.assertEqual(ending(start), IN_RECOVERY)
+        self.assertEqual(test_start.ending(start), test_start.IN_RECOVERY)
         # Linux restarts by itself. The watchdog would take 16
         self.assertLess(start.seconds, 16)
 

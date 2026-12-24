@@ -109,6 +109,11 @@ impl<F: Flash> Copies<F> {
         self.write()
     }
 
+    /// How many starts in a row failed until now
+    pub fn failed(&self) -> u32 {
+        self.both[self.own].failed
+    }
+
     pub fn version(&self) -> u32 {
         self.both[self.own].version
     }

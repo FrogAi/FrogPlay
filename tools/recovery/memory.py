@@ -29,10 +29,10 @@ SETTINGS = (0x38, 96)
 # Where xfel 1.4.0's chips/v831.c puts the program that sets the memory up, and its settings. start.S takes its place
 SETUP = 0x22000
 SETUP_SETTINGS = 0x27400
-# Allwinner's USB number, in recovery
-VENDOR = "1f3a"
 # What that program leaves behind when the memory works, and where
 SETUP_WORKED = (0x27200, b"DRAM")
+# Allwinner's USB number, in recovery
+VENDOR = "1f3a"
 # From Linux's arch/arm/boot/compressed/head.S, and where it stands in zImage
 ZIMAGE_MARK = 0x016F2818
 ZIMAGE_MARK_PLACE = 0x24

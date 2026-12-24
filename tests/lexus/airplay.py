@@ -157,8 +157,10 @@ class Session:
         for kind in list(self.streams):
             self.close(kind)
 
-        if self.hands and not self.hands.done():
+        # Without its cable the car stops everything at once, and the hands may be the first
+        if self.hands and (self.hands.cancelled() or not self.hands.done()):
             self.car.report("The session ended before the car had said all that it wanted")
+        self.hands = None
 
         for job in self.jobs:
             job.cancel()
@@ -265,38 +267,40 @@ class Session:
     async def serve(self, reader, writer):
         self.phone, *_ = writer.get_extra_info("peername")
 
-        with contextlib.closing(writer), HUNG_UP:
-            while True:
-                async with asyncio.timeout(HANGS_UP_AFTER):
-                    first, headers, body = await web.read(reader)
-                method, path, version = first.split()
-                self.car.kept.note("phone", f"{method} {path}", headers=headers, body=body)
+        try:
+            with contextlib.closing(writer), HUNG_UP:
+                while True:
+                    async with asyncio.timeout(HANGS_UP_AFTER):
+                        first, headers, body = await web.read(reader)
+                    method, path, version = first.split()
+                    self.car.kept.note("phone", f"{method} {path}", headers=headers, body=body)
 
-                if version != "RTSP/1.0":
-                    raise ValueError(f"The phone asks for {method} {path} by {version}")
-                # As catplay's issues have it from cars that want to pair or to sign. That it hangs up then is chosen
-                if self.car.wants_proof and method == "SETUP" and body.get("et") == 1:
-                    await asyncio.sleep(REFUSES_AFTER)
-                    self.car.kept.note("car", "refused")
-                    web.write(writer, "RTSP/1.0 403 Forbidden", {"CSeq": headers["cseq"]})
-                    break
+                    if version != "RTSP/1.0":
+                        raise ValueError(f"The phone asks for {method} {path} by {version}")
+                    # As catplay's issues have it from cars that want to pair or to sign. That it hangs up then is
+                    # chosen
+                    if self.car.wants_proof and method == "SETUP" and body.get("et") == 1:
+                        await asyncio.sleep(REFUSES_AFTER)
+                        self.car.kept.note("car", "refused")
+                        web.write(writer, "RTSP/1.0 403 Forbidden", {"CSeq": headers["cseq"]})
+                        break
 
-                answer = await self.answer(method, path, body)
-                self.car.kept.note("car", f"answer to {method} {path}", body=answer)
+                    answer = await self.answer(method, path, body)
+                    self.car.kept.note("car", f"answer to {method} {path}", body=answer)
 
-                # The server's name, and no Content-Length without a body, is a guess, from catplay
-                headers = {
-                    "CSeq": headers["cseq"],
-                    "Server": f"AirTunes/{self.car.info['sourceVersion']}",
-                }
-                if isinstance(answer, dict):
-                    headers["Content-Type"] = web.PROPERTIES
-                    answer = web.properties(answer)
-                elif answer:
-                    headers["Content-Type"] = "application/octet-stream"
-                web.write(writer, "RTSP/1.0 200 OK", headers, answer)
-
-        self.end()
+                    # The server's name, and no Content-Length without a body, is a guess, from catplay
+                    headers = {
+                        "CSeq": headers["cseq"],
+                        "Server": f"AirTunes/{self.car.info['sourceVersion']}",
+                    }
+                    if isinstance(answer, dict):
+                        headers["Content-Type"] = web.PROPERTIES
+                        answer = web.properties(answer)
+                    elif answer:
+                        headers["Content-Type"] = "application/octet-stream"
+                    web.write(writer, "RTSP/1.0 200 OK", headers, answer)
+        finally:
+            self.end()
 
     async def set_up(self, body):
         if self.clock:

@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::clock_chip::{self, ClockChip, PLANNED, RECOVERY, START};
+use crate::clock_chip::{self, COUNTED, ClockChip, PLANNED, RECOVERY, START};
 
 // The part of the chip that the port belongs to as a host (V831 datasheet, memory mapping)
 const HOST: &str = "5101000.usb";
@@ -58,6 +58,7 @@ impl Port {
 pub fn recover() -> ! {
     let chip = ClockChip::open();
     chip.set(START, chip.get(START) & 0xffff_0000 | PLANNED);
+    chip.set(COUNTED, 0);
     chip.set(RECOVERY, MARK);
 
     clock_chip::restart()

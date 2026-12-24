@@ -213,7 +213,7 @@ When a car asks, the update stops where it is and the hotspot comes back. An iPh
 
 **Which copy goes first** is a list of 64-byte records in two blocks. `loader/main.rs` says what the loader reads from them. The eight numbers it leaves to us hold, for each copy, its version, how often it was started in a row without reaching CarPlay, and whether CarPlay ever ran on it, and for the dongle the highest version it has tried.
 
-`init` writes a new record as its first act, with one more failed start for its own copy, and one more for the other copy when START says that one never got this far. A copy's count goes back to 0 when CarPlay runs, which also proves the copy, or when a proven copy is ready and no iPhone or no car has come within a minute (chosen).
+`init` writes a new record as its first act, with one more failed start for its own copy, and one more for the other copy when START says that one never got this far. A copy's count goes back to 0 when CarPlay runs, which also proves the copy, or when a proven copy is ready and no iPhone or no car has come within a minute (chosen). A start that the PC ends with its request for USB recovery stays counted as failed, which at most changes whose turn it is.
 
 The next start goes to the newer copy that's under its limit: 5 failed starts, or 3 for a proven one. With both at their limit, the proven one gets it, and its count starts over. If both or neither are proven, both counts start over, and the newer one gets it. An update only goes over a proven copy when the running one is proven too.
 
@@ -221,7 +221,7 @@ A new version that gets five starts without a car goes behind the old one, and o
 
 **The storage** holds the settings, the pairing, and the hotspot's name and key. It has no file system. Everything in it is a record like the loader's: a name, a rising number, a size, the data and a checksum, one behind the other. The newest good one with a name counts. A cut while writing leaves a bad record at the end, and the one before still counts. Two blocks take turns: when one is full, the other is erased and gets all that counts, and the first stays whole until then. What only has to be random, such as the hotspot's key, `carplay` makes itself at its first start, so none of it goes through the PC. A version that needs a setting in a new form saves it under a new name and leaves the old one alone, so going back works.
 
-**The install** writes all of it over USB recovery (`tools/recovery/install.py`). First Ottocast's U-Boot starts the loader 20 times from memory, with a copy that lies where only Ottocast's update mode looks. Then the loader goes in, then everything else, and the record last. A loss of power before the loader leaves Ottocast's software, and one after it leads back to USB recovery. Only the half second while the loader is written has nothing to fall back on.
+**The install** writes all of it over USB recovery (`tools/recovery/install.py`). First Ottocast's U-Boot starts the loader 20 times from memory, with a copy that lies where only Ottocast's update mode looks. Then the loader goes in, then everything else, and the record last. At the first install, a loss of power before the loader leaves Ottocast's software, and one after it leads back to USB recovery. On a dongle that has our software already, both lead there. Only the half second while the loader is written has nothing to fall back on, and the one in which going back to Ottocast's software writes the start of that.
 
 **The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. Each begins with its number, its first start, and a checksum of both.
 
@@ -230,10 +230,11 @@ A new version that gets five starts without a car goes behind the old one, and o
 The last 100 starts. It's what our programs print anyway, and Linux's own errors, so one line in the code serves the tests and the car. Nothing in it says who was called, what was played or where the car was.
 
 - A line is `<start> <milliseconds since Linux started> <what> <more>`, such as `212 1685 hotspot open`.
-- The first line of a start has our version and how the last one ended: the power went, a crash, or a planned restart. After a crash, the end of Linux's kept log follows.
+- The first line of a start has our version and which copy that is, how many starts in a row failed before it, how far the chip's clock was when the loader began, and how the last start ended: the power went, a crash, or a planned restart. After a crash, the end of Linux's kept log follows.
 - Then comes a line when each step in "The order of a start" is reached, and one with why each session ended. What the car or the iPhone says and nobody here knows is there by its number and size, never with what was in it.
+- When the dongle is ready, when CarPlay runs and when that ends, `init` adds how busy the processor was and what memory is left. That's for the car visits and goes after them.
 - `init` takes out every hardware address.
-- Lines are written while CarPlay comes up. While it runs they wait in memory, up to 64 KB (chosen), and are written when it ends.
+- Lines are written while CarPlay comes up, the last one with the first picture, since the car may take the power without a session's end. While CarPlay runs they wait in memory, up to 64 KB (chosen), and are written when it ends.
 
 ## Limits
 
@@ -243,12 +244,12 @@ A piece that goes over its limit fails the tests, so nobody finds out in the car
 
 | What | KB at most | Now |
 | :- | -: | :- |
-| Linux with `init`, on its own 2,176 | 2,176 | 1,915, measured, and about 140 for `init`, estimated |
+| Linux with `init`, on its own 2,176 | 2,176 | 2,099, measured |
 | Drivers, firmware, country rules, `hostapd` | 1,900 | 1,716, measured, packed |
 | `wpa_supplicant` | 500 | estimated from `hostapd` |
 | `carplay` | 1,400 | 825, measured, packed with Zstandard as the flash has it: both halves without sound, with encryption and Rust's own part. Opus and music add about 250, measured with XZ and 12% more for Zstandard. Not in it: the secure download and the settings page |
 | Font and pictures of the settings page | 300 | estimated |
-| **All but Linux, on 4,352** | **4,100** | 2,312, measured, packed into one file without what's still to come |
+| **All but Linux, on 4,352** | **4,100** | 2,316, measured, packed into one file without what's still to come |
 
 ### Memory
 

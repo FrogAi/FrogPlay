@@ -15,8 +15,9 @@
 	.arm
 
 	ldr	r0, =CLOCK_CHIP
-	mov	r1, #FINE
-	strh	r1, [r0]
+	ldr	r1, [r0]
+	orr	r1, r1, #FINE
+	str	r1, [r0]
 	ldr	r1, =RECOVERY_MARK
 	str	r1, [r0, #RECOVERY]
 

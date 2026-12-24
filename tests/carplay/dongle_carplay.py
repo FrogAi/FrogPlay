@@ -11,7 +11,7 @@ from pathlib import Path
 
 from tests.carplay import carplay, lexus_by_usb, test_drive
 from tests.linux import dongle, dongle_swap, emulator
-from tools.recovery.ask import RECOVER, ask, iphones
+from tools.recovery import ask
 
 # Of Linux's settings, a bit each (BlueZ's doc/mgmt-protocol.rst). Whether the chip has the newer encryption is its own
 # matter
@@ -54,17 +54,18 @@ class DongleCarplayTest(unittest.TestCase):
         serial = (Path(os.environ["DONGLE_SETTINGS"]) / "serial").read_bytes()
         # It never gets to the end of these
         seconds = 2 * dongle_swap.LIMIT
-        linux, files, arguments, storage = carplay.prepared(seconds, {"country": b"US", "serial": serial})
+        linux, files, arguments, storage = carplay.prepared(
+            seconds, {"country": b"US", "serial": serial}, "recovery")
 
         def beside():
-            with dongle_swap.wait_for(lambda: iphones().get(serial.decode())).open("rb+", buffering=0) as device:
-                ask(device, *RECOVER)
+            with dongle_swap.wait_for(lambda: ask.iphones().get(serial.decode())).open("rb+", buffering=0) as device:
+                ask.request(device, *ask.RECOVER)
 
         for number in range(RECOVERIES):
             log = emulator.log(dongle.start(
                 linux, "start_carplay.rs", arguments, files, seconds, beside, {carplay.STORAGE: storage}))
 
-            self.assertRegex(log, r"the PC asks for USB recovery\nthe dongle restarts", number)
+            self.assertRegex(log, r"(?s)the PC asks for USB recovery\n.*the dongle restarts", number)
             self.assertNotIn("carplay ran for", log, number)
 
     def test_only_the_paired_iphone_is_called(self):
