@@ -66,20 +66,21 @@ class Alone(unittest.TestCase):
     def check_record(self):
         lines = self.kept()
         times = [line["time"] for line in lines]
-        sounds = [(line["packets"], line["lost"], line["over"], line["ran_dry"])
-                  for line in lines if line["what"] == "sound ended"]
+        # Whether it ran dry is up to this PC here, since the phone sends it all at once. test_sound.py has that
+        sounds = [(line["packets"], line["lost"], line["over"]) for line in lines if line["what"] == "sound ended"]
         [film] = [line for line in lines if line["what"] == "picture ended"]
         said = [line["what"] for line in lines if line["from"] == "phone"]
 
         self.assertEqual(times, sorted(times))
-        self.assertEqual(sounds, [(40, 0, 0, 0), (40, 0, 0, 0)])
+        self.assertEqual(sounds, [(40, 0, 0), (40, 0, 0)])
         self.assertEqual((film["alive"], film["pictures"]), (1, 30))
         self.assertLess(abs(film["late"]), 0.5)
-        self.assertEqual([what for what in said if what not in ("RTSP/1.0 200 OK", "time")], [
+        # Pictures have a connection of their own, so the first one may come before or after the question behind it
+        self.assertEqual([what for what in said if what not in ("RTSP/1.0 200 OK", "picture", "time")], [
             "1D00", "1D02", "AA00", "AA02", "AA05", "4E0C", "file", "file", "HTTP/1.1 200 OK", "POST /auth-setup",
-            "SETUP /1", "GET /info", "RECORD /1", "POST /command", "POST /command", "SETUP /1", "picture",
-            "POST /feedback", "TEARDOWN /1", "POST /command", "POST /command", "SETUP /1", "POST /feedback",
-            "TEARDOWN /1", "POST /command", "SETUP /1", "POST /feedback", "TEARDOWN /1", "TEARDOWN /1"])
+            "SETUP /1", "GET /info", "RECORD /1", "POST /command", "POST /command", "SETUP /1", "POST /feedback",
+            "TEARDOWN /1", "POST /command", "POST /command", "SETUP /1", "POST /feedback", "TEARDOWN /1",
+            "POST /command", "SETUP /1", "POST /feedback", "TEARDOWN /1", "TEARDOWN /1"])
 
     def check_session(self, commands, lengths, protected, script, *options):
         async def drive(end, kept):
