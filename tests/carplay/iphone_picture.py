@@ -50,12 +50,12 @@ class IphonePictureTest(unittest.TestCase):
         cls.lines = [json.loads(line) for line in (cls.folder / "session.jsonl").read_text().splitlines()]
 
     def test_goes_on_without_bluetooth(self):
+        # The iPhone still asks where the car is, and the car answers, long after its Bluetooth is gone
         _, _, after = self.log.partition("Bluetooth ends")
-        _, gone, after = after.partition("the iPhone is disconnected")
+        self.assertIn("the iPhone is disconnected", after)
 
-        self.assertTrue(gone)
-        self.assertIn("inside CarPlay the iPhone sends message", after)
-        self.assertIn("inside CarPlay the iPhone gets an answer", after)
+        late = {line["what"] for line in self.lines if line["time"] > FILM}
+        self.assertLessEqual({"FFFA", "FFFB"}, late)
 
     def test_needs_neither_a_new_pairing_nor_fairplay(self):
         self.assertIn("the iPhone is signed in for CarPlay", self.log)
