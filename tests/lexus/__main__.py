@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--early", metavar=("ADDRESS", "PORT"), nargs=2,
                         help="ask for CarPlay there before looking for the phone's service")
     parser.add_argument("--script", help="what it does by hand, as hands.py describes it")
+    parser.add_argument("--wants-proof", action="store_true", help="refuse a phone that skips the chip's proof")
     parser.add_argument("--window", action="store_true", help="show the picture")
     arguments = parser.parse_args()
 
@@ -28,7 +29,7 @@ def main():
 
     asyncio.run(car.Car(
         arguments.end, arguments.interface, plistlib.loads(pathlib.Path(arguments.info).read_bytes()), arguments.folder,
-        arguments.at_once, arguments.chip, arguments.early, script, arguments.window).run())
+        arguments.at_once, arguments.chip, arguments.early, script, arguments.wants_proof, arguments.window).run())
 
 
 if __name__ == "__main__":

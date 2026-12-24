@@ -2,7 +2,7 @@
 //! CarPlay.
 
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::Write;
 use std::net::UdpSocket;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
@@ -11,9 +11,9 @@ use std::process::{Child, Command, Stdio};
 use crate::addresses::{Addresses, Answer, DEVICE, DONGLE, SHARED};
 use crate::linux::{self, Kind, Waits};
 use crate::names::{self, EVERYONE};
+use crate::networks::{self, HOTSPOT, IPV4, NETWORK_HEAD, find, message, part};
 use crate::pairing::NAME;
 
-const NETWORK: &str = "wlan0";
 // Those that are always the same
 const SETTINGS: &str = include_str!("../../radio/hostapd.conf");
 
@@ -21,22 +21,8 @@ const SETTINGS: &str = include_str!("../../radio/hostapd.conf");
 const ASKER: u16 = 68;
 const GIVER: u16 = 67;
 
-// Linux's messages about networks, by its rtnetlink.h: what they are, and how it takes them
-const ALL_NETWORKS: u16 = 18;
-const ERROR: u16 = 2;
-const NEW_ADDRESS: u16 = 20;
-const NEW_NEIGHBOR: u16 = 28;
-const NEW_NETWORK: u16 = 16;
-const EACH: u16 = 0x301;
-const NEW_OR_CHANGED: u16 = 0x501;
-// The bytes before what a message says, and before the parts of one about a network, of which two are used here
-const HEAD: usize = 16;
-const NETWORK_HEAD: usize = 32;
+// The part of a message about a network that has its Wi-Fi's address
 const DEVICE_PART: u16 = 1;
-const NAME_PART: u16 = 3;
-
-// The only kind of address there is on the hotspot, IPv4
-const FAMILY: u8 = 2;
 
 pub struct Hotspot {
     addresses: Addresses,
@@ -70,7 +56,7 @@ impl Hotspot {
     pub fn new(country: &str, password: &str, id: &str) -> Self {
         let mut networks = linux::open_at(Kind::Networks, &linux::NEWS);
         // It hears of every change from here on, and now of what there is
-        networks.write_all(&message(ALL_NETWORKS, EACH, &[0; NETWORK_HEAD - HEAD])).unwrap();
+        networks.write_all(&networks::all()).unwrap();
 
         Self {
             addresses: Addresses::default(),
@@ -113,7 +99,7 @@ impl Hotspot {
                 }
             }
             while let Some((question, from)) = linux::received(&running.names) {
-                if let Some(straight) = names::asked(&question) {
+                if let Some(straight) = names::asked(&question, &names::dongle()) {
                     println!("asked for our CarPlay");
                     if straight {
                         linux::send(&running.names, &running.records, from);
@@ -142,16 +128,16 @@ impl Hotspot {
 
     fn start(&mut self, number: u32, device: [u8; DEVICE]) -> Running {
         println!("the hotspot can start");
-        let mut address = vec![FAMILY, SHARED, 0, 0];
+        let mut address = vec![IPV4, SHARED, 0, 0];
         address.extend(number.to_ne_bytes());
         address.extend(part(2, &DONGLE.octets()));
-        self.networks.write_all(&message(NEW_ADDRESS, NEW_OR_CHANGED, &address)).unwrap();
+        self.networks.write_all(&message(networks::NEW_ADDRESS, networks::NEW_OR_CHANGED, &address)).unwrap();
 
-        let requests = linux::port(GIVER, NETWORK);
+        let requests = linux::port(GIVER, HOTSPOT);
         requests.set_broadcast(true).unwrap();
 
         let (everyone, port) = EVERYONE;
-        let names = linux::port(port, NETWORK);
+        let names = linux::port(port, HOTSPOT);
         names.join_multicast_v4(&everyone, &DONGLE).unwrap();
         names.set_multicast_loop_v4(false).unwrap();
         // The highest one, which says that it's from this network (RFC 6762, chapter 11)
@@ -178,28 +164,15 @@ impl Hotspot {
     }
 
     // What Linux says about its networks, of which one can hold several messages
-    fn take(&mut self, mut messages: &[u8]) {
-        while !messages.is_empty() {
-            let size = u32::from_ne_bytes(messages[..4].try_into().unwrap()) as usize;
-            let message = &messages[..size];
-            match u16::from_ne_bytes([message[4], message[5]]) {
-                ERROR => {
-                    let code = i32::from_ne_bytes(message[HEAD..HEAD + 4].try_into().unwrap());
-                    panic!("a network's setting failed: {}", io::Error::from_raw_os_error(-code));
-                }
-                NEW_NETWORK => {
-                    let parts = &message[NETWORK_HEAD..];
-                    // Linux ends a name with a zero
-                    if find(parts, NAME_PART).and_then(|name| name.strip_suffix(b"\0")) == Some(NETWORK.as_bytes()) {
-                        let number = u32::from_ne_bytes(message[20..24].try_into().unwrap());
-                        let device = find(parts, DEVICE_PART).unwrap().try_into().unwrap();
-                        // Linux's IFF_LOWER_UP is bit 16: mac80211 sets it when the first beacon goes out
-                        self.changed(number, device, message[26] & 1 != 0);
-                    }
-                }
-                _ => {}
+    fn take(&mut self, messages: &[u8]) {
+        // Our settings are the only thing that can go wrong here, and nothing works without them
+        for (kind, body) in networks::each(messages).expect("a network's setting failed") {
+            if kind == networks::NEW_NETWORK && let Some((number, name)) = networks::named(body)
+                && name == HOTSPOT.as_bytes() {
+                let device = find(&body[NETWORK_HEAD..], DEVICE_PART).unwrap().try_into().unwrap();
+                // Linux's IFF_LOWER_UP is bit 16: mac80211 sets it when the first beacon goes out
+                self.changed(number, device, body[10] & 1 != 0);
             }
-            messages = &messages[size.next_multiple_of(4).min(messages.len())..];
         }
     }
 }
@@ -214,13 +187,13 @@ impl Running {
         println!("a device asked for an address");
         if let Some(device) = answer.device {
             // Good until something else is heard of it, Linux's NUD_STALE
-            let mut neighbor = vec![FAMILY, 0, 0, 0];
+            let mut neighbor = vec![IPV4, 0, 0, 0];
             neighbor.extend(self.number.to_ne_bytes());
             neighbor.extend(4_u16.to_ne_bytes());
             neighbor.extend([0, 0]);
             neighbor.extend(part(1, &answer.to.octets()));
             neighbor.extend(part(2, &device));
-            networks.write_all(&message(NEW_NEIGHBOR, NEW_OR_CHANGED, &neighbor)).unwrap();
+            networks.write_all(&message(networks::NEW_NEIGHBOR, networks::NEW_OR_CHANGED, &neighbor)).unwrap();
         }
         linux::send(&self.requests, &answer.message, (answer.to, ASKER));
         if answer.settled {
@@ -233,37 +206,4 @@ impl Running {
 /// The one that the hotspot is on
 pub fn channel() -> u8 {
     SETTINGS.lines().find_map(|line| line.strip_prefix("channel=")).unwrap().parse().unwrap()
-}
-
-// What the part `wanted` of a message holds
-fn find(mut parts: &[u8], wanted: u16) -> Option<&[u8]> {
-    while let [a, b, c, d, ..] = *parts {
-        let size = usize::from(u16::from_ne_bytes([a, b]));
-        if u16::from_ne_bytes([c, d]) == wanted {
-            return Some(&parts[4..size]);
-        }
-        parts = &parts[size.next_multiple_of(4).min(parts.len())..];
-    }
-
-    None
-}
-
-fn message(id: u16, how: u16, body: &[u8]) -> Vec<u8> {
-    let mut message = ((HEAD + body.len()) as u32).to_ne_bytes().to_vec();
-    message.extend(id.to_ne_bytes());
-    message.extend(how.to_ne_bytes());
-    message.extend([0; 8]);
-    message.extend(body);
-
-    message
-}
-
-// A part of a message, filled up to four bytes
-fn part(id: u16, value: &[u8]) -> Vec<u8> {
-    let mut part = (4 + value.len() as u16).to_ne_bytes().to_vec();
-    part.extend(id.to_ne_bytes());
-    part.extend(value);
-    part.resize(part.len().next_multiple_of(4), 0);
-
-    part
 }

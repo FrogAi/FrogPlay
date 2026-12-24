@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 // The part of the chip that the port belongs to as a host (V831 datasheet, memory mapping)
 const HOST: &str = "5101000.usb";
 const PORTS: &str = "/sys/class/udc";
-// Linux then gives a device its address first, and waits less before (include/linux/usb.h, USB_PORT_QUIRK_OLD_SCHEME and
-// USB_PORT_QUIRK_FAST_ENUM). It saved 0.15 s of 0.34 on a pretend port, measured on the dongle
+// Linux then gives a device its address first, and waits less before (include/linux/usb.h, USB_PORT_QUIRK_OLD_SCHEME
+// and USB_PORT_QUIRK_FAST_ENUM). It saved 0.15 s of 0.34 on a pretend port, measured on the dongle
 const QUICK: &str = "3";
 
 pub struct Port {

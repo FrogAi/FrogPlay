@@ -1,7 +1,7 @@
 //! The CarPlay session, which the iPhone opens once it's on the hotspot: signs it in, tells it about the car, and opens
 //! the streams that it asks for. Any device there can call, but only the iPhone gets past the sign-in.
 
-use std::net::{IpAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::time::{Duration, Instant};
 use std::{io, mem};
 
@@ -9,11 +9,12 @@ use crate::iap2::Message;
 use crate::line::{self, Line};
 use crate::linux::Waits;
 use crate::names::PORT;
-use crate::plist::{self, Value};
+use crate::plist;
 use crate::requests::{self, PLIST, Request};
 use crate::secrecy::{KEY, Pieces};
 use crate::sign_in::{self, SignIn, Steps};
 use crate::streams::Streams;
+use crate::wired::Said;
 
 // How many devices can be at the sign-in (chosen)
 const CALLERS: usize = 8;
@@ -29,15 +30,14 @@ pub struct Session {
     without_bluetooth: bool,
 
     callers: Vec<Connection>,
-    calls: TcpListener,
+    pub calls: TcpListener,
     certificate: Vec<u8>,
-    // What the iPhone is told about the car
-    description: Vec<u8>,
     // Until when the iPhone has to sign in, once it was told to come
     expected: Option<Instant>,
     iphone: Option<Connection>,
     // Of the accessory protocol
     messages: Vec<Message>,
+    said: Vec<Said>,
     sign_in: SignIn,
     streams: Option<Streams>,
 }
@@ -59,20 +59,27 @@ impl Session {
             without_bluetooth: false,
 
             callers: vec![],
-            calls: line::listener(PORT),
+            calls: line::listener((Ipv4Addr::UNSPECIFIED, PORT)),
             certificate,
-            description: vec![],
             expected: None,
             iphone: None,
             messages: vec![],
+            said: vec![],
             sign_in,
             streams: None,
         }
     }
 
-    /// The iPhone has all that it needs to come, and then gets `description`
-    pub fn expect(&mut self, description: &Value) {
-        self.description = plist::write(description);
+    /// The car is gone, and the iPhone's session with it. For the next one it has to come again
+    pub fn end(&mut self) {
+        self.expected = None;
+        self.iphone = None;
+        self.close();
+        self.said.clear();
+    }
+
+    /// The iPhone has all that it needs to come
+    pub fn expect(&mut self) {
         self.expected = Some(Instant::now() + LIMIT);
     }
 
@@ -95,6 +102,11 @@ impl Session {
         self.streams.as_mut()?.picture()
     }
 
+    /// What the iPhone has for the car, in its order
+    pub fn said(&mut self) -> Vec<Said> {
+        mem::take(&mut self.said)
+    }
+
     /// Gives the iPhone a message of the accessory protocol
     pub fn send(&mut self, message: &[u8]) {
         if let Some(streams) = &mut self.streams {
@@ -102,11 +114,10 @@ impl Session {
         }
     }
 
-    /// Gives the iPhone a command, which is a property list
-    pub fn tell(&mut self, command: &[u8]) {
-        if let Some(streams) = &mut self.streams {
-            streams.tell(command);
-        }
+    /// Gives the iPhone a command, which is a property list, and says whether it's there to hear it. `is_waited` is
+    /// whether the car waits for the answer
+    pub fn tell(&mut self, command: &[u8], is_waited: bool) -> bool {
+        self.streams.as_mut().is_some_and(|streams| streams.tell(command, is_waited))
     }
 
     /// What `work` has something to do for
@@ -124,8 +135,10 @@ impl Session {
     }
 
     /// Does all that can be done without waiting, and says whether Bluetooth has to start over: the iPhone hung up
-    /// here, or never signed in. `sign` has Apple's chip sign a hash of what it's given
-    pub fn work(&mut self, sign: impl FnMut(&[u8]) -> Vec<u8>) -> bool {
+    /// here, or never signed in. `sign` has Apple's chip sign a hash of what it's given, and `describe` gives what the
+    /// iPhone is told about the car, once that's known
+    pub fn work(
+        &mut self, sign: impl FnMut(&[u8]) -> Vec<u8>, describe: impl Fn() -> Option<Vec<u8>>) -> bool {
         while let Some((stream, from)) = line::called(&self.calls) {
             println!("a device opened CarPlay");
             if self.callers.len() == CALLERS {
@@ -142,8 +155,7 @@ impl Session {
                 Ok(()) if caller.secret.is_some() => {
                     self.expected = None;
                     self.iphone = Some(caller);
-                    self.streams = None;
-                    self.without_bluetooth = false;
+                    self.close();
                 }
                 Ok(()) => self.callers.push(caller),
                 Err(error) => println!("a device left without signing in: {error}"),
@@ -159,15 +171,14 @@ impl Session {
         let Some(mut iphone) = self.iphone.take() else {
             return false;
         };
-        match self.serve(&mut iphone, sign) {
+        match self.serve(&mut iphone, sign, describe) {
             Ok(()) => {
                 self.iphone = Some(iphone);
                 false
             }
             Err(error) => {
                 println!("CarPlay ended: {error}");
-                self.streams = None;
-                self.without_bluetooth = false;
+                self.close();
                 true
             }
         }
@@ -175,24 +186,23 @@ impl Session {
 
     // The answer to the signed-in iPhone, with what kind of thing it is. None is for what it shouldn't ask
     fn answer(
-        &mut self, asked: &Request, from: IpAddr, secret: [u8; KEY],
-        sign: impl FnMut(&[u8]) -> Vec<u8>) -> Option<(&'static str, Vec<u8>)> {
+        &mut self, asked: &Request, from: IpAddr, secret: [u8; KEY], sign: impl FnMut(&[u8]) -> Vec<u8>,
+        describe: impl Fn() -> Option<Vec<u8>>) -> Option<(&'static str, Vec<u8>)> {
         let mut body = Vec::new();
         match (asked.method.as_str(), asked.path.as_str()) {
             (_, "/auth-setup") => {
                 let proof = sign_in::proof(&asked.body, &self.certificate, sign)?;
                 return Some(("application/octet-stream", proof));
             }
-            (_, "/command") => self.hear(&plist::read(&asked.body)?),
+            (_, "/command") => self.hear(&asked.body)?,
             // It asks this every two seconds, and only wants an answer
             (_, "/feedback") => {}
             // One that came without having been told to has to go and wait for that
-            (_, "/info") if self.description.is_empty() => return None,
-            (_, "/info") => body = self.description.clone(),
+            (_, "/info") => body = describe()?,
             ("SETUP", _) => {
                 let said = plist::read(&asked.body)?;
                 let answer = match said.get("streams") {
-                    Some(wanted) => self.streams.as_mut()?.add(wanted.list()),
+                    Some(wanted) => self.streams.as_mut()?.add(wanted.list(), &mut self.said),
                     None => {
                         let (streams, answer) = Streams::new(&said, from, secret)?;
                         self.streams = Some(streams);
@@ -202,8 +212,8 @@ impl Session {
                 body = plist::write(&answer);
             }
             ("TEARDOWN", _) => match plist::read(&asked.body).as_ref().and_then(|said| said.get("streams")) {
-                Some(unwanted) => self.streams.as_mut()?.remove(unwanted.list()),
-                None => self.streams = None,
+                Some(unwanted) => self.streams.as_mut()?.remove(unwanted.list(), &mut self.said),
+                None => self.close(),
             },
             (method, path) => println!("the iPhone asks {method} {path}"),
         }
@@ -211,20 +221,38 @@ impl Session {
         Some((PLIST, body))
     }
 
-    // The log gets none of the addresses in it
-    fn hear(&mut self, command: &Value) {
-        let kind = command.get("type").and_then(Value::text).unwrap_or_default();
-        println!("the iPhone says {kind}");
-        match kind {
-            "disableBluetooth" => self.without_bluetooth = true,
-            // Who has the screen and the sound now
-            "modesChanged" => println!("{:?}", command.get("params")),
-            _ => {}
+    // All that's open for the iPhone, but for the connection where it asks
+    fn close(&mut self) {
+        self.without_bluetooth = false;
+        if self.streams.take().is_some() {
+            self.said.push(Said::Gone);
         }
     }
 
+    // The log gets none of the addresses in it
+    fn hear(&mut self, body: &[u8]) -> Option<()> {
+        let command = plist::read(body)?;
+        let kind = command.get("type")?.text()?;
+        println!("the iPhone says {kind}");
+
+        // This one is about our Bluetooth, and all others are for the car
+        if kind == "disableBluetooth" {
+            self.without_bluetooth = true;
+        } else {
+            self.said.push(Said::Command(body.into()));
+        }
+        // Who has the screen and the sound now
+        if kind == "modesChanged" {
+            println!("{:?}", command.get("params"));
+        }
+
+        Some(())
+    }
+
     // Does what the signed-in iPhone wants
-    fn serve(&mut self, iphone: &mut Connection, mut sign: impl FnMut(&[u8]) -> Vec<u8>) -> io::Result<()> {
+    fn serve(
+        &mut self, iphone: &mut Connection, mut sign: impl FnMut(&[u8]) -> Vec<u8>,
+        describe: impl Fn() -> Option<Vec<u8>>) -> io::Result<()> {
         loop {
             while let Some(asked) = requests::take(&mut iphone.line.received)? {
                 let number = asked.number.parse().ok();
@@ -233,7 +261,7 @@ impl Session {
                 }
                 iphone.number = number;
 
-                let answer = self.answer(&asked, iphone.from, iphone.secret.unwrap(), &mut sign);
+                let answer = self.answer(&asked, iphone.from, iphone.secret.unwrap(), &mut sign, &describe);
                 let (status, (kind, body)) = match answer {
                     Some(answer) => (OK, answer),
                     None => (WRONG, (PLIST, vec![])),
@@ -251,7 +279,7 @@ impl Session {
         }
         iphone.line.write()?;
         if let Some(streams) = &mut self.streams {
-            self.messages.extend(streams.work()?);
+            self.messages.extend(streams.work(&mut self.said)?);
         }
 
         Ok(())
@@ -284,38 +312,39 @@ impl Connection {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use std::cell::RefCell;
     use std::io::{Read, Write};
-    use std::net::{Ipv4Addr, TcpStream, UdpSocket};
+    use std::net::{TcpStream, UdpSocket};
     use std::{iter, thread};
 
     use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
     use super::*;
     use crate::accessory::{self, tests::part};
-    use crate::car::tests::pair;
     use crate::iap2::tests::iphone_inside;
-    use crate::plist::map;
+    use crate::plist::{Value, map};
     use crate::sign_in::Iphone;
     use crate::sign_in::tests::{THEIR_ID, check, dongle};
 
-    fn key() -> Ed25519KeyPair {
+    /// The iPhone's
+    pub fn key() -> Ed25519KeyPair {
         Ed25519KeyPair::from_seed_unchecked(&[2; KEY]).unwrap()
     }
 
-    fn session() -> Session {
+    pub fn session() -> Session {
         let iphone = Iphone::new(&[key().public_key().as_ref(), THEIR_ID].concat());
 
         Session {
-            without_bluetooth: false, callers: vec![], calls: line::listener(0), certificate: vec![9; 607],
-            description: b"the car".into(), expected: None, iphone: None, messages: vec![], sign_in: dongle(iphone),
-            streams: None }
+            without_bluetooth: false, callers: vec![], calls: line::listener((Ipv4Addr::LOCALHOST, 0)),
+            certificate: vec![9; 607], expected: None, iphone: None, messages: vec![], said: vec![],
+            sign_in: dongle(iphone), streams: None }
     }
 
     fn work(session: &mut Session) -> bool {
         thread::sleep(Duration::from_millis(5));
 
-        session.work(|_| vec![8; 64])
+        session.work(|_| vec![8; 64], || Some(b"the car".into()))
     }
 
     fn come(session: &mut Session) -> TcpStream {
@@ -327,6 +356,8 @@ mod tests {
 
     fn call(port: u16) -> TcpStream {
         let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        // Several small ones in a row don't wait for each other
+        stream.set_nodelay(true).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
 
         stream
@@ -373,7 +404,6 @@ mod tests {
     #[test]
     fn a_whole_session() {
         let mut session = session();
-        let (mut car, mut stand_in) = pair();
         let mut iphone = come(&mut session);
         let secret = sign_in(&mut session, &mut iphone);
         let mut pieces = Pieces::asked(&secret).turned();
@@ -390,15 +420,22 @@ mod tests {
             ("timingPort", i64::from(clock.local_addr().unwrap().port()).into())]);
         let opened = plist::read(&say(&mut session, "SETUP", "/1", &asked)).unwrap();
         assert_eq!(opened.get("enabledFeatures").unwrap().list(), ["iAPChannel".into()]);
-        let mut events = call(port(&opened, "eventPort"));
-        let mut told = Pieces::events(&secret).turned();
-        let mut hear = || {
+        let events = RefCell::new(call(port(&opened, "eventPort")));
+        let told = RefCell::new(Pieces::events(&secret).turned());
+        let hear = || {
             let mut data = vec![0; 4096];
-            let size = events.read(&mut data).unwrap();
+            let size = events.borrow_mut().read(&mut data).unwrap();
             data.truncate(size);
-            let mut commands = told.open(&mut data).unwrap();
+            let mut commands = told.borrow_mut().open(&mut data).unwrap();
             let commands = iter::from_fn(|| requests::take(&mut commands).unwrap());
-            commands.map(|command| plist::read(&command.body).unwrap()).collect::<Vec<_>>()
+            // Each has its own name for an answer
+            commands.map(|command| {
+                let command = plist::read(&command.body).unwrap();
+                let name = command.get("type").unwrap().text().unwrap().as_bytes();
+                let answer = told.borrow_mut().seal(&requests::answer("200 OK", "0", PLIST, name));
+                events.borrow_mut().write_all(&answer).unwrap();
+                command
+            }).collect::<Vec<_>>()
         };
         assert_eq!(say(&mut session, "GET", "/info", &Value::Nothing), b"the car");
         assert!(say(&mut session, "RECORD", "/1", &Value::Nothing).is_empty());
@@ -437,23 +474,32 @@ mod tests {
         assert_eq!((sound.get("type"), sound.get("streamConnectionID")), (Some(&100.into()), Some(&(-3).into())));
         assert_ne!(port(sound, "controlPort"), port(sound, "dataPort"));
         let settings = [[4, 0, 0, 0, 1].as_slice(), &[0; 123], b"avcC"].concat();
-        call(port(screen, "dataPort")).write_all(&settings).unwrap();
+        let mut pictures = call(port(screen, "dataPort"));
+        pictures.write_all(&settings).unwrap();
         assert!(!work(&mut session));
 
-        // The car gets it, and has something to say
-        let command = map([("type", "requestUI".into())]);
-        let said = plist::write(&command);
-        stand_in.write_all(&[&(said.len() as u32).to_le_bytes(), said.as_slice()].concat()).unwrap();
-        car.work(&mut session).unwrap();
-        let mut packet = vec![0; settings.len()];
-        stand_in.read_exact(&mut packet).unwrap();
-        assert_eq!(packet, settings);
-        assert!(!work(&mut session));
-        assert_eq!(hear(), [command]);
+        assert_eq!(session.said(), [Said::Screen(true)]);
+        assert_eq!(session.picture().unwrap(), settings);
 
+        // The car says two things, and waits for the answer to the second
+        let command = |kind: &str| map([("type", kind.into())]);
+        let [first, second] = ["requestUI", "changeModes"].map(command);
+        assert!(session.tell(&plist::write(&first), false) && session.tell(&plist::write(&second), true));
+        assert!(!work(&mut session));
+        assert_eq!(hear(), [first, second]);
+        let modes = command("modesChanged");
+        say(&mut session, "POST", "/command", &modes);
         say(&mut session, "TEARDOWN", "/1", &streams([110, 100]));
+
+        // All in the iPhone's order
+        assert_eq!(session.said(), [
+            Said::Command(plist::write(&modes)), Said::Answer(b"changeModes".into()), Said::Screen(false)]);
         assert_eq!(session.picture(), None);
         assert!(!session.is_idle());
+
+        // Nobody's there anymore
+        session.end();
+        assert!(session.is_idle() && session.said().is_empty() && !session.tell(b"", true));
     }
 
     #[test]
@@ -493,7 +539,7 @@ mod tests {
     #[test]
     fn only_the_iphone_takes_the_iphones_place() {
         let mut session = session();
-        session.expect(&Value::Nothing);
+        session.expect();
         let mut first = come(&mut session);
         sign_in(&mut session, &mut first);
         assert_eq!(session.expected, None);
@@ -516,7 +562,7 @@ mod tests {
     fn pairing_is_only_open_while_the_iphone_is_expected() {
         let mut session = session();
         let mut early = come(&mut session);
-        session.expect(&Value::Nothing);
+        session.expect();
         let mut late = come(&mut session);
 
         // The first message of a pairing, with its method and step. An error has three bytes behind the step

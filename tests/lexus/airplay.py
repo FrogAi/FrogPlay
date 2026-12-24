@@ -6,7 +6,7 @@ import itertools
 import math
 import os
 
-from tests.lexus import clock, hands, modes, picture, sound, web
+from tests.lexus import clock, hands, link, modes, picture, sound, web
 
 HUNG_UP = contextlib.suppress(asyncio.IncompleteReadError, ConnectionError)
 PICTURE = 110  # 3:1452
@@ -17,7 +17,7 @@ ABOUT = {"deviceID", "et", "features", "macAddress", "model", "name", "osBuildVe
 PROTECTED = {"eiv", "ekey"}
 
 # The commands of a phone, from catplay
-COMMANDS = {"disableBluetooth", "duckAudio", "hidSetInputMode", "modesChanged", "unduckAudio"}
+COMMANDS = {"disableBluetooth", "duckAudio", "hidSetInputMode", "modesChanged", "requestUI", "suggestUI", "unduckAudio"}
 
 ENDS_AFTER = 0.05  # Seconds a stream goes on after its TEARDOWN, so what was on its way still counts. Chosen
 HANGS_UP_AFTER = 30  # Seconds without a request. A guess, from three other cars in catplay's issues 64, 75 and 78
@@ -89,8 +89,8 @@ class Session:
 
                 await asyncio.sleep(CALLS_BEFORE)
                 self.recorded = loop.time()
-                self.hands = self.start(self.jobs, hands.Hands(self.command, self.car.info, self.modes).run(
-                    self.recorded, self.car.at_once, self.car.script))
+                does = hands.Hands(self.command, self.car.info, self.leave, self.modes)
+                self.hands = self.start(self.jobs, does.run(self.recorded, self.car.at_once, self.car.script))
             case "SETUP", _:
                 if "streams" in body:
                     return {"streams": [await self.open(stream) for stream in body["streams"]]}
@@ -152,10 +152,8 @@ class Session:
         for kind in list(self.streams):
             self.close(kind)
 
-        # Without its cable the car stops everything at once, and the hands may be the first
-        if self.hands and (self.hands.cancelled() or not self.hands.done()):
+        if self.hands and not self.hands.done():
             self.car.report("The session ended before the car had said all that it wanted")
-        self.hands = None
 
         for job in self.jobs:
             job.cancel()
@@ -164,6 +162,14 @@ class Session:
         with contextlib.closing(writer), HUNG_UP:
             self.caller.set_result((reader, writer))
             await writer.wait_closed()
+
+    # The engine's off, which no phone hears about
+    def leave(self):
+        for kind in list(self.streams):
+            self.close(kind)
+
+        self.car.unfinished = False
+        raise link.Unplugged
 
     async def listen(self, tasks, serve):
         server = await asyncio.start_server(lambda *streams: self.start(tasks, serve(*streams)), self.car.host, 0)
@@ -254,33 +260,37 @@ class Session:
     async def serve(self, reader, writer):
         self.phone, *_ = writer.get_extra_info("peername")
 
-        try:
-            with contextlib.closing(writer), HUNG_UP:
-                while True:
-                    async with asyncio.timeout(HANGS_UP_AFTER):
-                        first, headers, body = await web.read(reader)
-                    method, path, version = first.split()
-                    self.car.kept.note("phone", f"{method} {path}", headers=headers, body=body)
+        with contextlib.closing(writer), HUNG_UP:
+            while True:
+                async with asyncio.timeout(HANGS_UP_AFTER):
+                    first, headers, body = await web.read(reader)
+                method, path, version = first.split()
+                self.car.kept.note("phone", f"{method} {path}", headers=headers, body=body)
 
-                    if version != "RTSP/1.0":
-                        raise ValueError(f"The phone asks for {method} {path} by {version}")
+                if version != "RTSP/1.0":
+                    raise ValueError(f"The phone asks for {method} {path} by {version}")
+                # As catplay's issues have it from cars that want to pair or to sign. That it hangs up then is chosen
+                if self.car.wants_proof and method == "SETUP" and body.get("et") == 1:
+                    self.car.kept.note("car", "refused")
+                    web.write(writer, "RTSP/1.0 403 Forbidden", {"CSeq": headers["cseq"]})
+                    break
 
-                    answer = await self.answer(method, path, body)
-                    self.car.kept.note("car", f"answer to {method} {path}", body=answer)
+                answer = await self.answer(method, path, body)
+                self.car.kept.note("car", f"answer to {method} {path}", body=answer)
 
-                    # The server's name, and no Content-Length without a body, is a guess, from catplay
-                    headers = {
-                        "CSeq": headers["cseq"],
-                        "Server": f"AirTunes/{self.car.info['sourceVersion']}",
-                    }
-                    if isinstance(answer, dict):
-                        headers["Content-Type"] = web.PROPERTIES
-                        answer = web.properties(answer)
-                    elif answer:
-                        headers["Content-Type"] = "application/octet-stream"
-                    web.write(writer, "RTSP/1.0 200 OK", headers, answer)
-        finally:
-            self.end()
+                # The server's name, and no Content-Length without a body, is a guess, from catplay
+                headers = {
+                    "CSeq": headers["cseq"],
+                    "Server": f"AirTunes/{self.car.info['sourceVersion']}",
+                }
+                if isinstance(answer, dict):
+                    headers["Content-Type"] = web.PROPERTIES
+                    answer = web.properties(answer)
+                elif answer:
+                    headers["Content-Type"] = "application/octet-stream"
+                web.write(writer, "RTSP/1.0 200 OK", headers, answer)
+
+        self.end()
 
     async def set_up(self, body):
         if self.clock:

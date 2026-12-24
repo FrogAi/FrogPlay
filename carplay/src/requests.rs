@@ -20,22 +20,12 @@ pub struct Request {
 
 /// One of ours, with a property list
 pub fn ask(method: &str, path: &str, number: u32, body: &[u8]) -> Vec<u8> {
-    let head = format!(
-        "{method} {path} RTSP/1.0\r\nCSeq: {number}\r\nContent-Type: {PLIST}\r\nContent-Length: {}\r\n\r\n",
-        body.len());
-
-    [head.as_bytes(), body].concat()
+    write(&format!("{method} {path} RTSP/1.0"), &[("CSeq", &number.to_string()), ("Content-Type", PLIST)], body)
 }
 
 /// `kind` says what's in the body, where there is one
 pub fn answer(status: &str, number: &str, kind: &str, body: &[u8]) -> Vec<u8> {
-    let mut answer = format!("RTSP/1.0 {status}\r\nCSeq: {number}\r\n");
-    if !body.is_empty() {
-        answer += &format!("Content-Type: {kind}\r\nContent-Length: {}\r\n", body.len());
-    }
-    answer += "\r\n";
-
-    [answer.as_bytes(), body].concat()
+    write(&format!("RTSP/1.0 {status}"), &[("CSeq", number), ("Content-Type", kind)], body)
 }
 
 /// Takes the first request out of `data`, once it's whole
@@ -76,6 +66,22 @@ pub fn take(data: &mut Vec<u8>) -> io::Result<Option<Request>> {
     data.drain(..start + size);
 
     Ok(Some(Request { body, method, number, path }))
+}
+
+/// Begins with its `first` line and what's `said` about it. Without a body it says nothing about that
+pub fn write(first: &str, said: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
+    let mut head = format!("{first}\r\n");
+    for (name, value) in said {
+        if *name != "Content-Type" || !body.is_empty() {
+            head += &format!("{name}: {value}\r\n");
+        }
+    }
+    if !body.is_empty() {
+        head += &format!("Content-Length: {}\r\n", body.len());
+    }
+    head += "\r\n";
+
+    [head.as_bytes(), body].concat()
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Signs the iPhone in on its CarPlay connection: the pairing on the first one, the short check on each, and the proof
 //! that Apple's chip is here. The first two are HomeKit's (Apple's HomeKitADK, HAP/HAPPairing*.c), with a password that
-//! never changes.
+//! never changes. The car proves that it has the chip in the same way, and then takes a key from us.
 
 use std::mem;
 
@@ -33,6 +33,15 @@ const WRONG: u8 = 2;
 
 // As long as a UUID in letters, the longest that HomeKit takes
 const LONGEST_ID: usize = 36;
+
+/// As long as the key of a session with the car
+pub const SESSION_KEY: usize = 16;
+
+/// What the car is asked for its proof with
+pub struct Asking {
+    key: PrivateKey,
+    ours: [u8; KEY],
+}
 
 pub struct Iphone {
     id: Vec<u8>,
@@ -202,6 +211,48 @@ impl Steps {
     }
 }
 
+impl Asking {
+    pub fn new() -> Self {
+        PrivateKey::generate(&X25519).unwrap().into()
+    }
+
+    pub fn message(&self) -> Vec<u8> {
+        [&[1], self.ours.as_slice()].concat()
+    }
+
+    /// The session's `key` in the form that the car takes it in, from its `answer`. Its certificate and its signature
+    /// aren't checked, and only count for where the key's encryption begins, right behind theirs
+    pub fn wrap(&self, answer: &[u8], key: [u8; SESSION_KEY]) -> Option<Vec<u8>> {
+        let (theirs, rest) = answer.split_first_chunk::<KEY>()?;
+        let (size, rest) = rest.split_first_chunk()?;
+        let (size, _) = rest.get(u32::from_be_bytes(*size) as usize..)?.split_first_chunk()?;
+        let size = u32::from_be_bytes(*size) as usize;
+        if size > answer.len() {
+            return None;
+        }
+
+        let mut data = vec![0; size];
+        data.extend(key);
+        wrap(&self.secret(theirs)?, &mut data);
+
+        Some(data.split_off(size))
+    }
+
+    fn secret(&self, theirs: &[u8; KEY]) -> Option<[u8; KEY]> {
+        let theirs = agreement::UnparsedPublicKey::new(&X25519, theirs);
+
+        agreement::agree(&self.key, theirs, (), |secret| Ok(secret.try_into().unwrap())).ok()
+    }
+}
+
+impl From<PrivateKey> for Asking {
+    fn from(key: PrivateKey) -> Self {
+        let ours = key.compute_public_key().unwrap().as_ref().try_into().unwrap();
+
+        Self { key, ours }
+    }
+}
+
 impl Check {
     fn key(&self) -> [u8; KEY] {
         secrecy::key(&self.secret, "Pair-Verify-Encrypt-Salt", "Pair-Verify-Encrypt-Info")
@@ -222,15 +273,8 @@ pub fn proof(message: &[u8], certificate: &[u8], sign: impl FnOnce(&[u8]) -> Vec
     let theirs = message.strip_prefix(&[1])?.try_into().ok()?;
     let (ours, secret) = agree(&theirs)?;
 
-    let [key, start] = ["AES-KEY", "AES-IV"].map(|name| {
-        let mut hash = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
-        hash.update(name.as_bytes());
-        hash.update(&secret);
-        *hash.finish().as_ref().first_chunk::<16>().unwrap()
-    });
     let mut signature = sign(&[ours, theirs].concat());
-    EncryptingKey::ctr(UnboundCipherKey::new(&AES_128, &key).unwrap()).unwrap()
-        .less_safe_encrypt(&mut signature, EncryptionContext::Iv128(start.into())).unwrap();
+    wrap(&secret, &mut signature);
 
     let sizes = [certificate, &signature].map(|part| (part.len() as u32).to_be_bytes());
     Some([&ours, sizes[0].as_slice(), certificate, &sizes[1], &signature].concat())
@@ -238,13 +282,9 @@ pub fn proof(message: &[u8], certificate: &[u8], sign: impl FnOnce(&[u8]) -> Vec
 
 // A new public key of ours, and the secret that comes from it and theirs
 fn agree(theirs: &[u8; KEY]) -> Option<([u8; KEY], [u8; KEY])> {
-    let key = PrivateKey::generate(&X25519).unwrap();
-    let ours = key.compute_public_key().unwrap().as_ref().try_into().unwrap();
-    let secret = agreement::agree(&key, agreement::UnparsedPublicKey::new(&X25519, theirs), (), |secret| {
-        Ok(secret.try_into().unwrap())
-    });
+    let asking = Asking::new();
 
-    Some((ours, secret.ok()?))
+    Some((asking.ours, asking.secret(theirs)?))
 }
 
 fn answered(message: &[u8], answer: Result<Vec<u8>, u8>) -> Vec<u8> {
@@ -296,6 +336,19 @@ fn random<const SIZE: usize>() -> [u8; SIZE] {
 
 fn step(message: &[u8]) -> u8 {
     item(message, STATE).and_then(|state| state.first().copied()).unwrap_or_default()
+}
+
+// Encrypts what goes along with the proof
+fn wrap(secret: &[u8; KEY], data: &mut [u8]) {
+    let [key, start] = ["AES-KEY", "AES-IV"].map(|name| {
+        let mut hash = Context::new(&SHA1_FOR_LEGACY_USE_ONLY);
+        hash.update(name.as_bytes());
+        hash.update(secret);
+        *hash.finish().as_ref().first_chunk::<16>().unwrap()
+    });
+
+    EncryptingKey::ctr(UnboundCipherKey::new(&AES_128, &key).unwrap()).unwrap()
+        .less_safe_encrypt(data, EncryptionContext::Iv128(start.into())).unwrap();
 }
 
 #[cfg(test)]
@@ -467,5 +520,20 @@ pub mod tests {
         assert_eq!(signature, [8; 64]);
 
         assert!(proof(&[2; 33], &[], |_| vec![]).is_none());
+    }
+
+    #[test]
+    fn wraps_the_key_for_the_car() {
+        // Made with another program, from X25519's own test numbers (RFC 7748)
+        let private = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        let theirs = hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+        let answer = [&theirs, [0, 0, 0, 3, 9, 9, 9].as_slice(), &[0, 0, 0, 128], &[7; 128]].concat();
+        let asking = Asking::from(PrivateKey::from_private_key(&X25519, &private).unwrap());
+        let key = std::array::from_fn(|at| 0xa0 + at as u8);
+
+        assert_eq!(
+            asking.message(), hex("018520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"));
+        assert_eq!(asking.wrap(&answer, key).unwrap(), hex("f9146b5b60fbcee630885fe2bc728933"));
+        assert_eq!(asking.wrap(&answer[..40], key), None);
     }
 }

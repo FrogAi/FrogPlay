@@ -1,11 +1,11 @@
-//! What Rust's library doesn't have of Linux: waiting for several files at once, when a packet came, and the sockets of
-//! Bluetooth and for news about devices and networks. The numbers are from Linux's include/net/bluetooth and
-//! include/uapi.
+//! What Rust's library doesn't have of Linux: waiting for several files at once, when a packet came, calls that nobody
+//! waits for, and the sockets of Bluetooth and for news about devices and networks. The numbers are from Linux's
+//! include/net/bluetooth and include/uapi.
 
 use std::ffi::{c_int, c_short, c_ulong};
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,7 @@ const ANSWERS_WANTED: (c_int, c_int) = (1, 9);
 const ANSWERS_AFTER: (c_int, c_int) = (6, 4);
 const ANSWERS_EVERY: (c_int, c_int) = (6, 5);
 const ANSWERS_LIMIT: (c_int, c_int) = (6, 18);
+const FURTHEST: (c_int, c_int) = (41, 18);
 const L2CAP_OPTIONS: (c_int, c_int) = (6, 1);
 const NETWORK: (c_int, c_int) = (1, 25);
 const SECURITY: (c_int, c_int) = (274, 4);
@@ -24,8 +25,10 @@ const SOCKET_ERROR: (c_int, c_int) = (1, 4);
 // SIOCGSTAMPNS_NEW, which gives two numbers of 64 bits on every processor
 const ARRIVAL: c_int = 0x8010_8907u32 as c_int;
 // SOCK_CLOEXEC and SOCK_NONBLOCK
-const FLAGS: c_int = 0o2004000;
+const FLAGS: c_int = 0o2000000 | NONBLOCK;
 const IN_PROGRESS: i32 = 115;
+/// Opens a file that nobody ever waits for
+pub const NONBLOCK: c_int = 0o4000;
 
 /// The family that each of Bluetooth's addresses begins with
 pub const BLUETOOTH: u8 = 31;
@@ -38,6 +41,10 @@ pub const NEWS: [u8; 12] = [16, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
 const ADDRESS: usize = 14;
 
 pub enum Kind {
+    /// In memory, and one packet stays one
+    Cable,
+    /// TCP over IPv6
+    Car,
     Devices,
     Management,
     Networks,
@@ -160,6 +167,14 @@ pub fn end_without_answers(connection: &impl AsRawFd, limit: Duration) {
     }
 }
 
+/// Lets packets for everyone go as far as they can, which says that they're from the same network (RFC 6762, chapter
+/// 11)
+pub fn go_far(socket: &UdpSocket) {
+    let (level, option) = FURTHEST;
+    // Linux only reads the value
+    check(unsafe { setsockopt(socket.as_raw_fd(), level, option, 255i32.to_ne_bytes().as_ptr(), 4) });
+}
+
 /// The longest message that the other end takes
 pub fn largest(file: &File) -> usize {
     let size: [u8; 2] = option(file, L2CAP_OPTIONS);
@@ -178,6 +193,8 @@ pub fn listener(kind: Kind, address: &[u8]) -> File {
 
 fn open(kind: Kind) -> File {
     let (family, form, protocol) = match kind {
+        Kind::Cable => (1, 5, 0),
+        Kind::Car => (10, 1, 0),
         Kind::Devices => (NEWS[0], 3, 15),
         Kind::Management => (BLUETOOTH, 3, 1),
         Kind::Networks => (NEWS[0], 3, 0),
@@ -213,6 +230,17 @@ fn option<const SIZE: usize>(file: &File, (level, option): (c_int, c_int)) -> [u
     check(unsafe { getsockopt(file.as_raw_fd(), level, option, value.as_mut_ptr(), &mut size) });
 
     value
+}
+
+/// Linux's sockaddr_in6
+pub fn place(place: SocketAddrV6) -> [u8; 28] {
+    let mut bytes = [0; 28];
+    bytes[..2].copy_from_slice(&10u16.to_ne_bytes());
+    bytes[2..4].copy_from_slice(&place.port().to_be_bytes());
+    bytes[8..24].copy_from_slice(&place.ip().octets());
+    bytes[24..].copy_from_slice(&place.scope_id().to_ne_bytes());
+
+    bytes
 }
 
 /// The port `number` of all addresses, on one network

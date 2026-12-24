@@ -3,20 +3,21 @@
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::mem;
-use std::net::{IpAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, TcpListener};
 
 use crate::line;
 use crate::linux::Waits;
 use crate::secrecy::{self, Cipher, TAG};
 
-/// What each packet begins with: the length of the rest, its kind, and when the picture is from
+/// What each packet begins with: the length of the rest, its kind, when the picture is from, and in settings its size
 pub const HEADER: usize = 128;
 
-const LENGTH: usize = 4;
+/// Where it says the kind, behind the length of the rest
+pub const KIND: usize = 4;
 const TIME: usize = 8;
-// The kinds that count. The others only say that the iPhone is still there
-const PICTURE: u8 = 0;
-const SETTINGS: u8 = 1;
+/// The kinds that count. The others only say that the iPhone is still there
+pub const PICTURE: u8 = 0;
+pub const SETTINGS: u8 = 1;
 // The most that's taken (chosen). One of the car's 1280 by 480 pictures has 0.9 MB before it's packed
 const LONGEST: usize = 2 << 20;
 
@@ -36,7 +37,15 @@ impl Screen {
     pub fn new(secret: &[u8], number: i64) -> Self {
         let cipher = Cipher::new(secrecy::stream_key(secret, number), [0; 8]);
 
-        Self { calls: line::listener(0), cipher, stream: None, packet: vec![], filled: 0, is_whole: false }
+        Self {
+            calls: line::listener((Ipv4Addr::UNSPECIFIED, 0)),
+            cipher,
+            stream: None,
+
+            packet: vec![],
+            filled: 0,
+            is_whole: false,
+        }
     }
 
     /// Where the iPhone sends it
@@ -100,10 +109,10 @@ impl Screen {
     // Only pictures are encrypted
     fn open(&mut self) -> io::Result<()> {
         let (header, body) = self.packet.split_at_mut(HEADER);
-        match header[LENGTH] {
+        match header[KIND] {
             PICTURE if !body.is_empty() => {
                 let size = self.cipher.open(header, body).ok_or(io::Error::other("a picture doesn't open"))?.len();
-                header[..LENGTH].copy_from_slice(&(size as u32).to_le_bytes());
+                header[..KIND].copy_from_slice(&(size as u32).to_le_bytes());
                 self.packet.truncate(self.packet.len() - TAG);
                 self.is_whole = true;
             }
@@ -115,17 +124,22 @@ impl Screen {
     }
 }
 
+/// Says when the picture in a packet is from
+pub fn set_time(packet: &mut [u8], time: u64) {
+    packet[TIME..TIME + 8].copy_from_slice(&time.to_le_bytes());
+}
+
 /// When the picture in a packet is from, by the iPhone's clock. Settings have none
 pub fn time(packet: &[u8]) -> Option<u64> {
     let time = u64::from_le_bytes(packet[TIME..TIME + 8].try_into().unwrap());
 
-    (packet[LENGTH] == PICTURE).then_some(time)
+    (packet[KIND] == PICTURE).then_some(time)
 }
 
 #[cfg(test)]
 mod tests {
     use std::io::Write;
-    use std::net::{Ipv4Addr, TcpStream};
+    use std::net::TcpStream;
     use std::thread;
     use std::time::Duration;
 
@@ -136,8 +150,8 @@ mod tests {
 
     fn packet(kind: u8, time: u64, body: &[u8]) -> Vec<u8> {
         let mut packet = vec![0; HEADER];
-        packet[..LENGTH].copy_from_slice(&(body.len() as u32).to_le_bytes());
-        packet[LENGTH] = kind;
+        packet[..KIND].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        packet[KIND] = kind;
         packet[TIME..TIME + 8].copy_from_slice(&time.to_le_bytes());
         packet.extend(body);
 
@@ -148,7 +162,7 @@ mod tests {
     fn sealed(cipher: &mut Cipher, packet: &[u8]) -> Vec<u8> {
         let mut header = packet[..HEADER].to_vec();
         let mut body = packet[HEADER..].to_vec();
-        header[..LENGTH].copy_from_slice(&((body.len() + TAG) as u32).to_le_bytes());
+        header[..KIND].copy_from_slice(&((body.len() + TAG) as u32).to_le_bytes());
         cipher.seal(&header, &mut body);
 
         [header, body].concat()
@@ -202,7 +216,7 @@ mod tests {
         let mut changed = sealed(&mut cipher, &packet(PICTURE, 0, &[1; 50]));
         changed[HEADER + 1] ^= 1;
         let mut endless = packet(PICTURE, 0, &[]);
-        endless[..LENGTH].copy_from_slice(&[0xff; LENGTH]);
+        endless[..KIND].copy_from_slice(&[0xff; KIND]);
 
         for bad in [changed, endless] {
             let mut screen = Screen::new(&SECRET, 1);

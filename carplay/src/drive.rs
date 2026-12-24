@@ -1,0 +1,317 @@
+//! A drive with the pretend Lexus of tests/lexus, which tests/carplay/test_drive.py starts, and dongle_drive.py on the
+//! dongle: all of the program between the cable and the hotspot, with an iPhone that shows a film for as long as it has
+//! the screen.
+
+use std::fs::{self, File};
+use std::net::{Ipv4Addr, TcpStream, UdpSocket};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use std::{env, thread};
+
+use crate::clock::{self, TO_1970};
+use crate::description;
+use crate::line::Line;
+use crate::linux::{self, Waits};
+use crate::modes::{Modes, SCREEN};
+use crate::networks;
+use crate::plist::{self, Value, map};
+use crate::requests::{self, PLIST, Request};
+use crate::screen::{HEADER, PICTURE, SETTINGS};
+use crate::secrecy::{self, Cipher, KEY, Pieces};
+use crate::sign_in::tests::check;
+use crate::turn::Turn;
+use crate::wireless::tests::{key, session};
+
+const DEVICE: &str = "02:00:00:00:00:03";
+const ID: &str = "00000000-0000-4000-8000-000000000001";
+
+// How far the iPhone's clock is ahead
+const AHEAD: u64 = 1000 << 32;
+const FEEDBACK_PAUSE: Duration = Duration::from_secs(2);
+const PICTURES: i64 = 110;
+const PICTURE_PAUSE: Duration = Duration::from_nanos(1_000_000_000 / 60);
+// How often it looks for something to do
+const PAUSE: Duration = Duration::from_millis(1);
+
+type Packets = Vec<(u8, Vec<u8>)>;
+
+struct Iphone {
+    asked: u32,
+
+    clock: UdpSocket,
+    events: Line,
+    feedback: Instant,
+    film: Option<Film>,
+    line: Line,
+    modes: Modes,
+    packets: Packets,
+    secret: [u8; KEY],
+}
+
+struct Film {
+    next: usize,
+
+    cipher: Cipher,
+    due: Instant,
+    line: Line,
+}
+
+impl Iphone {
+    // Up to where the session is open and the car knows who has what
+    fn come(port: u16, packets: Packets) -> Self {
+        let mut line = call(port, None);
+        let (secret, _) = check(&key(), |message| {
+            line.send(&requests::ask("POST", "/pair-verify", 0, message));
+            answer(&mut line).body
+        });
+        line.encrypt(Pieces::asked(&secret).turned()).unwrap();
+
+        let clock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        clock.set_nonblocking(true).unwrap();
+        let setup = map([
+            ("features", vec!["iAPChannel".into()].into()),
+            ("timingPort", i64::from(clock.local_addr().unwrap().port()).into())]);
+        let opened = ask(&mut line, 1, "SETUP /1", &setup);
+        let events = call(port_in(&opened, "eventPort"), Some(Pieces::events(&secret).turned()));
+        let modes = Modes::new(&ask(&mut line, 2, "GET /info", &Value::Nothing));
+        ask(&mut line, 3, "RECORD /1", &Value::Nothing);
+
+        let mut iphone =
+            Self { asked: 4, clock, events, feedback: Instant::now(), film: None, line, modes, packets, secret };
+        if iphone.modes.claims.iter().any(|claim| claim.get("resourceID") == Some(&SCREEN.into())) {
+            iphone.tell_modes();
+        } else {
+            iphone.take_screen();
+        }
+
+        iphone
+    }
+
+    fn ask(&mut self, what: &str, said: &Value) -> Value {
+        self.asked += 1;
+
+        ask(&mut self.line, self.asked - 1, what, said)
+    }
+
+    // What the car wants
+    fn hear(&mut self, asked: &Request) {
+        let command = plist::read(&asked.body).unwrap();
+        let mut answer = Value::Nothing;
+        match command.get("type").unwrap().text().unwrap() {
+            "changeModes" => {
+                self.modes.change(command.get("params").unwrap());
+                self.tell_modes();
+                answer = map([("params", self.modes.state()), ("status", 0.into())]);
+            }
+            "requestUI" => self.take_screen(),
+            _ => {}
+        }
+        self.events.send(&requests::answer("200 OK", &asked.number, PLIST, &plist::write(&answer)));
+
+        // The film goes on while the car waits for that
+        if self.film.is_some() && !self.has_screen() {
+            self.film = None;
+            self.ask("TEARDOWN /1", &map([("streams", vec![map([("type", PICTURES.into())])].into())]));
+        }
+    }
+
+    fn has_screen(&self) -> bool {
+        self.modes.state().get("resources").unwrap().list()[0].get("entity") == Some(&1.into())
+    }
+
+    fn take_screen(&mut self) {
+        // As if the car gave it back
+        let gift = map([("resourceID", SCREEN.into()), ("transferType", 2.into())]);
+        self.modes.change(&map([("resources", vec![gift].into())]));
+        self.tell_modes();
+
+        let stream = map([("streamConnectionID", (-5).into()), ("type", PICTURES.into())]);
+        let opened = self.ask("SETUP /1", &map([("streams", vec![stream].into())]));
+        self.film = Some(Film {
+            next: 0,
+
+            cipher: Cipher::new(secrecy::stream_key(&self.secret, -5), [0; 8]),
+            due: Instant::now(),
+            line: call(port_in(&opened.get("streams").unwrap().list()[0], "dataPort"), None),
+        });
+    }
+
+    fn tell_modes(&mut self) {
+        let command = map([("params", self.modes.state()), ("type", "modesChanged".into())]);
+        self.ask("POST /command", &command);
+    }
+
+    // Says whether the dongle is still there
+    fn work(&mut self) -> bool {
+        while let Some((question, from)) = linux::received(&self.clock) {
+            if question.starts_with(&[0x80, 0xd2]) {
+                let now = clock::now().wrapping_add(AHEAD + TO_1970).to_be_bytes();
+                let answer = [&[0x80, 0xd3, 0, 7, 0, 0, 0, 0], &question[24..], &now, &now].concat();
+                linux::send(&self.clock, &answer, from);
+            }
+        }
+
+        let Ok(_) = self.events.read() else {
+            return false;
+        };
+        while let Some(asked) = requests::take(&mut self.events.received).unwrap() {
+            self.hear(&asked);
+        }
+        if self.events.write().is_err() {
+            return false;
+        }
+
+        if self.feedback <= Instant::now() {
+            self.ask("POST /feedback", &Value::Nothing);
+            self.feedback += FEEDBACK_PAUSE;
+        }
+
+        if let Some(film) = &mut self.film {
+            film.show(&self.packets);
+        }
+
+        true
+    }
+}
+
+impl Film {
+    fn show(&mut self, packets: &Packets) {
+        let Some((kind, body)) = packets.get(self.next) else {
+            return;
+        };
+        if !self.line.is_free() || Instant::now() < self.due {
+            self.line.write().unwrap();
+            return;
+        }
+
+        let mut header = [0; HEADER];
+        let mut body = body.clone();
+        header[4] = *kind;
+        if *kind == PICTURE {
+            header[..4].copy_from_slice(&(body.len() as u32 + 16).to_le_bytes());
+            header[8..16].copy_from_slice(&clock::now().wrapping_add(AHEAD).to_le_bytes());
+            self.cipher.seal(&header, &mut body);
+        } else {
+            header[..4].copy_from_slice(&(body.len() as u32).to_le_bytes());
+            header[16..24].copy_from_slice(&[320f32, 120.0].map(f32::to_le_bytes).concat());
+        }
+        self.line.send(&[&header, body.as_slice()].concat());
+        self.line.write().unwrap();
+        self.due += PICTURE_PAUSE;
+        self.next += 1;
+    }
+}
+
+fn answer(line: &mut Line) -> Request {
+    loop {
+        line.write().unwrap();
+        line.read().unwrap();
+        if let Some(answer) = requests::take(&mut line.received).unwrap() {
+            assert_eq!(answer.path, "200");
+            return answer;
+        }
+        thread::sleep(PAUSE);
+    }
+}
+
+fn ask(line: &mut Line, number: u32, what: &str, said: &Value) -> Value {
+    let (method, path) = what.split_once(' ').unwrap();
+    line.send(&requests::ask(method, path, number, &plist::write(said)));
+
+    plist::read(&answer(line).body).unwrap_or(Value::Nothing)
+}
+
+fn call(port: u16, pieces: Option<Pieces>) -> Line {
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    stream.set_nodelay(true).unwrap();
+    stream.set_nonblocking(true).unwrap();
+
+    Line::new(OwnedFd::from(stream), pieces)
+}
+
+// The settings first, and then each picture, which is in one unit
+fn packets(film: &[u8]) -> Packets {
+    let mut starts: Vec<_> = film.windows(3).enumerate().filter(|(_, bytes)| *bytes == [0, 0, 1]).map(|(at, _)| at)
+        .collect();
+    starts.push(film.len());
+    let units: Vec<_> = starts.windows(2).map(|ends| film[ends[0] + 3..ends[1]].trim_suffix(&[0])).collect();
+    let sized = |unit: &[u8]| [&(unit.len() as u16).to_be_bytes(), unit].concat();
+
+    let settings =
+        [&[1], &units[0][1..4], &[0xff, 0xe1], &sized(units[0]), &[1], sized(units[1]).as_slice()].concat();
+    let pictures = units[2..].iter().map(|unit| {
+        (PICTURE, [&(unit.len() as u32).to_be_bytes(), *unit].concat())
+    });
+
+    [(SETTINGS, settings)].into_iter().chain(pictures).collect()
+}
+
+fn port_in(said: &Value, name: &str) -> u16 {
+    said.get(name).unwrap().number().unwrap() as u16
+}
+
+// DRIVE is the folder with the film. The car finds the cable there too, unless CABLE names a file for that. IPHONE says
+// how many seconds after the car has told about itself the iPhone comes, leaves, comes back, and so on
+#[test]
+#[ignore = "tests/carplay/test_drive.py runs it"]
+fn a_drive() {
+    let folder = PathBuf::from(env::var("DRIVE").unwrap());
+    let packets = packets(&fs::read(folder.join("film.h264")).unwrap());
+    let times: Vec<_> = env::var("IPHONE").unwrap().split_whitespace()
+        .map(|seconds| Duration::from_secs_f64(seconds.parse().unwrap())).collect();
+
+    let mut session = session();
+    let port = session.calls.local_addr().unwrap().port();
+    networks::use_addresses_at_once();
+    let cable: File;
+    if let Ok(name) = env::var("CABLE") {
+        cable = File::options().read(true).write(true).custom_flags(linux::NONBLOCK).open(name).unwrap();
+    } else {
+        let (car, _) = UnixListener::bind(folder.join("cable")).unwrap().accept().unwrap();
+        car.set_nonblocking(true).unwrap();
+        cable = OwnedFd::from(car).into();
+    }
+    let mut turn = Turn::new(cable, ID);
+    let mut visits = None;
+
+    loop {
+        session.work(|_| vec![8; 64], || {
+            let (car, claims) = turn.car()?;
+            Some(plist::write(&description::tell(car, claims, DEVICE, DEVICE, ID)))
+        });
+        if let Err(error) = turn.work(&mut session) {
+            println!("the car's turn ends: {error}");
+            break;
+        }
+
+        if visits.is_none() && turn.car().is_some() {
+            let (packets, start, times) = (packets.clone(), Instant::now(), times.clone());
+            visits = Some(thread::spawn(move || {
+                for visit in times.chunks(2) {
+                    thread::sleep((start + visit[0]).saturating_duration_since(Instant::now()));
+                    println!("the iPhone comes");
+                    let mut iphone = Iphone::come(port, packets.clone());
+                    let end = visit.get(1).map(|time| start + *time);
+                    while iphone.work() {
+                        if end.is_some_and(|end| end <= Instant::now()) {
+                            iphone.ask("TEARDOWN /1", &Value::Nothing);
+                            break;
+                        }
+                        thread::sleep(PAUSE);
+                    }
+                }
+            }));
+        }
+
+        let mut waits = Waits::default();
+        session.wait(&mut waits);
+        turn.wait(&mut waits);
+        waits.wait();
+    }
+
+    drop(session);
+    visits.expect("the car never told about itself").join().unwrap();
+}

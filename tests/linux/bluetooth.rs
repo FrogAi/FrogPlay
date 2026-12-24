@@ -4,7 +4,8 @@ use std::net::UdpSocket;
 use std::os::fd::FromRawFd;
 use std::time::{Duration, Instant};
 
-// Read Local Version Information, and the event that ends a command (Bluetooth Core, volume 4, part E, 7.4.1 and 7.7.14)
+// Read Local Version Information, and the event that ends a command (Bluetooth Core, volume 4, part E, 7.4.1 and
+// 7.7.14)
 const COMMAND: u16 = 0x1001;
 const DONE: u8 = 0x0E;
 

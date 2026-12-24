@@ -1,6 +1,6 @@
 # What the car asks for on its own and by hand. Each line of a script holds the seconds since RECORD was answered, then
-# one of: back, give screen, give sound, lift, next, pause, picture, play, press, previous, siri, take screen, take
-# sound, or touch with how far across and down, each 0 to 255
+# one of: back, give screen, give sound, leave, lift, next, pause, picture, play, press, previous, siri, take screen,
+# take sound, or touch with how far across and down, each 0 to 255
 
 import asyncio
 import struct
@@ -29,8 +29,9 @@ RESOURCES = {
 
 
 class Hands:
-    def __init__(self, command, info, who_has):
+    def __init__(self, command, info, leave, who_has):
         self.command = command
+        self.leave = leave
         self.modes = who_has
 
         self.finger = 0, 0
@@ -46,6 +47,8 @@ class Hands:
             await self.report(control, b"\0")
         elif action == "give":
             await self.change(self.modes.give(RESOURCES[what[0]]))
+        elif action == "leave":
+            self.leave()
         elif action == "lift":
             await self.touch(0)
         elif action == "picture":

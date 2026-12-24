@@ -80,7 +80,8 @@ fuzz_target!(|data: &[u8]| {
     for request in data.chunks(300) {
         addresses.answer(request);
     }
-    names::asked(data);
+    names::asked(data, &names::dongle());
+    names::car_port(data);
 
     let mut asked = data.to_vec();
     while let Ok(Some(_)) = requests::take(&mut asked) {}

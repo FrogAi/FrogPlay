@@ -1,6 +1,7 @@
 //! What a running session with the iPhone has beside the connection where the iPhone asks: one the other way for what
 //! we want, both clocks, and the streams for the screen, the sound and the accessory protocol.
 
+use std::collections::VecDeque;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 
@@ -13,6 +14,7 @@ use crate::plist::{self, Value, map};
 use crate::requests;
 use crate::screen::{self, Screen};
 use crate::secrecy::{KEY, Pieces};
+use crate::wired::Said;
 
 /// The kinds of streams with sound: the main one, music, and one that plays over them
 pub const MAIN: i64 = 100;
@@ -41,6 +43,8 @@ pub struct Streams {
     events: Door,
     screen: Option<Screen>,
     secret: [u8; KEY],
+    // For each of ours that has no answer yet, whether the car waits for that
+    waited: VecDeque<bool>,
 
     // Each with its kind, and where the iPhone sends it and what belongs to it. Nobody plays them yet
     sounds: Vec<(i64, [UdpSocket; 2])>,
@@ -64,6 +68,7 @@ impl Streams {
             events: Door::new(Pieces::events(&secret)),
             screen: None,
             secret,
+            waited: VecDeque::new(),
 
             sounds: vec![],
 
@@ -83,36 +88,47 @@ impl Streams {
         Some((streams, answer))
     }
 
-    /// Opens the streams that the iPhone asks for, and gives the answer
-    pub fn add(&mut self, asked: &[Value]) -> Value {
-        let added: Vec<_> = asked.iter().filter_map(|stream| self.open(stream)).collect();
+    /// Opens the streams that the iPhone asks for, and gives the answer. What the car has to know is `said`
+    pub fn add(&mut self, asked: &[Value], said: &mut Vec<Said>) -> Value {
+        let added: Vec<_> = asked.iter().filter_map(|stream| self.open(stream, said)).collect();
 
         map([("streams", added.into())])
     }
 
-    /// The next packet of the screen's stream. While one waits here, the iPhone has to
+    /// The next packet of the screen's stream, with a picture's time by Linux's clock. While one waits here, the iPhone
+    /// has to
     pub fn picture(&mut self) -> Option<Vec<u8>> {
-        let packet = self.screen.as_mut()?.take()?;
+        let mut packet = self.screen.as_mut()?.take()?;
 
-        if let Some(time) = screen::time(&packet).and_then(|time| self.clock.here(time)) {
-            // The upper half has the seconds. Without the lowest bits there's room to count in milliseconds
-            let late = ((clock::now().wrapping_sub(time) as i64 >> 12) * 1000) >> 20;
-            if late <= self.least - STEP || late >= self.most + STEP {
-                println!("a picture came {late} ms after its time");
-                self.least = self.least.min(late);
-                self.most = self.most.max(late);
+        if let Some(time) = screen::time(&packet) {
+            let now = clock::now();
+            let time = self.clock.here(time);
+            // As long as the iPhone's clock isn't known, a picture is from when it came
+            screen::set_time(&mut packet, time.unwrap_or(now));
+
+            if let Some(time) = time {
+                // The upper half has the seconds. Without the lowest bits there's room to count in milliseconds
+                let late = ((now.wrapping_sub(time) as i64 >> 12) * 1000) >> 20;
+                if late <= self.least - STEP || late >= self.most + STEP {
+                    println!("a picture came {late} ms after its time");
+                    self.least = self.least.min(late);
+                    self.most = self.most.max(late);
+                }
             }
         }
 
         Some(packet)
     }
 
-    pub fn remove(&mut self, unwanted: &[Value]) {
+    pub fn remove(&mut self, unwanted: &[Value], said: &mut Vec<Said>) {
         for kind in unwanted.iter().filter_map(|stream| stream.get("type")?.number()) {
             println!("the iPhone closes stream {kind}");
             match kind {
                 DATA => self.accessory = None,
-                SCREEN => self.screen = None,
+                SCREEN => {
+                    self.screen = None;
+                    said.push(Said::Screen(false));
+                }
                 _ => self.sounds.retain(|(sound, _)| *sound != kind),
             }
         }
@@ -126,12 +142,17 @@ impl Streams {
         }
     }
 
-    /// Gives the iPhone a command, which is a property list, once it's there to hear it
-    pub fn tell(&mut self, command: &[u8]) {
-        if let Some(line) = self.events.line() {
-            line.send(&requests::ask("POST", "/command", self.asked, command));
-            self.asked += 1;
-        }
+    /// Gives the iPhone a command, which is a property list, and says whether it's there to hear it. `is_waited` is
+    /// whether the car waits for the answer
+    pub fn tell(&mut self, command: &[u8], is_waited: bool) -> bool {
+        let Some(line) = self.events.line() else {
+            return false;
+        };
+        line.send(&requests::ask("POST", "/command", self.asked, command));
+        self.asked += 1;
+        self.waited.push_back(is_waited);
+
+        true
     }
 
     pub fn wait(&self, waits: &mut Waits) {
@@ -146,7 +167,7 @@ impl Streams {
     }
 
     /// Does all that can be done without waiting, and gives back the iPhone's messages of the accessory protocol
-    pub fn work(&mut self) -> io::Result<Vec<Message>> {
+    pub fn work(&mut self, said: &mut Vec<Said>) -> io::Result<Vec<Message>> {
         self.clock.work();
 
         self.events.work(self.iphone)?;
@@ -156,12 +177,17 @@ impl Streams {
                 if answer.path != "200" {
                     println!("the iPhone answers {}", answer.path);
                 }
+                // They come in our order
+                if self.waited.pop_front() == Some(true) {
+                    said.push(Said::Answer(answer.body));
+                }
             }
         }
 
         if let Some(screen) = &mut self.screen && let Err(error) = screen.work(self.iphone) {
             println!("the screen's stream ended: {error}");
             self.screen = None;
+            said.push(Said::Screen(false));
         }
 
         let Some(accessory) = &mut self.accessory else {
@@ -180,7 +206,7 @@ impl Streams {
         }
     }
 
-    fn open(&mut self, asked: &Value) -> Option<Value> {
+    fn open(&mut self, asked: &Value, said: &mut Vec<Said>) -> Option<Value> {
         let kind = asked.get("type")?.number()?;
         let name = asked.get("streamConnectionID").cloned().unwrap_or(Value::Nothing);
         println!("the iPhone opens stream {kind}");
@@ -205,6 +231,7 @@ impl Streams {
                 let screen = Screen::new(&self.secret, name.number()?);
                 let data = port(screen.port());
                 self.screen = Some(screen);
+                said.push(Said::Screen(true));
 
                 map([("dataPort", data), ("streamConnectionID", name), ("type", kind.into())])
             }
@@ -219,7 +246,7 @@ impl Streams {
     fn pass_on(&mut self) {
         for packet in self.accessory.as_mut().map(Accessory::outgoing).unwrap_or_default() {
             let command = map([("params", map([("data", Value::Data(packet))])), ("type", "iAPSendMessage".into())]);
-            self.tell(&plist::write(&command));
+            self.tell(&plist::write(&command), false);
         }
     }
 }

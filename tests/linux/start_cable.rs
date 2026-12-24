@@ -13,6 +13,8 @@ mod modules;
 #[path = "../../carplay/src/pose.rs"]
 mod pose;
 mod set_up;
+#[path = "../../carplay/src/usb.rs"]
+mod usb;
 mod watchdog;
 
 use std::time::Duration;
@@ -26,7 +28,7 @@ fn main() {
     let mut watchdog = open_watchdog();
     let seconds: u32 = env::args().nth(1).unwrap().parse().unwrap();
 
-    cable::run(Port::find(), &env::args().nth(2).unwrap());
+    let turns = cable::run(Port::find(), &env::args().nth(2).unwrap());
     thread::spawn(|| {
         let port = Port::find();
         port.be_host();
@@ -40,6 +42,8 @@ fn main() {
 
     for _ in 0..seconds {
         feed(&mut watchdog);
+        // No car ever comes in them
+        while linux::accepted(&turns).is_some() {}
         thread::sleep(Duration::from_secs(1));
     }
     println!("the cable ran for {seconds} seconds");

@@ -1,13 +1,11 @@
-//! Leads from `carplay` to the program on the PC that plays the car (tests/carplay/stand_in.py): what `carplay` writes
-//! to a socket goes out of a serial port on USB, and what comes in there goes to the socket.
+//! Shows the PC what the pretend Lexus there (tests/lexus) needs to be the car of `carplay`: a serial port for the
+//! accessory protocol, and a network.
 
 use std::ffi::{c_int, c_void};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixListener;
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
+use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
 use crate::{gadget, set_up};
@@ -16,7 +14,11 @@ use crate::{gadget, set_up};
 const MAKER: &str = "1f3a";
 const PRODUCT: &str = "0xefe8";
 
-const BLOCK: usize = 32 << 10;
+/// Our end of the serial port
+pub const PORT: &str = "/dev/ttyGS0";
+
+// Linux's O_NONBLOCK
+const NONBLOCK: c_int = 0x800;
 
 unsafe extern "C" {
     fn cfmakeraw(settings: *mut c_void);
@@ -24,10 +26,11 @@ unsafe extern "C" {
     fn tcsetattr(file: c_int, when: c_int, settings: *const c_void) -> c_int;
 }
 
-/// Opens the port and the socket, and says once the PC is there
-pub fn open(socket: &str) -> Receiver<()> {
+/// Opens the port, and gives it back once the PC is there, within the `limit`. It does `meanwhile` all the time. The
+/// port has to stay open, since its settings go with it
+pub fn wait_for_pc(limit: Duration, mut meanwhile: impl FnMut()) -> File {
     set_up::mount_at(c"/sys/kernel/config", c"configfs");
-    let place = gadget::make_gadget(MAKER);
+    let place = gadget::make_gadget(MAKER, &[("acm.0", None), ("ncm.0", None)]);
     fs::write(place.with_file_name("idProduct"), PRODUCT).unwrap();
     let mut port = open_port();
     // This Linux has pretend ones too
@@ -35,29 +38,25 @@ pub fn open(socket: &str) -> Receiver<()> {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap());
     fs::write(place, usb.find(|name| name.starts_with("musb")).unwrap()).unwrap();
 
-    let calls = UnixListener::bind(socket).unwrap();
-    let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        // Handing the dongle on to WSL hangs the port up, and from then on only a new one works
-        while !matches!(port.read(&mut [0; 64]), Ok(1..)) {
-            thread::sleep(Duration::from_millis(100));
-            port = open_port();
+    let is_there = gadget::wait_until(limit, || {
+        meanwhile();
+        match port.read(&mut [0; 64]) {
+            Ok(1..) => return true,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+            // Handing the dongle on to WSL hangs the port up, and from then on only a new one works
+            _ => port = open_port(),
         }
-        // One byte like those that it sent until now, so that the PC knows too
-        port.write_all(&[0]).unwrap();
-        sender.send(()).unwrap();
-
-        let (stream, _) = calls.accept().unwrap();
-        let (from_carplay, to_pc) = (stream.try_clone().unwrap(), port.try_clone().unwrap());
-        thread::spawn(|| pass_on(from_carplay, to_pc));
-        pass_on(port, stream);
+        false
     });
+    assert!(is_there, "the PC isn't there");
+    // One byte like those that it sent until now, so that the PC knows too
+    port.write_all(&[0]).unwrap();
 
-    receiver
+    port
 }
 
 fn open_port() -> File {
-    let port = File::options().read(true).write(true).open("/dev/ttyGS0").unwrap();
+    let port = File::options().read(true).write(true).custom_flags(NONBLOCK).open(PORT).unwrap();
     // Larger than any termios, and all three only use it while they run
     let mut settings = [0u64; 32];
     let place = settings.as_mut_ptr().cast();
@@ -68,10 +67,4 @@ fn open_port() -> File {
     }
 
     port
-}
-
-// Until either end is gone
-fn pass_on(mut from: impl Read, mut to: impl Write) {
-    let mut block = vec![0; BLOCK];
-    while let Ok(size @ 1..) = from.read(&mut block) && to.write_all(&block[..size]).is_ok() {}
 }

@@ -15,9 +15,9 @@ const MESSAGE: usize = 32;
 const ASKED: usize = 8;
 const CAME: usize = 16;
 const SENT: usize = 24;
-// The seconds from 1900 to 1970, from RFC 5905. A clock counts from 1900 in these messages and from 1970 in pictures,
-// as UxPlay found with iPhones and CatPlay with cars
-const TO_1970: u64 = 2_208_988_800 << 32;
+/// The seconds from 1900 to 1970, from RFC 5905. A clock counts from 1900 in these messages and from 1970 in pictures,
+/// as UxPlay found with iPhones and CatPlay with cars
+pub const TO_1970: u64 = 2_208_988_800 << 32;
 
 // From LIVI: a question each second, and the quickest of the last eight answers is the one that counts
 const EACH: Duration = Duration::from_secs(1);
@@ -68,8 +68,7 @@ impl Clock {
             }
 
             if message.starts_with(&QUESTION) {
-                let answer = [0, time(&message, SENT), said(came), said(now())].map(u64::to_be_bytes).concat();
-                linux::send(&self.socket, &[&ANSWER, &answer[ANSWER.len()..]].concat(), from);
+                answer(&self.socket, &message, came, from);
             } else if message.starts_with(&ANSWER) {
                 self.take(&message, said(came));
             }
@@ -96,9 +95,24 @@ impl Clock {
     }
 }
 
+/// Tells those who ask on `socket` what time it is
+pub fn serve(socket: &UdpSocket) {
+    while let Some((message, from)) = linux::received(socket) {
+        let came = linux::came(socket).map_or_else(now, fixed);
+        if message.len() == MESSAGE && message.starts_with(&QUESTION) {
+            answer(socket, &message, came, from);
+        }
+    }
+}
+
 /// By Linux's clock, which the times of packets are by too
 pub fn now() -> u64 {
     fixed(SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default())
+}
+
+fn answer(socket: &UdpSocket, question: &[u8], came: u64, from: SocketAddr) {
+    let answer = [0, time(question, SENT), said(came), said(now())].map(u64::to_be_bytes).concat();
+    linux::send(socket, &[&ANSWER, &answer[ANSWER.len()..]].concat(), from);
 }
 
 fn fixed(time: Duration) -> u64 {

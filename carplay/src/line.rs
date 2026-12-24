@@ -4,11 +4,11 @@
 use std::fs::File;
 use std::io::{self, ErrorKind, Write};
 use std::mem;
-use std::net::{IpAddr, Ipv4Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, SocketAddrV6, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::fd::OwnedFd;
 use std::time::Duration;
 
-use crate::linux::{self, Waits};
+use crate::linux::{self, Kind, Waits};
 use crate::secrecy::Pieces;
 
 // How long the other end may be silent when Linux asks whether it's still there (chosen)
@@ -34,7 +34,7 @@ pub struct Line {
 
 impl Door {
     pub fn new(pieces: Pieces) -> Self {
-        Self { calls: listener(0), line: None, pieces: Some(pieces) }
+        Self { calls: listener((Ipv4Addr::UNSPECIFIED, 0)), line: None, pieces: Some(pieces) }
     }
 
     /// The line, once it's open
@@ -134,6 +134,15 @@ impl Line {
     }
 }
 
+/// To someone else. It can be used at once, and what's sent goes out when the other end is there
+pub fn call(to: SocketAddrV6) -> io::Result<Line> {
+    let stream = TcpStream::from(OwnedFd::from(linux::call(Kind::Car, &linux::place(to))?));
+    stream.set_nodelay(true)?;
+    linux::end_without_answers(&stream, LIMIT);
+
+    Ok(Line::new(stream, None))
+}
+
 /// The next one that called, with its address, if there is one
 pub fn called(calls: &TcpListener) -> Option<(OwnedFd, IpAddr)> {
     let (stream, from) = calls.accept().ok()?;
@@ -144,9 +153,9 @@ pub fn called(calls: &TcpListener) -> Option<(OwnedFd, IpAddr)> {
     Some((stream.into(), from.ip()))
 }
 
-/// Open to calls at `port`, or at one that Linux picks when it's 0
-pub fn listener(port: u16) -> TcpListener {
-    let calls = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)).unwrap();
+/// Open to calls at an address and its port, or at one that Linux picks when it's 0
+pub fn listener(address: impl ToSocketAddrs) -> TcpListener {
+    let calls = TcpListener::bind(address).unwrap();
     calls.set_nonblocking(true).unwrap();
 
     calls

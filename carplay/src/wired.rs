@@ -1,0 +1,447 @@
+//! The CarPlay session with the car, where we're its iPhone: one request after the other, first those that open it, and
+//! then all that the real iPhone has for the car, in the iPhone's order.
+
+use std::collections::VecDeque;
+use std::io;
+use std::net::{SocketAddrV6, UdpSocket};
+use std::time::{Duration, Instant};
+
+use aws_lc_rs::rand;
+
+use crate::clock;
+use crate::display::Display;
+use crate::line::{self, Line};
+use crate::linux::Waits;
+use crate::modes::{Modes, SCREEN};
+use crate::names::{IPHONE, IPHONE_MODEL, IPHONE_SYSTEM, IPHONE_VERSION};
+use crate::plist::{self, Value, map};
+use crate::requests::{self, PLIST, Request};
+use crate::sign_in::{Asking, SESSION_KEY};
+use crate::wireless;
+
+// How often the car hears from us, as an iPhone does it. Three other cars hung up half a minute after the last request
+const FEEDBACK_PAUSE: Duration = Duration::from_secs(2);
+// How long an answer may take, as in CatPlay
+const LIMIT: Duration = Duration::from_secs(10);
+
+// What the original software asked the Lexus for, in milliseconds
+const LATENCY: i64 = 25;
+const PICTURES: i64 = 110;
+
+const OK: &str = "RTSP/1.0 200 OK";
+
+/// What the real iPhone has for the car
+#[derive(Debug, PartialEq)]
+pub enum Said {
+    /// To the last command that the car wanted an answer to
+    Answer(Vec<u8>),
+    /// A property list
+    Command(Vec<u8>),
+    Gone,
+    /// Whether it has a stream for its screen now
+    Screen(bool),
+}
+
+// What the car is asked, or given for an answer, when its turn comes
+enum Task {
+    Answer(Vec<u8>),
+    CloseScreen,
+    Command(Vec<u8>),
+    Feedback,
+    Info,
+    OpenScreen(i64),
+    Proof(Asking),
+    Record,
+    Setup(Value),
+}
+
+pub struct Session {
+    // Whether a command of the car's still has to get its answer. Until then the ones behind it wait
+    is_deciding: bool,
+    // Whether the car has a stream for the screen, once all tasks are done
+    is_shown: bool,
+
+    // Of the latest request
+    number: u32,
+
+    // The request that's under way, and until when it has to be answered
+    asked: Option<(Task, Instant)>,
+    car: SocketAddrV6,
+    clock: UdpSocket,
+    description: Option<Value>,
+    // The one that our iPhone has as a device
+    device: String,
+    display: Option<Display>,
+    events: Option<Line>,
+    feedback: Option<Instant>,
+    // New settings of the iPhone's, which wait for a new stream to the car
+    held: Option<Vec<u8>>,
+    key: [u8; SESSION_KEY],
+    line: Line,
+    modes: Modes,
+    tasks: VecDeque<Task>,
+}
+
+impl Session {
+    /// With the `car` where its CarPlay is, from `here`. `with_proof` is the way in where the car's chip has to sign
+    /// something first, and without it the key is zeros
+    pub fn new(car: SocketAddrV6, here: SocketAddrV6, device: &str, with_proof: bool) -> io::Result<Self> {
+        let clock = UdpSocket::bind(here)?;
+        clock.set_nonblocking(true)?;
+
+        let mut session = Self {
+            is_deciding: false,
+            is_shown: false,
+
+            number: 0,
+
+            asked: None,
+            car,
+            clock,
+            description: None,
+            device: device.into(),
+            display: None,
+            events: None,
+            feedback: None,
+            held: None,
+            key: [0; SESSION_KEY],
+            line: line::call(car)?,
+            modes: Modes::new(&Value::Nothing),
+            tasks: VecDeque::new(),
+        };
+        if with_proof {
+            session.key = random();
+            session.tasks.push_back(Task::Proof(Asking::new()));
+        } else {
+            let setup = session.setup(vec![("et", 1.into())]);
+            session.tasks.push_back(Task::Setup(setup));
+        }
+
+        Ok(session)
+    }
+
+    /// What the car says about itself, once it has, and what it has a hold on now
+    pub fn car(&self) -> Option<(&Value, &[Value])> {
+        Some((self.description.as_ref()?, &self.modes.claims))
+    }
+
+    /// Whether the car takes us for its iPhone
+    pub fn is_open(&self) -> bool {
+        self.events.is_some()
+    }
+
+    pub fn wait(&self, waits: &mut Waits) {
+        waits.readable(&self.clock);
+        self.line.wait(waits);
+        if let Some((_, limit)) = &self.asked {
+            waits.until(*limit);
+        }
+        if let Some(display) = &self.display {
+            display.wait(waits);
+        }
+        if let Some(events) = &self.events {
+            events.wait(waits);
+        }
+        if let Some(due) = self.feedback {
+            waits.until(due);
+        }
+    }
+
+    /// Does all that can be done without waiting: what `iphone` says goes to the car, and what the car says to it
+    pub fn work(&mut self, iphone: &mut wireless::Session) -> io::Result<()> {
+        let now = Instant::now();
+        clock::serve(&self.clock);
+        for said in iphone.said() {
+            self.take(said);
+        }
+
+        while self.line.read()? {}
+        while let Some(answer) = requests::take(&mut self.line.received)? {
+            self.answered(&answer)?;
+        }
+        if self.asked.as_ref().is_some_and(|(_, limit)| *limit <= now) {
+            return Err(io::Error::other("the car didn't answer in time"));
+        }
+        if let Some(due) = self.feedback && due <= now {
+            self.tasks.push_back(Task::Feedback);
+            self.feedback = Some(now + FEEDBACK_PAUSE);
+        }
+
+        self.show(iphone)?;
+        self.go_on();
+        while self.hear(iphone)? {
+            self.go_on();
+        }
+
+        self.line.write()?;
+        if let Some(events) = &mut self.events {
+            events.write()?;
+        }
+
+        Ok(())
+    }
+
+    fn answered(&mut self, answer: &Request) -> io::Result<()> {
+        let Some((task, _)) = self.asked.take() else {
+            return Err(io::Error::other("the car answered what nobody asked"));
+        };
+        if answer.path != "200" {
+            println!("the car answers {}", answer.path);
+            // Without these the session goes on. An iPhone can say things that a car doesn't know
+            if matches!(task, Task::CloseScreen | Task::Command(_) | Task::Feedback) {
+                return Ok(());
+            }
+            return Err(io::Error::other("the car refuses CarPlay"));
+        }
+
+        self.done(task, &answer.body).ok_or_else(|| io::Error::other("the car's answer lacks something"))?
+    }
+
+    // While no iPhone is there to say it
+    fn decide(&mut self) {
+        let state = self.modes.state();
+
+        self.tell_modes();
+        self.tasks.push_back(Task::Answer(plist::write(&map([("params", state), ("status", 0.into())]))));
+    }
+
+    // Goes on from what the car's answer to a task has. Nothing is for one that isn't whole
+    fn done(&mut self, task: Task, answer: &[u8]) -> Option<io::Result<()>> {
+        let port = |said: &Value, name| u16::try_from(said.get(name)?.number()?).ok();
+        let mut there = self.car;
+
+        match task {
+            Task::Info => {
+                let said = plist::read(answer)?;
+                self.modes = Modes::new(&said);
+                self.tasks.push_back(Task::Record);
+                self.tell_modes();
+                // From here on the car needs no Bluetooth for our iPhone
+                if let Some(car) = said.get("bluetoothIDs").and_then(|devices| devices.list().first()) {
+                    self.tell("disableBluetooth", map([("deviceID", car.clone())]));
+                }
+                self.description = Some(said);
+            }
+            Task::OpenScreen(number) => {
+                there.set_port(port(plist::read(answer)?.get("streams")?.list().first()?, "dataPort")?);
+                let wants_state = self.description.as_ref()?.get("keepAliveSendStatsAsBody") == Some(&true.into());
+                match Display::new(there, self.key, number, wants_state) {
+                    Ok(display) => self.display = Some(display),
+                    Err(error) => return Some(Err(error)),
+                }
+            }
+            Task::Proof(asking) => {
+                let start: [u8; 16] = random();
+                let setup = self.setup(vec![
+                    ("eiv", Value::Data(start.into())), ("ekey", Value::Data(asking.wrap(answer, self.key)?)),
+                    ("et", 16.into())]);
+                self.tasks.push_front(Task::Setup(setup));
+            }
+            Task::Record => self.feedback = Some(Instant::now() + FEEDBACK_PAUSE),
+            Task::Setup(_) => {
+                there.set_port(port(&plist::read(answer)?, "eventPort")?);
+                match line::call(there) {
+                    Ok(events) => self.events = Some(events),
+                    Err(error) => return Some(Err(error)),
+                }
+                self.tasks.push_back(Task::Info);
+            }
+            Task::Answer(_) | Task::CloseScreen | Task::Command(_) | Task::Feedback => {}
+        }
+
+        Some(Ok(()))
+    }
+
+    // Asks what's next, unless something is under way
+    fn go_on(&mut self) {
+        while self.asked.is_none() && let Some(task) = self.tasks.pop_front() {
+            let (what, kind, body) = match &task {
+                Task::Answer(body) => {
+                    self.is_deciding = false;
+                    if let Some(events) = &mut self.events {
+                        events.send(&requests::write(OK, &[("Content-Type", PLIST)], body));
+                    }
+                    continue;
+                }
+                // Only behind a whole picture
+                Task::CloseScreen if self.display.as_ref().is_some_and(|display| !display.is_free()) => {
+                    self.tasks.push_front(task);
+                    break;
+                }
+                Task::CloseScreen => {
+                    self.display = None;
+                    ("TEARDOWN /", PLIST, plist::write(&self.stream(vec![])))
+                }
+                Task::Command(command) => ("POST /command", PLIST, command.clone()),
+                Task::Feedback => ("POST /feedback", PLIST, vec![]),
+                Task::Info => ("GET /info", PLIST, plist::write(&map([]))),
+                Task::OpenScreen(number) => {
+                    let stream = self.stream(vec![
+                        ("latencyMs", LATENCY.into()), ("streamConnectionID", (*number).into())]);
+                    ("SETUP /", PLIST, plist::write(&stream))
+                }
+                Task::Proof(asking) => ("POST /auth-setup", "application/octet-stream", asking.message()),
+                Task::Record => ("RECORD /", PLIST, vec![]),
+                Task::Setup(setup) => ("SETUP /setup", PLIST, plist::write(setup)),
+            };
+
+            let number = self.number.to_string();
+            let agent = format!("AirPlay/{IPHONE_VERSION}");
+            let said = [("CSeq", number.as_str()), ("Content-Type", kind), ("User-Agent", &agent)];
+            self.line.send(&requests::write(&format!("{what} RTSP/1.0"), &said, &body));
+            self.number += 1;
+            self.asked = Some((task, Instant::now() + LIMIT));
+        }
+    }
+
+    // Takes the next command of the car's, and says whether there was one
+    fn hear(&mut self, iphone: &mut wireless::Session) -> io::Result<bool> {
+        let Some(events) = &mut self.events else {
+            return Ok(false);
+        };
+        while events.read()? {}
+        if self.is_deciding {
+            return Ok(false);
+        }
+        let Some(asked) = requests::take(&mut events.received)? else {
+            return Ok(false);
+        };
+
+        let command = plist::read(&asked.body).unwrap_or(Value::Nothing);
+        match command.get("type").and_then(Value::text).unwrap_or_default() {
+            "changeModes" => {
+                println!("the car says changeModes: {:?}", command.get("params"));
+                self.modes.change(command.get("params").unwrap_or(&Value::Nothing));
+                self.is_deciding = true;
+                if !iphone.tell(&asked.body, true) {
+                    self.decide();
+                }
+                return Ok(true);
+            }
+            // There are many of these
+            "hidSendReport" => {}
+            "requestUI" => {
+                println!("the car says requestUI");
+                self.modes.let_go(SCREEN);
+            }
+            kind => println!("the car says {kind}"),
+        }
+        events.send(&requests::write(OK, &[], &[]));
+        iphone.tell(&asked.body, false);
+
+        Ok(true)
+    }
+
+    // Our first request, but for the proof. We offer nothing beyond the usual, and the Lexus never agreed to any of it
+    fn setup(&self, more: Vec<(&'static str, Value)>) -> Value {
+        let mut said = map([
+            ("deviceID", self.device.as_str().into()),
+            ("features", vec![].into()),
+            ("macAddress", self.device.as_str().into()),
+            ("model", IPHONE_MODEL.into()),
+            ("name", IPHONE.into()),
+            ("osBuildVersion", IPHONE_SYSTEM.into()),
+            ("sessionUUID", uuid().as_str().into()),
+            ("sourceVersion", IPHONE_VERSION.into()),
+            ("timingPort", i64::from(self.clock.local_addr().unwrap().port()).into()),
+        ]);
+        if let Value::Map(said) = &mut said {
+            said.extend(more.into_iter().map(|(name, value)| (name.into(), value)));
+        }
+
+        said
+    }
+
+    // The iPhone's pictures go on for as long as the car takes them. One that it doesn't take yet waits at the iPhone
+    fn show(&mut self, iphone: &mut wireless::Session) -> io::Result<()> {
+        let is_closing = self.tasks.iter().any(|task| matches!(task, Task::CloseScreen));
+        let Some(mut display) = self.display.take() else {
+            return Ok(());
+        };
+
+        if is_closing {
+            // The car may be quicker to close it
+            match display.work() {
+                Ok(()) => self.display = Some(display),
+                Err(error) => println!("the car closed its screen first: {error}"),
+            }
+            return Ok(());
+        }
+
+        display.work()?;
+        while display.is_free() && let Some(packet) = self.held.take().or_else(|| iphone.picture()) {
+            if !display.send(&packet) {
+                self.held = Some(packet);
+                self.turn_screen(true);
+                break;
+            }
+            display.work()?;
+        }
+        self.display = Some(display);
+
+        Ok(())
+    }
+
+    // What a request about the screen's stream says
+    fn stream(&self, more: Vec<(&'static str, Value)>) -> Value {
+        let display = self.description.as_ref().and_then(|said| said.get("displays")?.list().first()?.get("uuid"));
+        let mut stream = map([("type", PICTURES.into()), ("uuid", display.cloned().unwrap_or(Value::Nothing))]);
+        if let Value::Map(stream) = &mut stream {
+            stream.extend(more.into_iter().map(|(name, value)| (name.into(), value)));
+        }
+
+        map([("streams", vec![stream].into())])
+    }
+
+    fn take(&mut self, said: Said) {
+        match said {
+            Said::Answer(body) => self.tasks.push_back(Task::Answer(body)),
+            Said::Command(body) => self.tasks.push_back(Task::Command(body)),
+            Said::Gone => {
+                self.held = None;
+                self.turn_screen(false);
+                self.modes.reset();
+                if self.is_deciding && !self.tasks.iter().any(|task| matches!(task, Task::Answer(_))) {
+                    self.decide();
+                } else {
+                    self.tell_modes();
+                }
+            }
+            Said::Screen(is_on) => {
+                self.held = None;
+                self.turn_screen(is_on);
+            }
+        }
+    }
+
+    fn tell(&mut self, kind: &str, params: Value) {
+        self.tasks.push_back(Task::Command(plist::write(&map([("params", params), ("type", kind.into())]))));
+    }
+
+    fn tell_modes(&mut self) {
+        self.tell("modesChanged", self.modes.state());
+    }
+
+    fn turn_screen(&mut self, is_on: bool) {
+        if self.is_shown {
+            self.tasks.push_back(Task::CloseScreen);
+        }
+        if is_on {
+            self.tasks.push_back(Task::OpenScreen(i64::from_ne_bytes(random())));
+        }
+        self.is_shown = is_on;
+    }
+}
+
+fn random<const SIZE: usize>() -> [u8; SIZE] {
+    let mut bytes = [0; SIZE];
+    rand::fill(&mut bytes).unwrap();
+
+    bytes
+}
+
+fn uuid() -> String {
+    let digits: String = random::<16>().iter().map(|byte| format!("{byte:02X}")).collect();
+
+    [&digits[..8], &digits[8..12], &digits[12..16], &digits[16..20], &digits[20..]].join("-")
+}

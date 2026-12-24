@@ -20,12 +20,11 @@ class SwapTest(unittest.TestCase):
         linux = file.read_bytes()
         programs = emulator.programs(file, "swap.rs")
 
-        # How long the car takes, and how long it stays
+        # How long the car takes
         with ThreadPoolExecutor() as pool:
             cls.car_comes, cls.car_is_late = [
                 emulator.log(start) for start in pool.map(
-                    lambda waits: emulator.start(linux, programs, f"dummy_hcd.num=2 {waits}"),
-                    ["700 2000", "5000 100"])]
+                    lambda wait: emulator.start(linux, programs, f"dummy_hcd.num=2 {wait}"), [700, 5000])]
 
     def test_an_iphone_is_there(self):
         self.assertIn(
@@ -40,10 +39,26 @@ class SwapTest(unittest.TestCase):
             self.assertIn(f"configuration {number}, {name}\n", self.car_comes)
 
     def test_car_comes(self):
+        swap = "the car swaps.*the iPhone left.*the car is there.*"
         self.assertRegex(
             self.car_comes,
-            r"(?s)the car swaps.*the iPhone left.*the car is there.*the car is gone.*the iPhone is back")
+            f"(?s){swap}the car is gone.*the iPhone is back.*{swap}the car's turn is over.*the iPhone is back")
         self.assertNotIn("no car came", self.car_comes)
+        self.assertNotRegex(self.car_comes, r"(?im)^\S+ 1-1.*(error|fail)")
+
+    def test_network_is_there_at_once(self):
+        # Linux keeps a new address back for a second or more by itself
+        waits = [int(wait) for wait in re.findall(r"the network was there after (\d+) ms", self.car_comes)]
+
+        self.assertEqual(len(waits), 2)
+        self.assertLess(max(waits), 1000)
+        self.assertEqual(self.car_comes.count("4194304 bytes of a film came, and Linux dropped 0 packets"), 2)
+
+    def test_every_byte_goes_through(self):
+        for end in ["car", "dongle"]:
+            for size, parts in [(512, [512]), (6, [6]), (1500, [512, 512, 476])]:
+                line = f"the {end} sent {size} bytes, which came as {parts}\n"
+                self.assertEqual(self.car_comes.count(line), 2, line)
 
     def test_car_is_late(self):
         self.assertRegex(self.car_is_late, r"(?s)the car swaps.*the iPhone left.*no car came.*the iPhone is back")
@@ -51,7 +66,7 @@ class SwapTest(unittest.TestCase):
 
     def test_only_a_cars_questions_are_answered(self):
         self.assertEqual(re.findall(r"(?m)^the car asked (\S+) and got (\S+)", self.car_comes), [
-            ("c0.53", "[01,"), ("40.40", "[]"), ("c0.45", "Broken"), ("c0.53", "[01,"), ("40.51", "[]")])
+            ("c0.53", "[01,"), ("40.40", "[]"), ("c0.45", "Broken"), *[("c0.53", "[01,"), ("40.51", "[]")] * 2])
 
 
 if __name__ == "__main__":

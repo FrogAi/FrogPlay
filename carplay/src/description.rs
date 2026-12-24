@@ -17,9 +17,9 @@ const UNPACKED_MUSIC: i64 = 0x8000;
 // (LIVI's issue 484)
 const NEVER_AGREED: [&str; 3] = ["hevcInfo", "mainBufferedInfo", "vehicleStateProtocolInfo"];
 
-/// `car` is its own answer to the same question. `device` is our Wi-Fi's address and `bluetooth` our Bluetooth's, both
-/// in letters, and `id` is the one that we pair with
-pub fn tell(car: &Value, device: &str, bluetooth: &str, id: &str) -> Value {
+/// `car` is its own answer to the same question, and `claims` is what it has a hold on by now. `device` is our Wi-Fi's
+/// address and `bluetooth` our Bluetooth's, both in letters, and `id` is the one that we pair with
+pub fn tell(car: &Value, claims: &[Value], device: &str, bluetooth: &str, id: &str) -> Value {
     let Value::Map(mut said) = car.clone() else {
         panic!("the car's description isn't one");
     };
@@ -34,7 +34,7 @@ pub fn tell(car: &Value, device: &str, bluetooth: &str, id: &str) -> Value {
         ("limitedUI", false.into()),
         ("limitedUIElements", vec![].into()),
         ("macAddress", device.into()),
-        ("modes", modes()),
+        ("modes", modes(claims)),
         ("pi", id.into()),
         ("sourceVersion", VERSION.into()),
         // An iPhone with iOS 27.2.1 has always seen these in CarPlay without a cable, in CatPlay's log
@@ -88,9 +88,10 @@ fn latencies() -> Value {
     }).into())
 }
 
-// Who has the screen (1) and the sound (2) at the start: the iPhone (1) and the car (2), and either may take the sound
-// at any time (100). An iPhone with iOS 27.2.1 took it like this from CatPlay
-fn modes() -> Value {
+// Whose the screen (1) and the sound (2) are: the iPhone's (1) and the car's (2), and either may take the sound at any
+// time (100). An iPhone with iOS 27.2.1 took it like this from CatPlay. What the car holds right now is beside it, as
+// an iPhone with a cable hears it from the car
+fn modes(claims: &[Value]) -> Value {
     let state = |id: i64| map([("appStateID", id.into()), ("state", false.into())]);
 
     map([
@@ -102,7 +103,7 @@ fn modes() -> Value {
                 ("takeConstraint", 100.into())]),
         ].into()),
         ("reasonStr", "".into()),
-        ("resources", vec![].into()),
+        ("resources", claims.to_vec().into()),
     ])
 }
 
@@ -111,7 +112,7 @@ mod tests {
     use super::*;
 
     fn told(car: &Value) -> Value {
-        tell(car, "02:00:00:00:00:01", "02:00:00:00:00:02", "id")
+        tell(car, &["held".into()], "02:00:00:00:00:01", "02:00:00:00:00:02", "id")
     }
 
     #[test]
@@ -135,6 +136,7 @@ mod tests {
 
         assert_eq!(said.get("displays"), Some(&vec!["first".into()].into()));
         assert_eq!(said.get("limitedUI"), Some(&false.into()));
+        assert_eq!(said.get("modes").unwrap().get("resources"), Some(&vec!["held".into()].into()));
         assert_eq!(said.get("oemIconLabel"), Some(&"kept".into()));
         assert_eq!(said.get("hevcInfo").or(said.get("vehicleStateProtocolInfo")), None);
     }

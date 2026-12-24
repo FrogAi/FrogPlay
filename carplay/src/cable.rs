@@ -1,14 +1,16 @@
 //! The cable to the car. The dongle is an iPhone there until the car asks to swap roles, and then the car's host. When
-//! the car doesn't come as a device, or leaves, the dongle is an iPhone again, and the car can start over. It has a
-//! thread of its own, so the car gets its answers while the rest of the program still starts.
+//! the car doesn't come as a device, or leaves, or its turn ends, the dongle is an iPhone again, and the car can start
+//! over. It has a thread of its own, so the car gets its answers while the rest of the program still starts.
 
 use std::fs::File;
+use std::io;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::dongle::Port;
 use crate::linux::{self, Kind, Waits};
 use crate::pose::Iphone;
+use crate::usb::{ACCESSORY, Usb};
 
 // Linux doesn't say when the car has our yes, so it gets this long for it (chosen, other software took 8 with the
 // Lexus)
@@ -16,8 +18,13 @@ const YES: Duration = Duration::from_millis(10);
 // Four times what the Lexus took from its question to being there, 0.72 to 0.73 s in three starts (chosen)
 const CAR: Duration = Duration::from_secs(3);
 
-/// `serial` is the number that the car knows this iPhone by
-pub fn run(port: Port, serial: &str) {
+// Linux's sockaddr_un, with a name that isn't a file's
+const TURNS: [u8; 6] = [1, 0, 0, b'c', b'a', b'r'];
+
+/// `serial` is the number that the car knows this iPhone by. Each swap opens a connection to the socket that's given
+/// back, with all that the car and we say in the accessory protocol. The turn ends when either end closes it
+pub fn run(port: Port, serial: &str) -> File {
+    let turns = linux::listener(Kind::Cable, &TURNS);
     // Where an earlier run of the program left it a host. Linux does it once the iPhone is there, and with the iPhone
     // there already a pretend port would wait here for its first answer
     port.be_device();
@@ -28,60 +35,52 @@ pub fn run(port: Port, serial: &str) {
             iphone.answer();
             println!("the car swaps");
             thread::sleep(YES);
-            hold_car(&port);
+            match hold_car(&port, linux::call(Kind::Cable, &TURNS).unwrap()) {
+                Ok(()) => println!("the car's turn is over"),
+                Err(error) => println!("the car is gone: {error}"),
+            }
             port.be_device();
         }
     });
+
+    turns
 }
 
-// Whether a USB device came or went, and which one. The Lexus has a hub in front of itself, so a hub isn't the car
-fn changed(news: &str) -> Option<(bool, String)> {
+// The device whose end of the accessory protocol came with the `news`. The Lexus has a hub in front of itself, and that
+// has none
+fn found(news: &str) -> Option<String> {
     let mut lines = news.split('\0');
-    let (what, device) = lines.next()?.split_once('@')?;
-    let lines: Vec<_> = lines.collect();
-    if !lines.contains(&"DEVTYPE=usb_device") || lines.iter().any(|line| line.starts_with("TYPE=9/")) {
-        return None;
-    }
+    let (device, _) = lines.next()?.strip_prefix("add@")?.rsplit_once('/')?;
 
-    match what {
-        "add" => Some((true, device.into())),
-        "remove" => Some((false, device.into())),
-        _ => None,
-    }
+    lines.any(|line| line == ACCESSORY).then(|| device.into())
 }
 
-// As the car's host, for as long as the car is there
-fn hold_car(port: &Port) {
+// As the car's host, until its `turn` ends
+fn hold_car(port: &Port, mut turn: File) -> io::Result<()> {
     // From before the swap on, so that no device is missed
     let mut devices = linux::open_at(Kind::Devices, &linux::NEWS);
     port.be_host();
 
-    let Some(car) = next_device(&mut devices, true, Some(Instant::now() + CAR)) else {
-        println!("no car came");
-        return;
-    };
+    let car = next_car(&mut devices, Instant::now() + CAR)?;
     println!("the car is there");
-    while next_device(&mut devices, false, None).as_ref() != Some(&car) {}
-    println!("the car is gone");
+
+    Usb::open(&car)?.pass(&mut turn)
 }
 
-// The next one that came, or else that went
-fn next_device(devices: &mut File, comes: bool, until: Option<Instant>) -> Option<String> {
+fn next_car(devices: &mut File, limit: Instant) -> io::Result<String> {
     loop {
-        while let Some(news) = linux::read(devices).unwrap() {
-            if let Some((came, device)) = changed(&String::from_utf8_lossy(&news)) && came == comes {
-                return Some(device);
+        while let Some(news) = linux::read(devices)? {
+            if let Some(car) = found(&String::from_utf8_lossy(&news)) {
+                return Ok(car);
             }
         }
-        if until.is_some_and(|until| until <= Instant::now()) {
-            return None;
+        if limit <= Instant::now() {
+            return Err(io::Error::other("no car came"));
         }
 
         let mut waits = Waits::default();
         waits.readable(devices);
-        if let Some(until) = until {
-            waits.until(until);
-        }
+        waits.until(limit);
         waits.wait();
     }
 }
@@ -91,13 +90,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_hub_isnt_the_car() {
-        let news = |what, kind, class| format!("{what}@/usb1/1-1\0SUBSYSTEM=usb\0DEVTYPE={kind}\0TYPE={class}\0");
+    fn only_the_accessory_protocol_is_the_car() {
+        let news = |what, class| format!("{what}@/usb1/1-1/1-1:1.0\0DEVTYPE=usb_interface\0INTERFACE={class}\0");
 
-        assert_eq!(changed(&news("add", "usb_device", "0/0/0")), Some((true, "/usb1/1-1".into())));
-        assert_eq!(changed(&news("remove", "usb_device", "0/0/0")), Some((false, "/usb1/1-1".into())));
-        assert_eq!(changed(&news("add", "usb_device", "9/0/2")), None);
-        assert_eq!(changed(&news("add", "usb_interface", "0/0/0")), None);
-        assert_eq!(changed(&news("bind", "usb_device", "0/0/0")), None);
+        assert_eq!(found(&news("add", "255/240/0")), Some("/usb1/1-1".into()));
+        assert_eq!(found(&news("add", "9/0/0")), None);
+        assert_eq!(found(&news("bind", "255/240/0")), None);
     }
 }
