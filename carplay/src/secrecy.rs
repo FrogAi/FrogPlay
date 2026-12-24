@@ -47,6 +47,13 @@ impl Cipher {
         self.key.open_in_place(number, Aad::from(extra), data).ok().map(|data| &*data)
     }
 
+    /// The same for a part that says its own number
+    pub fn open_as<'data>(&mut self, number: u64, extra: &[u8], data: &'data mut [u8]) -> Option<&'data [u8]> {
+        self.number = number;
+
+        self.open(extra, data)
+    }
+
     pub fn seal(&mut self, extra: &[u8], data: &mut Vec<u8>) {
         let number = self.next();
         self.key.seal_in_place_append_tag(number, Aad::from(extra), data).unwrap();

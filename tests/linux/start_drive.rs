@@ -1,5 +1,5 @@
-//! Runs the drive of carplay/src/drive.rs, packed as `drive` with its film in /film, and with the pretend Lexus on the
-//! PC as its car. It's the first program, and ends in USB recovery, with all of it in Linux's kept log.
+//! Runs the drive of carplay/src/drive.rs, packed as `drive` with its film and song in /film, and with the pretend
+//! Lexus on the PC as its car. It's the first program, and ends in USB recovery, with all of it in Linux's kept log.
 
 mod gadget;
 #[allow(dead_code)]
@@ -35,7 +35,7 @@ fn main() {
 
     let _port = usb_line::wait_for_pc(PC, || feed(&mut watchdog));
     let mut drive = Command::new("/drive").args(["--exact", "--ignored", "--nocapture", "drive::a_drive"])
-        .envs([("CABLE", usb_line::PORT), ("DRIVE", "/film"), ("IPHONE", "0")]).spawn().unwrap();
+        .envs([("CABLE", usb_line::PORT), ("DRIVE", "/film"), ("IPHONE", "0"), ("SONG", "0.3 5.3")]).spawn().unwrap();
     let has_ended = gadget::wait_until(LIMIT, || {
         feed(&mut watchdog);
         drive.try_wait().unwrap().is_some()

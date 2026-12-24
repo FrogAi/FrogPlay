@@ -4,7 +4,8 @@
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use crate::linux::{self, Waits};
 
@@ -23,6 +24,10 @@ pub const TO_1970: u64 = 2_208_988_800 << 32;
 const EACH: Duration = Duration::from_secs(1);
 const KEPT: usize = 8;
 
+// Where ours counts from: a minute before it's first asked, since a packet can have come before that (chosen). It goes
+// on whatever anyone sets Linux's time to
+static START: LazyLock<Instant> = LazyLock::new(|| Instant::now() - Duration::from_secs(60));
+
 pub struct Clock {
     iphone: SocketAddr,
     next: Instant,
@@ -38,12 +43,12 @@ impl Clock {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         socket.set_nonblocking(true).unwrap();
         // Linux notes when packets come from the first time on that it's asked
-        linux::came(&socket);
+        linux::age(&socket);
 
         Self { iphone: (iphone, port).into(), next: Instant::now(), socket, answers: VecDeque::new() }
     }
 
-    /// When it was that time in one of the iPhone's pictures, by Linux's clock, once the iPhone has answered
+    /// When it was that time in one of the iPhone's pictures, by our clock, once the iPhone has answered
     pub fn here(&self, time: u64) -> Option<u64> {
         let (_, ahead) = self.answers.iter().min()?;
 
@@ -62,7 +67,7 @@ impl Clock {
 
     pub fn work(&mut self) {
         while let Some((message, from)) = linux::received(&self.socket) {
-            let came = linux::came(&self.socket).map_or_else(now, fixed);
+            let came = came(&self.socket);
             if from.ip() != self.iphone.ip() || message.len() != MESSAGE {
                 continue;
             }
@@ -98,21 +103,34 @@ impl Clock {
 /// Tells those who ask on `socket` what time it is
 pub fn serve(socket: &UdpSocket) {
     while let Some((message, from)) = linux::received(socket) {
-        let came = linux::came(socket).map_or_else(now, fixed);
+        let came = came(socket);
         if message.len() == MESSAGE && message.starts_with(&QUESTION) {
             answer(socket, &message, came, from);
         }
     }
 }
 
-/// By Linux's clock, which the times of packets are by too
+/// When it's that time by our clock
+pub fn moment(time: u64) -> Instant {
+    let parts = u128::from(time) * 1_000_000_000;
+
+    *START + Duration::from_nanos((parts >> 32) as u64)
+}
+
 pub fn now() -> u64 {
-    fixed(SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default())
+    fixed(START.elapsed())
 }
 
 fn answer(socket: &UdpSocket, question: &[u8], came: u64, from: SocketAddr) {
     let answer = [0, time(question, SENT), said(came), said(now())].map(u64::to_be_bytes).concat();
     linux::send(socket, &[&ANSWER, &answer[ANSWER.len()..]].concat(), from);
+}
+
+// When the packet that was just read came
+fn came(socket: &UdpSocket) -> u64 {
+    let age = linux::age(socket).map_or(0, fixed);
+
+    now().wrapping_sub(age)
 }
 
 fn fixed(time: Duration) -> u64 {

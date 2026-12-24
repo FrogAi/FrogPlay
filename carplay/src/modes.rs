@@ -86,6 +86,14 @@ impl Modes {
     }
 }
 
+/// Whether an iPhone has the sound, if that's what its `command` says
+pub fn has_sound(command: &Value) -> Option<bool> {
+    let resources = command.get("params")?.get("resources")?.list();
+    let sound = resources.iter().find(|resource| resource.get("resourceID") == Some(&(SCREEN + 1).into()))?;
+
+    (command.get("type")?.text()? == "modesChanged").then(|| sound.get("entity") == Some(&PHONE.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +106,17 @@ mod tests {
         let state = modes.state();
 
         state.get("resources").unwrap().list().iter().map(|one| one.get("entity").unwrap().number().unwrap()).collect()
+    }
+
+    #[test]
+    fn an_iphone_says_whether_it_has_the_sound() {
+        let said = |modes: &Modes| map([("params", modes.state()), ("type", "modesChanged".into())]);
+        let mut modes = Modes::new(&Value::Nothing);
+        assert_eq!(has_sound(&said(&modes)), Some(false));
+
+        modes.change(&map([("resources", vec![wish(2, GIVE)].into())]));
+        assert_eq!(has_sound(&said(&modes)), Some(true));
+        assert_eq!(has_sound(&map([("type", "disableBluetooth".into())])), None);
     }
 
     #[test]

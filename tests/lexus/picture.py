@@ -105,6 +105,10 @@ def cipher(key, connection):
     return Cipher(algorithms.AES(stream_key), modes.CTR(start)).decryptor()
 
 
+# The first one loads OpenSSL, which takes up to 0.6 s on a busy PC. A car has that ready
+cipher(b"", 0)
+
+
 @contextlib.asynccontextmanager
 async def open_window():
     # Without the shortest look ahead it starts 3 s late. At 60 pictures a second, the car's most, it never falls behind

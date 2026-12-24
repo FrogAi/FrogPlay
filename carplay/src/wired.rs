@@ -10,18 +10,23 @@ use crate::clock;
 use crate::display::Display;
 use crate::line::{self, Line};
 use crate::linux::Waits;
-use crate::modes::{Modes, SCREEN};
+use crate::modes::{self, Modes, SCREEN};
 use crate::names::{IPHONE, IPHONE_MODEL, IPHONE_SYSTEM, IPHONE_VERSION};
 use crate::plist::{self, Value, map};
 use crate::random;
 use crate::requests::{self, PLIST, Request};
 use crate::sign_in::{Asking, SESSION_KEY};
+use crate::speaker::{self, Speaker};
 use crate::wireless;
 
 // How often the car hears from us, as an iPhone does it. Three other cars hung up half a minute after the last request
 const FEEDBACK_PAUSE: Duration = Duration::from_secs(2);
 // How long an answer may take, as in CatPlay
 const LIMIT: Duration = Duration::from_secs(10);
+
+// How long the car's stream for music stays when the iPhone has none and keeps the sound, since the Lexus takes half a
+// second for a new one (chosen)
+const REST: Duration = Duration::from_secs(1);
 
 // What the original software asked the Lexus for, in milliseconds
 const LATENCY: i64 = 25;
@@ -37,6 +42,8 @@ pub enum Said {
     /// A property list
     Command(Vec<u8>),
     Gone,
+    /// Whether it has a stream for music now
+    Music(bool),
     /// Whether it has a stream for its screen now
     Screen(bool),
 }
@@ -44,10 +51,12 @@ pub enum Said {
 // What the car is asked, or given for an answer, when its turn comes
 enum Task {
     Answer(Vec<u8>),
+    CloseMusic,
     CloseScreen,
     Command(Vec<u8>),
     Feedback,
     Info,
+    OpenMusic,
     OpenScreen(i64),
     Proof(Asking),
     Record,
@@ -55,6 +64,8 @@ enum Task {
 }
 
 pub struct Session {
+    // Whether the iPhone has the sound, as it said last
+    has_sound: bool,
     // Whether a command of the car's still has to get its answer. Until then the ones behind it wait
     is_deciding: bool,
     // Whether the car has a stream for the screen, once all tasks are done
@@ -78,6 +89,9 @@ pub struct Session {
     key: [u8; SESSION_KEY],
     line: Line,
     modes: Modes,
+    // Until when the car's stream for music stays without any
+    rest: Option<Instant>,
+    speaker: Option<Speaker>,
     tasks: VecDeque<Task>,
 }
 
@@ -89,6 +103,7 @@ impl Session {
         clock.set_nonblocking(true)?;
 
         let mut session = Self {
+            has_sound: false,
             is_deciding: false,
             is_shown: false,
 
@@ -106,6 +121,8 @@ impl Session {
             key: [0; SESSION_KEY],
             line: line::call(car)?,
             modes: Modes::new(&Value::Nothing),
+            rest: None,
+            speaker: None,
             tasks: VecDeque::new(),
         };
         if with_proof {
@@ -146,6 +163,12 @@ impl Session {
         if let Some(due) = self.feedback {
             waits.until(due);
         }
+        if let Some(due) = self.rest {
+            waits.until(due);
+        }
+        if let Some(speaker) = &self.speaker {
+            speaker.wait(waits);
+        }
     }
 
     /// Does all that can be done without waiting: what `iphone` says goes to the car, and what the car says to it
@@ -167,7 +190,13 @@ impl Session {
             self.tasks.push_back(Task::Feedback);
             self.feedback = Some(now + FEEDBACK_PAUSE);
         }
+        if self.rest.is_some_and(|due| due <= now) {
+            self.close_music();
+        }
 
+        if let Some(speaker) = &mut self.speaker {
+            speaker.work(iphone);
+        }
         self.show(iphone)?;
         self.go_on();
         while self.hear(iphone)? {
@@ -189,13 +218,19 @@ impl Session {
         if answer.path != "200" {
             println!("the car answers {}", answer.path);
             // Without these the session goes on. An iPhone can say things that a car doesn't know
-            if matches!(task, Task::CloseScreen | Task::Command(_) | Task::Feedback) {
+            if matches!(
+                task, Task::CloseMusic | Task::CloseScreen | Task::Command(_) | Task::Feedback | Task::OpenMusic) {
                 return Ok(());
             }
             return Err(io::Error::other("the car refuses CarPlay"));
         }
 
         self.done(task, &answer.body).ok_or_else(|| io::Error::other("the car's answer lacks something"))?
+    }
+
+    fn close_music(&mut self) {
+        self.tasks.push_back(Task::CloseMusic);
+        self.rest = None;
     }
 
     // While no iPhone is there to say it
@@ -209,6 +244,7 @@ impl Session {
     // Goes on from what the car's answer to a task has. Nothing is for one that isn't whole
     fn done(&mut self, task: Task, answer: &[u8]) -> Option<io::Result<()>> {
         let port = |said: &Value, name| u16::try_from(said.get(name)?.number()?).ok();
+        let stream = || port(plist::read(answer)?.get("streams")?.list().first()?, "dataPort");
         let mut there = self.car;
 
         match task {
@@ -223,8 +259,15 @@ impl Session {
                 }
                 self.description = Some(said);
             }
+            Task::OpenMusic => {
+                there.set_port(stream()?);
+                match Speaker::new(there) {
+                    Ok(speaker) => self.speaker = Some(speaker),
+                    Err(error) => return Some(Err(error)),
+                }
+            }
             Task::OpenScreen(number) => {
-                there.set_port(port(plist::read(answer)?.get("streams")?.list().first()?, "dataPort")?);
+                there.set_port(stream()?);
                 let wants_state = self.description.as_ref()?.get("keepAliveSendStatsAsBody") == Some(&true.into());
                 match Display::new(there, self.key, number, wants_state) {
                     Ok(display) => self.display = Some(display),
@@ -247,7 +290,7 @@ impl Session {
                 }
                 self.tasks.push_back(Task::Info);
             }
-            Task::Answer(_) | Task::CloseScreen | Task::Command(_) | Task::Feedback => {}
+            Task::Answer(_) | Task::CloseMusic | Task::CloseScreen | Task::Command(_) | Task::Feedback => {}
         }
 
         Some(Ok(()))
@@ -264,6 +307,13 @@ impl Session {
                     }
                     continue;
                 }
+                Task::CloseMusic => {
+                    // The car may never have opened it
+                    if self.speaker.take().is_none() {
+                        continue;
+                    }
+                    ("TEARDOWN /", PLIST, plist::write(&streams(map([("type", speaker::KIND.into())]))))
+                }
                 // Only behind a whole picture
                 Task::CloseScreen if self.display.as_ref().is_some_and(|display| !display.is_free()) => {
                     self.tasks.push_front(task);
@@ -276,6 +326,7 @@ impl Session {
                 Task::Command(command) => ("POST /command", PLIST, command.clone()),
                 Task::Feedback => ("POST /feedback", PLIST, vec![]),
                 Task::Info => ("GET /info", PLIST, plist::write(&map([]))),
+                Task::OpenMusic => ("SETUP /", PLIST, plist::write(&streams(speaker::wanted()))),
                 Task::OpenScreen(number) => {
                     let stream = self.stream(vec![
                         ("latencyMs", LATENCY.into()), ("streamConnectionID", (*number).into())]);
@@ -331,6 +382,17 @@ impl Session {
         iphone.tell(&asked.body, false);
 
         Ok(true)
+    }
+
+    // Whether the car has a stream for music, once all tasks are done
+    fn is_heard(&self) -> bool {
+        let asked = self.asked.iter().map(|(task, _)| task);
+
+        asked.chain(&self.tasks).rev().find_map(|task| match task {
+            Task::CloseMusic => Some(false),
+            Task::OpenMusic => Some(true),
+            _ => None,
+        }).unwrap_or(self.speaker.is_some())
     }
 
     // An answer only waits until the commands in front of it are on their way, since the car may leave us without one
@@ -406,21 +468,43 @@ impl Session {
             stream.extend(more.into_iter().map(|(name, value)| (name.into(), value)));
         }
 
-        map([("streams", vec![stream].into())])
+        streams(stream)
     }
 
     fn take(&mut self, said: Said) {
         match said {
             Said::Answer(body) => self.tasks.push_back(Task::Answer(body)),
-            Said::Command(body) => self.tasks.push_back(Task::Command(body)),
+            Said::Command(body) => {
+                if let Some(has_sound) = plist::read(&body).and_then(|command| modes::has_sound(&command)) {
+                    self.has_sound = has_sound;
+                    if !has_sound && self.rest.is_some() {
+                        self.close_music();
+                    }
+                }
+                self.tasks.push_back(Task::Command(body));
+            }
             Said::Gone => {
                 self.held = None;
+                self.close_music();
                 self.turn_screen(false);
                 self.modes.reset();
                 if self.is_deciding && !self.tasks.iter().any(|task| matches!(task, Task::Answer(_))) {
                     self.decide();
                 } else {
                     self.tell_modes();
+                }
+            }
+            Said::Music(true) => {
+                if !self.is_heard() {
+                    self.tasks.push_back(Task::OpenMusic);
+                }
+                self.rest = None;
+            }
+            Said::Music(false) => {
+                if self.has_sound {
+                    self.rest = Some(Instant::now() + REST);
+                } else {
+                    self.close_music();
                 }
             }
             Said::Screen(is_on) => {
@@ -447,4 +531,8 @@ impl Session {
         }
         self.is_shown = is_on;
     }
+}
+
+fn streams(stream: Value) -> Value {
+    map([("streams", vec![stream].into())])
 }

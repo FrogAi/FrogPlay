@@ -14,6 +14,7 @@ use crate::plist::{self, Value, map};
 use crate::requests;
 use crate::screen::{self, Screen};
 use crate::secrecy::{KEY, Pieces};
+use crate::sound::{self, Sound};
 use crate::wired::Said;
 
 /// The kinds of streams with sound: the main one, music, and one that plays over them
@@ -41,6 +42,7 @@ pub struct Streams {
     accessory: Option<Accessory>,
     clock: Clock,
     events: Door,
+    music: Option<Sound>,
     screen: Option<Screen>,
     secret: [u8; KEY],
     // For each of ours that has no answer yet, whether the car waits for that
@@ -66,6 +68,7 @@ impl Streams {
             accessory: None,
             clock: Clock::new(iphone, asked.get("timingPort")?.number()?.try_into().ok()?),
             events: Door::new(Pieces::events(&secret)),
+            music: None,
             screen: None,
             secret,
             waited: VecDeque::new(),
@@ -95,8 +98,20 @@ impl Streams {
         map([("streams", added.into())])
     }
 
-    /// The next packet of the screen's stream, with a picture's time by Linux's clock. While one waits here, the iPhone
-    /// has to
+    /// What was to be heard next isn't any more
+    pub fn flush(&mut self) {
+        if let Some(music) = &mut self.music {
+            music.flush();
+        }
+    }
+
+    /// The next `count` samples of each channel, once some music plays
+    pub fn music(&mut self, count: usize) -> Option<Vec<i16>> {
+        self.music.as_mut()?.take(count)
+    }
+
+    /// The next packet of the screen's stream, with a picture's time by our clock. While one waits here, the iPhone has
+    /// to
     pub fn picture(&mut self) -> Option<Vec<u8>> {
         let mut packet = self.screen.as_mut()?.take()?;
 
@@ -125,6 +140,10 @@ impl Streams {
             println!("the iPhone closes stream {kind}");
             match kind {
                 DATA => self.accessory = None,
+                MUSIC => {
+                    self.music = None;
+                    said.push(Said::Music(false));
+                }
                 SCREEN => {
                     self.screen = None;
                     said.push(Said::Screen(false));
@@ -161,6 +180,9 @@ impl Streams {
         if let Some(accessory) = &self.accessory {
             accessory.wait(waits);
         }
+        if let Some(music) = &self.music {
+            music.wait(waits);
+        }
         if let Some(screen) = &self.screen {
             screen.wait(waits);
         }
@@ -184,6 +206,9 @@ impl Streams {
             }
         }
 
+        if let Some(music) = &mut self.music {
+            music.work();
+        }
         if let Some(screen) = &mut self.screen && let Err(error) = screen.work(self.iphone) {
             println!("the screen's stream ended: {error}");
             self.screen = None;
@@ -220,10 +245,19 @@ impl Streams {
                 // The number is ours to choose
                 map([("dataPort", data), ("streamID", 1.into()), ("type", kind.into())])
             }
-            MAIN | MUSIC | OVER => {
+            MAIN | OVER => {
                 let sockets = [socket(), socket()];
                 let [data, control] = sockets.each_ref().map(port_of);
                 self.sounds.push((kind, sockets));
+
+                map([("controlPort", control), ("dataPort", data), ("streamConnectionID", name), ("type", kind.into())])
+            }
+            MUSIC => {
+                let again = asked.get("controlPort")?.number()?.try_into().ok()?;
+                let music = Sound::new(&self.secret, name.number()?, self.iphone, again, sound::HOLD);
+                let [data, control] = music.ports().map(port);
+                self.music = Some(music);
+                said.push(Said::Music(true));
 
                 map([("controlPort", control), ("dataPort", data), ("streamConnectionID", name), ("type", kind.into())])
             }

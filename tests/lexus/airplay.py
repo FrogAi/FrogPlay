@@ -253,6 +253,9 @@ class Session:
 
         return end.getsockname()[1]
 
+    def opens_sound(self, body):
+        return any(stream["type"] != PICTURE for stream in body.get("streams", []))
+
     # Types 100 and 101 come without protection, whatever SETUP says: a guess that rests on catplay alone
     async def play(self, end, kind, buffer, rate, channels):
         path = self.car.kept.name("sound", "wav")
@@ -284,6 +287,12 @@ class Session:
                         self.car.kept.note("car", "refused")
                         web.write(writer, "RTSP/1.0 403 Forbidden", {"CSeq": headers["cseq"]})
                         break
+                    # What a car says then is chosen, from RTSP's own list
+                    if self.car.refuses_sound and method == "SETUP" and self.opens_sound(body):
+                        self.car.refuses_sound = False
+                        self.car.kept.note("car", "refused")
+                        web.write(writer, "RTSP/1.0 453 Not Enough Bandwidth", {"CSeq": headers["cseq"]})
+                        continue
 
                     answer = await self.answer(method, path, body)
                     self.car.kept.note("car", f"answer to {method} {path}", body=answer)

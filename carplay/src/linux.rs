@@ -1,4 +1,4 @@
-//! What Rust's library doesn't have of Linux: waiting for several files at once, when a packet came, calls that nobody
+//! What Rust's library doesn't have of Linux: waiting for several files at once, how old a packet is, calls that nobody
 //! waits for, and the sockets of Bluetooth and for news about devices and networks. The numbers are from Linux's
 //! include/net/bluetooth and include/uapi.
 
@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const READABLE: c_short = 1;
 const WRITABLE: c_short = 4;
@@ -114,6 +114,17 @@ pub fn accepted(socket: &File) -> Option<(File, [u8; ADDRESS])> {
     (raw >= 0).then(|| (unsafe { File::from_raw_fd(raw) }, address))
 }
 
+/// How long ago the last packet that `received` gave came to Linux. It only takes note from the first time on that it's
+/// asked
+pub fn age(socket: &UdpSocket) -> Option<Duration> {
+    let mut time = [0u64; 2];
+    // Linux fills both numbers in
+    let result = unsafe { ioctl(socket.as_raw_fd(), ARRIVAL, &mut time) };
+    let came = SystemTime::UNIX_EPOCH + Duration::new(time[0], time[1] as u32);
+
+    (result == 0).then(|| came.elapsed().unwrap_or_default())
+}
+
 pub fn call(kind: Kind, address: &[u8]) -> io::Result<File> {
     let file = open(kind);
     // Linux only reads the address
@@ -139,16 +150,6 @@ pub fn called(file: &File) -> Option<io::Result<()>> {
         0 => Ok(()),
         code => Err(io::Error::from_raw_os_error(code)),
     })
-}
-
-/// When the last packet that `received` gave came to Linux, by its clock. It only takes note from the first time on
-/// that it's asked
-pub fn came(socket: &UdpSocket) -> Option<Duration> {
-    let mut time = [0u64; 2];
-    // Linux fills both numbers in
-    let result = unsafe { ioctl(socket.as_raw_fd(), ARRIVAL, &mut time) };
-
-    (result == 0).then(|| Duration::new(time[0], time[1] as u32))
 }
 
 fn check(result: c_int) -> c_int {
@@ -271,8 +272,9 @@ pub fn read(file: &mut File) -> io::Result<Option<Vec<u8>>> {
 
 /// The next packet that came, if there is one, with who sent it
 pub fn received(socket: &UdpSocket) -> Option<(Vec<u8>, SocketAddr)> {
-    // The longest one there is on a network
-    let mut data = vec![0; 1500];
+    // More than the longest one of any kind here, which is music: 1,536 bytes at most (ISO 14496-3), and what's around
+    // it
+    let mut data = vec![0; 2048];
     match socket.recv_from(&mut data) {
         Ok((size, from)) => {
             data.truncate(size);

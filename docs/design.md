@@ -20,9 +20,9 @@ How the software on the dongle is put together. It isn't built yet: this is what
 
 ## Inside `carplay`
 
-**One main loop** waits for whatever comes next: the car, the iPhone, Bluetooth, a timer, or the sound thread. It never sleeps for a fixed time and never asks over and over. It feeds the watchdog each time a timer of 5 seconds goes off (chosen).
+**One main loop** waits for whatever comes next: the car, the iPhone, Bluetooth, or a timer. It never sleeps for a fixed time and never asks over and over. It feeds the watchdog each time a timer of 5 seconds goes off (chosen).
 
-**One sound thread** with real-time priority owns the sound's connections, both ways. It unpacks one packet when that one is due, never a whole burst. The main loop only starts and stops it. It stays only if music has gaps without it.
+**The sound is in that loop too.** It's unpacked packet by packet when the car is due to get it, never a whole burst. A thread of its own with real-time priority comes only if music has gaps without one.
 
 **Files**, each with one job:
 
@@ -66,7 +66,8 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `services.rs` | Tells an iPhone what the dongle offers over Bluetooth, and finds the same on the iPhone |
 | `set_up.rs` | What every first program needs from Linux |
 | `sign_in.rs` | Signs the iPhone in on its CarPlay connection: the pairing, the short check, and the chip's proof. Asks the car for its chip's proof |
-| `sound.rs` | The sound thread |
+| `sound.rs` | The iPhone's music: holds it packed, asks for what's missing, and unpacks it when its turn comes |
+| `speaker.rs` | The car's loudspeakers, packet by packet by our own clock |
 | `states.rs` | The three lines that `init` waits for |
 | `storage.rs` | The settings and the pairing, which outlive a loss of power |
 | `streams.rs` | What a session has beside the connection where the iPhone asks: one where we do, the clock, the streams |
@@ -135,7 +136,7 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 **The car's first picture is always a whole one,** whichever half is ready first. The iPhone starts each stream of pictures with one, and all of them wait in the iPhone's own connection until the car's screen is open. So nothing is kept here, and the iPhone isn't asked for one.
 
-**Sound to the car** arrives packed and leaves unpacked, at a rate that the car lists. It waits packed. The buffer holds what the iPhone sends at once, about 0.4 s in two other projects, and gets its real size from measurement. What's sent and what's played are never more than one buffer apart. A pause or a skip throws away what's held, at once.
+**Sound to the car** arrives packed and leaves unpacked, at a rate that the car lists. It waits packed, and begins 0.3 s after its first packet, since the iPhone sends in bursts (chosen, until the dongle has measured them). From then on the car gets each packet by our clock, which is the one it asks for, 73 ms before it's due (chosen), so a short halt here isn't heard. A song stays as far behind as it began, which is more when the car was slow to open its stream or the Wi-Fi was silent for a moment. The next pause or skip makes up for it: it throws away what's held, at once. The car's stream stays open for a second without music, silent, since the Lexus takes half a second to open a new one, and a skip would have to wait for that.
 
 **The microphone** goes the other way: unpacked from the car, packed as Opus for the iPhone, at the car's own rates.
 
@@ -247,7 +248,7 @@ A piece that goes over its limit fails the tests, so nobody finds out in the car
 | Linux with `init`, on its own 2,176 | 2,176 | 2,099, measured |
 | Drivers, firmware, country rules, `hostapd` | 1,900 | 1,716, measured, packed |
 | `wpa_supplicant` | 500 | estimated from `hostapd` |
-| `carplay` | 1,400 | 825, measured, packed with Zstandard as the flash has it: both halves without sound, with encryption and Rust's own part. Opus and music add about 250, measured with XZ and 12% more for Zstandard. Not in it: the secure download and the settings page |
+| `carplay` | 1,400 | 908, measured, packed with Zstandard as the flash has it: both halves with music, encryption and Rust's own part. Opus adds about 200, measured with XZ and 12% more for Zstandard. Not in it: the secure download and the settings page |
 | Font and pictures of the settings page | 300 | estimated |
 | **All but Linux, on 4,352** | **4,100** | 2,316, measured, packed into one file without what's still to come |
 
@@ -289,8 +290,8 @@ What Wi-Fi, USB, encryption and sound really take together has to stay under hal
 | The settings page's share | 0.1 s | not built |
 | The updater's share | 0.1 s | not built |
 | A picture, from its last byte in to its last byte out | 17 ms | one picture at 60 a second |
-| Any picture late, or Wi-Fi silent | 0.5 s | 0.3 s of silence at most in a minute, measured |
-| A pause or a skip on the iPhone, until it's heard | 0.5 s | |
+| Any picture late, or Wi-Fi silent | 0.5 s | 0.36 s of silence at most in an hour at 25 Mbit/s, measured |
+| A pause or a skip on the iPhone, until it's heard | 0.5 s | 0.14 and 0.44, counted |
 | From a crash of `carplay` back to a picture | 10 s (chosen) | not built. The car's half alone took Ottocast's 4.7 |
 
 Each share is the upper end of the measured difference's 90% range, over ten starts with the feature and ten without.

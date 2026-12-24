@@ -1,6 +1,6 @@
 # Borrowed parts
 
-Everything in our builds that we didn't write, at the newest stable version on the day it was added, or, for what Rust brings with it, the version in the newest stable Rust. Each license lets us share it, as long as its text and copyright lines come with what we share. Linux asks for more: a build we share also needs its complete source, which is the Linux below with our changes, options and build script.
+Everything in our builds that we didn't write, at the newest stable version on the day it was added, or, for what Rust brings with it, the version in the newest stable Rust. Each license lets us share it, as long as its text and copyright lines come with what we share. The MPL-2.0 also has us say where its parts' source is: crates.io has it, unchanged. Linux asks for more: a build we share also needs its complete source, which is the Linux below with our changes, options and build script.
 
 ## Built in
 
@@ -19,7 +19,10 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | Zig's compiler-rt | 0.17.1 | MIT | hostapd | The same arithmetic, for what Zig builds |
 | aws-lc-rs, aws-lc-sys | 1.20.0, 0.48.0 | ISC AND (Apache-2.0 OR ISC), and for the second also Apache-2.0, MIT and BSD-3-Clause parts, all in its `LICENSE` | `carplay` | All encryption, hashes, signatures and random numbers of the CarPlay connections, by Amazon's AWS-LC, which has fast code for this processor |
 | crypto-bigint | 0.7.12 | Apache-2.0 OR MIT | `carplay` | The large numbers of the pairing's password step |
-| cmov, cpubits, ctutils, num-traits, zeroize | 0.5.4, 0.1.1, 0.4.9, 0.2.19, 1.9.2 | Apache-2.0 OR MIT | `carplay` | Used by crypto-bigint, and zeroize by aws-lc-rs |
+| cmov, cpubits, ctutils, num-traits, zeroize | 0.5.4, 0.1.1, 0.4.9, 0.2.19, 1.9.2 | Apache-2.0 OR MIT | `carplay` | Used by crypto-bigint, num-traits also by num-complex, and zeroize by aws-lc-rs |
+| symphonia-codec-aac, symphonia-core | 0.6.1 | MPL-2.0 | `carplay` | Unpack the iPhone's music, which is AAC. Half a megabyte of memory, where the library that Android has takes 11 |
+| symphonia-common, symphonia-metadata | 0.6.1 | MPL-2.0 | `carplay` | Used by those two |
+| bitflags, bytemuck, lazy_static, log, num-complex, regex-lite, smallvec | 2.13.2, 1.25.2, 1.5.1, 0.4.35, 0.4.6, 0.1.9, 1.16.7 | MIT OR Apache-2.0, bytemuck also Zlib | `carplay` | Used by symphonia's parts |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | The launcher, `key` and `sign` | Ed25519 signatures. Writing our own would be a security risk |
 | curve25519-dalek | 5.1.0 | BSD-3-Clause | The same | Used by ed25519-dalek |
 | subtle | 2.6.1 | BSD-3-Clause | The same | Used by curve25519-dalek, for comparisons that take the same time whatever the values |

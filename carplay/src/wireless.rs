@@ -93,6 +93,11 @@ impl Session {
         mem::take(&mut self.messages)
     }
 
+    /// The next `count` samples of each channel, once some music plays
+    pub fn music(&mut self, count: usize) -> Option<Vec<i16>> {
+        self.streams.as_mut()?.music(count)
+    }
+
     /// Whether the iPhone wants Bluetooth
     pub fn needs_bluetooth(&self) -> bool {
         !self.without_bluetooth
@@ -203,6 +208,7 @@ impl Session {
             (_, "/command") => self.hear(&asked.body)?,
             // It asks this every two seconds, and only wants an answer
             (_, "/feedback") => {}
+            ("FLUSH", _) => self.streams.as_mut()?.flush(),
             // One that came without having been told to has to go and wait for that
             (_, "/info") => body = describe()?,
             ("SETUP", _) => {

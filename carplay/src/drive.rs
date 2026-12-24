@@ -1,7 +1,10 @@
 //! A drive with the pretend Lexus of tests/lexus, which tests/carplay/test_drive.py starts, and dongle_drive.py on the
 //! dongle: all of the program between the cable and the hotspot, with an iPhone that shows a film for as long as it has
-//! the screen.
+//! the screen, and plays a song.
 
+mod song;
+
+use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::net::{Ipv4Addr, TcpStream, UdpSocket};
 use std::os::fd::OwnedFd;
@@ -22,8 +25,10 @@ use crate::requests::{self, PLIST, Request};
 use crate::screen::{HEADER, PICTURE, SETTINGS};
 use crate::secrecy::{self, Cipher, KEY, Pieces};
 use crate::sign_in::tests::check;
+use crate::streams::MUSIC;
 use crate::turn::Turn;
 use crate::wireless::tests::{key, session};
+use song::Song;
 
 const DEVICE: &str = "02:00:00:00:00:03";
 const ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -32,11 +37,23 @@ const ID: &str = "00000000-0000-4000-8000-000000000001";
 const AHEAD: u64 = 1000 << 32;
 const FEEDBACK_PAUSE: Duration = Duration::from_secs(2);
 const PICTURES: i64 = 110;
+const SOUND: i64 = SCREEN + 1;
 const PICTURE_PAUSE: Duration = Duration::from_nanos(1_000_000_000 / 60);
+// Who gets the screen or the sound, in the words of a car that takes it or gives it back
+const CAR: i64 = 1;
+const IPHONE: i64 = 2;
 // How often it looks for something to do
 const PAUSE: Duration = Duration::from_millis(1);
 
 type Packets = Vec<(u8, Vec<u8>)>;
+
+// What it has to show and to play, and from when to when it plays
+#[derive(Clone)]
+struct Media {
+    film: Packets,
+    song: Vec<Vec<u8>>,
+    times: VecDeque<[Duration; 2]>,
+}
 
 struct Iphone {
     asked: u32,
@@ -46,9 +63,11 @@ struct Iphone {
     feedback: Instant,
     film: Option<Film>,
     line: Line,
+    media: Media,
     modes: Modes,
-    packets: Packets,
     secret: [u8; KEY],
+    song: Option<Song>,
+    start: Instant,
 }
 
 struct Film {
@@ -61,7 +80,7 @@ struct Film {
 
 impl Iphone {
     // Up to where the session is open and the car knows who has what
-    fn come(port: u16, packets: Packets) -> Self {
+    fn come(port: u16, media: Media) -> Self {
         let mut line = call(port, None);
         let (secret, _) = check(&key(), |message| {
             line.send(&requests::ask("POST", "/pair-verify", 0, message));
@@ -79,8 +98,9 @@ impl Iphone {
         let modes = Modes::new(&ask(&mut line, 2, "GET /info", &Value::Nothing));
         ask(&mut line, 3, "RECORD /1", &Value::Nothing);
 
-        let mut iphone =
-            Self { asked: 4, clock, events, feedback: Instant::now(), film: None, line, modes, packets, secret };
+        let start = Instant::now();
+        let mut iphone = Self {
+            asked: 4, clock, events, feedback: start, film: None, line, media, modes, secret, song: None, start };
         if iphone.modes.claims.iter().any(|claim| claim.get("resourceID") == Some(&SCREEN.into())) {
             iphone.tell_modes();
         } else {
@@ -114,28 +134,69 @@ impl Iphone {
         // The film goes on while the car waits for that
         if self.film.is_some() && !self.has_screen() {
             self.film = None;
-            self.ask("TEARDOWN /1", &map([("streams", vec![map([("type", PICTURES.into())])].into())]));
+            self.end(PICTURES);
         }
+    }
+
+    fn end(&mut self, kind: i64) {
+        self.ask("TEARDOWN /1", &map([("streams", vec![map([("type", kind.into())])].into())]));
+    }
+
+    fn give(&mut self, resource: i64, owner: i64) {
+        // As if the car had taken it, or given it back
+        let gift = map([("resourceID", resource.into()), ("transferType", owner.into())]);
+        self.modes.change(&map([("resources", vec![gift].into())]));
+        self.tell_modes();
     }
 
     fn has_screen(&self) -> bool {
         self.modes.state().get("resources").unwrap().list()[0].get("entity") == Some(&1.into())
     }
 
-    fn take_screen(&mut self) {
-        // As if the car gave it back
-        let gift = map([("resourceID", SCREEN.into()), ("transferType", 2.into())]);
-        self.modes.change(&map([("resources", vec![gift].into())]));
-        self.tell_modes();
+    // Whatever the song has to do now. Without a pause the next one is right behind the last
+    fn play(&mut self) {
+        let now = self.start.elapsed();
+        if self.song.is_some() && self.media.times[0][1] <= now {
+            let sent = self.song.take().unwrap().sent.len();
+            self.media.song.drain(..sent);
+            self.media.times.pop_front();
+            let next = self.media.times.front().map(|[begin, _]| *begin);
+            if next.is_none_or(|begin| now < begin) {
+                self.ask("FLUSH /1", &Value::Nothing);
+            }
+            // At the end it keeps the sound
+            if next.is_some_and(|begin| now < begin) {
+                self.give(SOUND, CAR);
+            }
+            self.end(MUSIC);
+        }
 
-        let stream = map([("streamConnectionID", (-5).into()), ("type", PICTURES.into())]);
+        if self.song.is_none() && self.media.times.front().is_some_and(|[begin, _]| *begin <= now) {
+            self.give(SOUND, IPHONE);
+            let (secret, number) = (self.secret, i64::from(self.asked));
+            self.song = Some(Song::new(&secret, number, |stream| self.set_up(stream)));
+        }
+        if let Some(song) = &mut self.song {
+            song.work(&self.media.song);
+        }
+    }
+
+    // Gives the port for it
+    fn set_up(&mut self, stream: Value) -> u16 {
         let opened = self.ask("SETUP /1", &map([("streams", vec![stream].into())]));
+
+        port_in(&opened.get("streams").unwrap().list()[0], "dataPort")
+    }
+
+    fn take_screen(&mut self) {
+        self.give(SCREEN, IPHONE);
+        let port = self.set_up(map([("streamConnectionID", (-5).into()), ("type", PICTURES.into())]));
         self.film = Some(Film {
             next: 0,
 
             cipher: Cipher::new(secrecy::stream_key(&self.secret, -5), [0; 8]),
             due: Instant::now(),
-            line: call(port_in(&opened.get("streams").unwrap().list()[0], "dataPort"), None),
+            line: call(port, None),
         });
     }
 
@@ -170,8 +231,9 @@ impl Iphone {
         }
 
         if let Some(film) = &mut self.film {
-            film.show(&self.packets);
+            film.show(&self.media.film);
         }
+        self.play();
 
         true
     }
@@ -253,15 +315,24 @@ fn port_in(said: &Value, name: &str) -> u16 {
     said.get(name).unwrap().number().unwrap() as u16
 }
 
-// DRIVE is the folder with the film. The car finds the cable there too, unless CABLE names a file for that. IPHONE says
-// how many seconds after the car has told about itself the iPhone comes, leaves, comes back, and so on
+fn times(name: &str) -> Vec<Duration> {
+    env::var(name).unwrap_or_default().split_whitespace()
+        .map(|seconds| Duration::from_secs_f64(seconds.parse().unwrap())).collect()
+}
+
+// DRIVE is the folder with the film and the song. The car finds the cable there too, unless CABLE names a file for
+// that. IPHONE says how many seconds after the car has told about itself the iPhone comes, leaves, comes back, and so
+// on, and SONG how many after that it plays, stops, plays on, and so on
 #[test]
 #[ignore = "tests/carplay/test_drive.py runs it"]
 fn a_drive() {
     let folder = PathBuf::from(env::var("DRIVE").unwrap());
-    let packets = packets(&fs::read(folder.join("film.h264")).unwrap());
-    let times: Vec<_> = env::var("IPHONE").unwrap().split_whitespace()
-        .map(|seconds| Duration::from_secs_f64(seconds.parse().unwrap())).collect();
+    let media = Media {
+        film: packets(&fs::read(folder.join("film.h264")).unwrap()),
+        song: song::packets(&fs::read(folder.join("song.aac")).unwrap_or_default()),
+        times: times("SONG").chunks(2).map(|part| [part[0], part[1]]).collect(),
+    };
+    let times = times("IPHONE");
 
     let mut session = session();
     let port = session.calls.local_addr().unwrap().port();
@@ -288,12 +359,12 @@ fn a_drive() {
         }
 
         if visits.is_none() && turn.car().is_some() {
-            let (packets, start, times) = (packets.clone(), Instant::now(), times.clone());
+            let (media, start, times) = (media.clone(), Instant::now(), times.clone());
             visits = Some(thread::spawn(move || {
                 for visit in times.chunks(2) {
                     thread::sleep((start + visit[0]).saturating_duration_since(Instant::now()));
                     println!("the iPhone comes");
-                    let mut iphone = Iphone::come(port, packets.clone());
+                    let mut iphone = Iphone::come(port, media.clone());
                     let end = visit.get(1).map(|time| start + *time);
                     while iphone.work() {
                         if end.is_some_and(|end| end <= Instant::now()) {
