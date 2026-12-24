@@ -16,8 +16,8 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(12);
 /// After a connection that ended or a call that went wrong, before the next call (chosen)
 const REST: Duration = Duration::from_secs(6);
-/// After a call that the iPhone didn't hear. Untouched it heard half of them, and locked too only one in twenty, so
-/// there's hardly a rest between them (measured at the desk, with this one)
+/// After a call that the iPhone didn't hear. Untouched it hears nearly all for minutes and then hardly any, so there's
+/// hardly a rest between them (measured at the desk, with this one)
 const SHORT_REST: Duration = Duration::from_millis(500);
 
 const ANYONE: [u8; ADDRESS] = [0; ADDRESS];
