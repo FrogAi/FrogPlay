@@ -5,7 +5,7 @@ use std::io;
 use std::net::IpAddr;
 use std::time::Instant;
 
-use crate::iap2::{Link, Message};
+use crate::iap2::{Link, Message, SIGNED_IN};
 use crate::line::Door;
 use crate::linux::Waits;
 use crate::secrecy::Pieces;
@@ -21,6 +21,9 @@ const PROTOCOL_AT: usize = 16;
 const LONGEST: usize = 128 << 10;
 
 pub struct Accessory {
+    /// Whether the iPhone takes more than what signs us in
+    pub is_signed_in: bool,
+
     door: Door,
     // From when the iPhone is there, since it would miss what's said before
     link: Option<Link>,
@@ -28,7 +31,7 @@ pub struct Accessory {
 
 impl Accessory {
     pub fn new(pieces: Pieces) -> Self {
-        Self { door: Door::new(pieces), link: None }
+        Self { is_signed_in: false, door: Door::new(pieces), link: None }
     }
 
     /// The packets that have to go out, each as a command
@@ -68,6 +71,7 @@ impl Accessory {
             messages.extend(link.receive(now, &packet).map_err(io::Error::other)?);
         }
         link.repeat(now);
+        self.is_signed_in |= messages.iter().any(|message| message.id == SIGNED_IN);
 
         Ok(messages)
     }

@@ -1,12 +1,12 @@
 //! Our software on the dongle. It's an iPhone at the car's cable and opens a CarPlay session with the car there. It
 //! opens the hotspot, pairs with the real iPhone, calls it, signs in with it over Bluetooth, and has it come to our
-//! CarPlay on the hotspot. What the iPhone shows there and says goes on to the car, and what the car says to the
-//! iPhone. So far it has no microphone. Its first argument is the name of the flash's part with the settings, which
-//! has the `country` from the install. The other names are what the iPhone gave when it paired, `iphone` over Bluetooth
-//! and `carplay` for CarPlay, and what the dongle makes up at its first start: `id` and `key`, which our CarPlay pairs
-//! with, the hotspot's `password`, and `serial`, the number that the car knows our iPhone by. Without `iphone` one may
-//! pair. The second argument, where there is one, names a file with the accessory protocol of a program that stands in
-//! for the car, in place of the cable.
+//! CarPlay on the hotspot. What the iPhone shows and plays there goes on to the car, and what the car's microphone
+//! hears and its buttons do goes to the iPhone. Its first argument is the name of the flash's part with the settings,
+//! which has the `country` from the install. The other names are what the iPhone gave when it paired, `iphone` over
+//! Bluetooth and `carplay` for CarPlay, and what the dongle makes up at its first start: `id` and `key`, which our
+//! CarPlay pairs with, the hotspot's `password`, and `serial`, the number that the car knows our iPhone by. Without
+//! `iphone` one may pair. The second argument, where there is one, names a file with the accessory protocol of a
+//! program that stands in for the car, in place of the cable.
 
 mod accessory;
 mod addresses;
@@ -152,7 +152,10 @@ fn main() {
             if inside {
                 println!("inside CarPlay the iPhone sends message {:#06x}", message.id);
             }
-            match phone::answer(&message, bluetooth.address(), &certificate, |challenge| chip.sign(challenge)) {
+            // An iPhone that's told of the car's place over Bluetooth may refuse to hear of it from inside (DiPlay)
+            let offer = turn.as_ref().filter(|_| inside).map(Turn::offer).unwrap_or_default();
+            let sign = |challenge: &[u8]| chip.sign(challenge);
+            match phone::answer(&message, bluetooth.address(), &offer, &certificate, sign) {
                 Next::Nothing => {}
                 Next::Send(answer) if inside => {
                     println!("inside CarPlay the iPhone gets an answer");

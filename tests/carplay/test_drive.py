@@ -5,6 +5,7 @@ import array
 import io
 import json
 import os
+import plistlib
 import re
 import subprocess
 import sys
@@ -16,7 +17,7 @@ import wave
 from pathlib import Path
 
 from tests.carplay import carplay, iphone_picture
-from tests.lexus import modes, phone
+from tests.lexus import accessory, iap2, modes, phone
 from tests.lexus import sound as microphone
 
 INFO = Path(phone.__file__).with_name("info.plist")
@@ -101,6 +102,15 @@ class DriveTest(unittest.TestCase):
         return [line["time"] for line in self.lines
                 if line["what"] == "POST /command" and line["body"]["type"] == "modesChanged"
                 and line["body"]["params"]["resources"][1]["entity"] == owner]
+
+    def iphone(self, visit=0):
+        # What the iPhone heard: the car's description, its commands, and its messages by their numbers
+        heard = plistlib.loads((self.folder / f"iphone-{visit}").read_bytes())
+        messages = {
+            int.from_bytes(message[:2], "big"): dict(iap2.split_parts(message[2:])) for message in heard["messages"]
+        }
+
+        return heard["info"], heard["commands"], messages
 
     def opens_sound(self):
         # Each time that the car had opened its main one
@@ -250,6 +260,13 @@ class DriveTest(unittest.TestCase):
 
         self.check_films((10, 40), (60, 60))
 
+    def test_the_car_takes_its_screen_back_ten_times(self):
+        turns = "".join(f"{1.4 + turn} picture\n{1.8 + turn} take screen\n" for turn in range(10))
+
+        self.drive("0", f"{turns}11.4 picture\n13 leave\n")
+
+        self.check_films(*[(10, 40)] * 10, (60, 60))
+
     def test_the_car_wants_its_chips_proof(self):
         log = self.drive("0", "1.4 picture\n3 leave\n", "--wants-proof")
 
@@ -274,6 +291,38 @@ class DriveTest(unittest.TestCase):
             said = next(line["body"] for line in self.lines[end:] if line["what"] == "POST /command")
             self.assertEqual(said["type"], "modesChanged")
             self.assertEqual(said["params"]["resources"][resource]["entity"], modes.CAR)
+        # And the second time the iPhone hears again what the car wants to know
+        for visit in range(2):
+            self.assertLessEqual({0x4154, 0x5000}, self.iphone(visit)[2].keys())
+
+    def test_what_else_the_car_says(self):
+        # All of its buttons and the touchpad, Siri, and that it's night
+        self.drive("0", (
+            "1.4 picture\n1.5 touch 10 200\n1.6 touch 250 20\n1.7 lift\n1.8 press\n2 back\n2.2 play\n2.4 pause\n"
+            "2.6 next\n2.8 previous\n3 siri\n3.2 night\n3.3 limit\n3.5 leave\n"))
+        info, commands, messages = self.iphone()
+        said = [line["body"] for line in self.lines if line["what"] == "POST /command" and line["from"] == "car"]
+        heard = json.loads(json.dumps(
+            [command for command in commands if command["type"] != "iAPSendMessage"], default=bytes.hex))
+        answers = {line["what"]: line for line in self.lines if line["from"] == "phone"}
+
+        # Each goes to the iPhone as it is, but for the limits, and it never hears of any
+        self.assertEqual(
+            [command["type"] for command in said if command not in heard], ["setLimitedUI"])
+        self.assertEqual(heard, [command for command in said if command["type"] != "setLimitedUI"])
+        self.assertEqual((info["limitedUI"], info["limitedUIElements"]), (False, []))
+
+        # Each touch and each button vibrates, and the iPhone knows that the touchpad can
+        self.assertEqual(info["vehicleInformation"], plistlib.loads(INFO.read_bytes())["vehicleInformation"])
+        reports = [command["uuid"] for command in said if command["type"] == "hidSendReport"]
+        vibrations = [line["body"]["params"]["uuid"] for line in self.lines
+                      if line["what"] == "POST /command" and line["body"]["type"] == "performHapticFeedback"]
+        self.assertEqual(vibrations, reports)
+
+        # The car has a line with its speed, but isn't asked for it
+        self.assertEqual(messages[0xFFFB], {0: accessory.text(accessory.PLACES[1])})
+        self.assertEqual(answers["FFFA"]["body"], iap2.part(1).hex())
+        self.assertIn(iap2.part(1, b"Song\0").hex(), answers["5001"]["body"])
 
     def test_without_an_iphone(self):
         self.drive("", "1.4 picture\n1.6 take screen\n1.8 give screen\n2 leave\n")

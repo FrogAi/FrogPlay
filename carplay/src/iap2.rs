@@ -32,6 +32,8 @@ const IPHONE_WINDOW: u8 = 127;
 
 const MESSAGE: [u8; 2] = [0x40, 0x40];
 const MESSAGE_HEADER: usize = 6;
+/// The number of the message that ends the check of an accessory's chip. CatPlay, LIVI and xcertplay agree on it
+pub const SIGNED_IN: u16 = 0xaa05;
 
 #[derive(PartialEq)]
 enum State {
@@ -64,6 +66,7 @@ pub struct Link {
     waiting: VecDeque<Vec<u8>>,
 }
 
+#[derive(Clone)]
 pub struct Message {
     pub id: u16,
     pub parameters: Vec<u8>,

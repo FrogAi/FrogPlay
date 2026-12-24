@@ -5,6 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::time::{Duration, Instant};
 use std::{io, mem};
 
+use crate::car;
 use crate::iap2::Message;
 use crate::line::{self, Line};
 use crate::linux::Waits;
@@ -85,8 +86,18 @@ impl Session {
         self.expected = Some(Instant::now() + LIMIT);
     }
 
+    /// The iPhone's messages of the accessory protocol that are for the car
+    pub fn for_car(&mut self) -> Vec<Message> {
+        self.messages.extract_if(.., |message| car::FOR_CAR.contains(&message.id)).collect()
+    }
+
     pub fn is_idle(&self) -> bool {
         self.expected.is_none() && self.iphone.is_none()
+    }
+
+    /// Whether the iPhone is there and takes the car's messages of the accessory protocol
+    pub fn is_signed_in(&self) -> bool {
+        self.streams.as_ref().is_some_and(Streams::is_signed_in)
     }
 
     /// The iPhone's messages of the accessory protocol

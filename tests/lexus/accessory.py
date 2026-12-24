@@ -14,6 +14,13 @@ BUTTONS = bytes.fromhex("050c0901a101150025017501950409b009b109b509b681027501950
 
 IDENTIFICATION_LENGTH = 336  # 3:574
 
+# The line for each part of the phone's request. How the car words them isn't known: these are those of a receiver that
+# doesn't know yet where it is (NMEA 0183)
+PLACES = {
+    1: "$GPGGA,,,,,,0,,,,,,,,*66\r\n",
+    2: "$GPRMC,,V,,,,,,,,,,N*53\r\n",
+}
+
 # What the phone says until it's signed in, the same in all three starts
 SIGN_IN = [0x1D00, 0x1D02, 0xAA00, 0xAA02, 0xAA05]
 
@@ -60,7 +67,11 @@ class Accessory:
                 await asyncio.sleep(ANSWERS_AFTER)
                 self.start_controls()
                 self.ask_for_power()
-            case 0x1D02 | 0x4155 | 0x4E0C | 0x5001 | 0x6801 | 0xAE01 | 0xFFFA | 0xFFFC:
+            case 0xFFFA:
+                for wanted, _ in parts:
+                    if wanted in PLACES:
+                        self.say(0xFFFB, [(0, text(PLACES[wanted]))])
+            case 0x1D02 | 0x4155 | 0x4E0C | 0x5001 | 0x6801 | 0xAE01 | 0xFFFC:
                 pass
             case _:
                 raise ValueError(f"The car didn't ask for {number:04X}")

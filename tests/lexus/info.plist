@@ -96,6 +96,15 @@
 	</array>
 	<key>keepAliveSendStatsAsBody</key>
 	<true/>
+	<key>limitedUI</key>
+	<false/>
+	<key>limitedUIElements</key>
+	<array>
+		<string>softKeyboard</string>
+		<string>nonMusicLists</string>
+		<string>musicLists</string>
+		<string>softPhoneKeypad</string>
+	</array>
 	<key>manufacturer</key>
 	<string>Nobody</string>
 	<key>model</key>
@@ -138,5 +147,21 @@
 	<string>9.8.7</string>
 	<key>statusFlags</key>
 	<integer>10</integer>
+	<key>vehicleInformation</key>
+	<dict>
+		<key>userPreferences</key>
+		<dict>
+			<key>touchpadSettings</key>
+			<dict>
+				<key>touchpad</key>
+				<dict>
+					<key>supportedHapticFeedbackTypes</key>
+					<integer>1</integer>
+					<key>touchpadSensitivity</key>
+					<real>0.3</real>
+				</dict>
+			</dict>
+		</dict>
+	</dict>
 </dict>
 </plist>

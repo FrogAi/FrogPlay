@@ -1,8 +1,9 @@
 //! A drive with the pretend Lexus of tests/lexus, which tests/carplay/test_drive.py starts, and dongle_drive.py on the
 //! dongle: all of the program between the cable and the hotspot, with an iPhone that shows a film for as long as it has
-//! the screen, plays a song, and speaks, rings or has a talk.
+//! the screen, plays a song, speaks, rings or has a talk, and lets the touchpad vibrate at each touch.
 
 mod ear;
+mod inside;
 mod song;
 
 use std::collections::VecDeque;
@@ -15,12 +16,14 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
+use crate::accessory;
 use crate::clock::{self, TO_1970};
 use crate::description;
 use crate::line::Line;
 use crate::linux::{self, Waits};
 use crate::modes::{Modes, SCREEN};
 use crate::networks;
+use crate::phone::{self, Next};
 use crate::plist::{self, Value, map};
 use crate::requests::{self, PLIST, Request};
 use crate::screen::{HEADER, PICTURE, SETTINGS};
@@ -29,6 +32,7 @@ use crate::sign_in::tests::check;
 use crate::streams::{MAIN, MUSIC};
 use crate::turn::Turn;
 use crate::wireless::tests::{key, session};
+use inside::Inside;
 use song::Song;
 
 const DEVICE: &str = "02:00:00:00:00:03";
@@ -69,6 +73,10 @@ struct Iphone {
     events: Line,
     feedback: Instant,
     film: Option<Film>,
+    // The car's commands
+    heard: Vec<Value>,
+    info: Value,
+    inside: Inside,
     line: Line,
     media: Media,
     modes: Modes,
@@ -105,13 +113,18 @@ impl Iphone {
             ("timingPort", i64::from(clock.local_addr().unwrap().port()).into())]);
         let opened = ask(&mut line, 1, "SETUP /1", &setup);
         let events = call(port_in(&opened, "eventPort"), Some(Pieces::events(&secret).turned()));
-        let modes = Modes::new(&ask(&mut line, 2, "GET /info", &Value::Nothing));
+        let info = ask(&mut line, 2, "GET /info", &Value::Nothing);
+        let modes = Modes::new(&info);
         ask(&mut line, 3, "RECORD /1", &Value::Nothing);
+        let stream = map([("clientTypeUUID", accessory::KIND.into()), ("seed", (-7).into()), ("type", 130.into())]);
+        let opened = ask(&mut line, 4, "SETUP /1", &map([("streams", vec![stream].into())]));
+        let port = port_in(&opened.get("streams").unwrap().list()[0], "dataPort");
+        let inside = Inside::new(call(port, Some(Pieces::stream(&secret, -7).turned())));
 
         let start = Instant::now();
         let mut iphone = Self {
-            asked: 4, clock, events, feedback: start, film: None, line, media, modes, secret, song: None, speech: None,
-            start, talk: None };
+            asked: 5, clock, events, feedback: start, film: None, heard: vec![], info, inside, line, media, modes,
+            secret, song: None, speech: None, start, talk: None };
         if iphone.modes.claims.iter().any(|claim| claim.get("resourceID") == Some(&SCREEN.into())) {
             iphone.tell_modes();
         } else {
@@ -137,6 +150,16 @@ impl Iphone {
                 self.tell_modes();
                 answer = map([("params", self.state()), ("status", 0.into())]);
             }
+            "hidSendReport" => {
+                let params = map([("hapticFeedbackType", 1.into()), ("uuid", command.get("uuid").cloned().unwrap())]);
+                self.ask("POST /command", &map([("params", params), ("type", "performHapticFeedback".into())]));
+            }
+            "iAPSendMessage" => {
+                let Some(Value::Data(packet)) = command.get("params").unwrap().get("data") else {
+                    panic!("{command:?}");
+                };
+                self.inside.hear(packet);
+            }
             "requestUI" => self.take_screen(),
             _ => {}
         }
@@ -147,6 +170,7 @@ impl Iphone {
             self.film = None;
             self.end(PICTURES);
         }
+        self.heard.push(command);
     }
 
     fn end(&mut self, kind: i64) {
@@ -375,9 +399,10 @@ fn times(all: &str) -> Vec<Duration> {
 }
 
 // DRIVE is the folder with the film, the song and the speech, which has each packet's length in front of it. The car
-// finds the cable there too, unless CABLE names a file for that. IPHONE says how many seconds after the car has told
-// about itself the iPhone comes, leaves, comes back, and so on, and SONG how many after that it plays, stops, plays on,
-// and so on. SPEECH has what the speech is for, and how many seconds after it came the iPhone speaks each time
+// finds the cable there too, unless CABLE names a file for that, and what each visit's iPhone heard is kept there.
+// IPHONE says how many seconds after the car has told about itself the iPhone comes, leaves, comes back, and so on, and
+// SONG how many after that it plays, stops, plays on, and so on. SPEECH has what the speech is for, and how many
+// seconds after it came the iPhone speaks each time
 #[test]
 #[ignore = "tests/carplay/test_drive.py runs it"]
 fn a_drive() {
@@ -424,11 +449,16 @@ fn a_drive() {
             println!("the car's turn ends: {error}");
             break;
         }
+        for message in session.messages() {
+            if let Next::Send(answer) = phone::answer(&message, [0; 6], &turn.offer(), &[], <[u8]>::to_vec) {
+                session.send(&answer);
+            }
+        }
 
         if visits.is_none() && turn.car().is_some() {
             let (media, start, times) = (media.clone(), Instant::now(), times.clone());
             visits = Some(thread::spawn(move || {
-                for visit in times.chunks(2) {
+                for (number, visit) in times.chunks(2).enumerate() {
                     thread::sleep((start + visit[0]).saturating_duration_since(Instant::now()));
                     println!("the iPhone comes");
                     let mut iphone = Iphone::come(port, media.clone());
@@ -440,6 +470,11 @@ fn a_drive() {
                         }
                         thread::sleep(PAUSE);
                     }
+
+                    let heard = map([
+                        ("commands", iphone.heard.into()), ("info", iphone.info),
+                        ("messages", iphone.inside.heard.into())]);
+                    fs::write(iphone.media.folder.join(format!("iphone-{number}")), plist::write(&heard)).unwrap();
                 }
             }));
         }

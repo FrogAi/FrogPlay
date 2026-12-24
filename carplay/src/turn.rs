@@ -6,8 +6,8 @@ use std::io::{self, Write};
 use std::net::SocketAddrV6;
 use std::time::Instant;
 
-use crate::car::{self, Car};
-use crate::iap2::Link;
+use crate::car::{self, Car, Offer};
+use crate::iap2::{self, Link};
 use crate::invite::Invite;
 use crate::linux::{self, Waits};
 use crate::networks::CarNetwork;
@@ -16,6 +16,8 @@ use crate::wired::Session;
 use crate::wireless;
 
 pub struct Turn {
+    // Whether an iPhone is there that knows what the car wants
+    is_heard: bool,
     // Whether the car wants its chip's proof before it lets us in
     with_proof: bool,
 
@@ -38,6 +40,7 @@ impl Turn {
         accessory.send(&car::first());
 
         Self {
+            is_heard: false,
             with_proof: false,
 
             accessory,
@@ -54,6 +57,11 @@ impl Turn {
     /// What the car says about itself, once it has, and what it has a hold on now
     pub fn car(&self) -> Option<(&Value, &[Value])> {
         self.session.as_ref()?.car()
+    }
+
+    /// What the iPhone has to know before anything can go on between the car and it
+    pub fn offer(&self) -> Offer {
+        self.car.offer()
     }
 
     pub fn wait(&self, waits: &mut Waits) {
@@ -76,6 +84,19 @@ impl Turn {
                     self.accessory.send(&answer);
                 }
             }
+        }
+
+        let is_there = iphone.is_signed_in();
+        let news = self.car.news(is_there && !self.is_heard);
+        self.is_heard = is_there;
+        if is_there {
+            news.iter().for_each(|message| iphone.send(message));
+        }
+        for message in iphone.for_car() {
+            if [car::PLACE_UNWANTED, car::PLACE_WANTED].contains(&message.id) {
+                println!("the iPhone sent {:#06x} for the car", message.id);
+            }
+            self.accessory.send(&iap2::message(message.id, &[message.parameters]));
         }
         for packet in self.accessory.outgoing() {
             self.cable.write_all(&packet)?;

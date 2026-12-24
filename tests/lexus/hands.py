@@ -1,6 +1,6 @@
 # What the car asks for on its own and by hand. Each line of a script holds the seconds since RECORD was answered, then
-# one of: back, give screen, give sound, leave, lift, next, pause, picture, play, press, previous, siri, take screen,
-# take sound, or touch with how far across and down, each 0 to 255
+# one of: back, give screen, give sound, leave, lift, limit, next, night, pause, picture, play, press, previous, siri,
+# take screen, take sound, or touch with how far across and down, each 0 to 255
 
 import asyncio
 import struct
@@ -52,6 +52,11 @@ class Hands:
             self.leave()
         elif action == "lift":
             await self.touch(0)
+        elif action == "limit":
+            # In catplay's words, as the next one. The logs have neither
+            await self.command("setLimitedUI", params={"limitedUI": True})
+        elif action == "night":
+            await self.command("setNightMode", params={"nightMode": True})
         elif action == "picture":
             self.modes.keeps_screen = False
             await self.command("requestUI")

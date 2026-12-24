@@ -374,7 +374,8 @@ impl Session {
         };
 
         let command = plist::read(&asked.body).unwrap_or(Value::Nothing);
-        match command.get("type").and_then(Value::text).unwrap_or_default() {
+        let kind = command.get("type").and_then(Value::text).unwrap_or_default();
+        match kind {
             "changeModes" => {
                 println!("the car says changeModes: {:?}", command.get("params"));
                 self.modes.change(command.get("params").unwrap_or(&Value::Nothing));
@@ -390,10 +391,13 @@ impl Session {
                 println!("the car says requestUI");
                 self.modes.let_go(SCREEN);
             }
-            kind => println!("the car says {kind}"),
+            _ => println!("the car says {kind}"),
         }
         events.send(&requests::write(OK, &[], &[]));
-        iphone.tell(&asked.body, false);
+        // It was told that this car limits nothing (description.rs), and that stays so
+        if kind != "setLimitedUI" {
+            iphone.tell(&asked.body, false);
+        }
 
         Ok(true)
     }

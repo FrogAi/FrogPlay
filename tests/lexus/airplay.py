@@ -17,7 +17,9 @@ ABOUT = {"deviceID", "et", "features", "macAddress", "model", "name", "osBuildVe
 PROTECTED = {"eiv", "ekey"}
 
 # The commands of a phone, from catplay
-COMMANDS = {"disableBluetooth", "duckAudio", "hidSetInputMode", "modesChanged", "requestUI", "suggestUI", "unduckAudio"}
+COMMANDS = {
+    "disableBluetooth", "duckAudio", "hidSetInputMode", "modesChanged", "performHapticFeedback", "requestUI",
+    "suggestUI", "unduckAudio"}
 
 ENDS_AFTER = 0.05  # Seconds a stream goes on after its TEARDOWN, so what was on its way still counts. Chosen
 HANGS_UP_AFTER = 30  # Seconds without a request. A guess, from three other cars in catplay's issues 64, 75 and 78

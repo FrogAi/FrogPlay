@@ -1,8 +1,9 @@
 //! What the iPhone is told in the accessory protocol: who we are, the hotspot, and where our CarPlay is.
 
 use crate::addresses::DONGLE;
+use crate::car::Offer;
 use crate::hotspot;
-use crate::iap2::{self, Message, parameter, text};
+use crate::iap2::{self, Message, SIGNED_IN, parameter, text};
 use crate::names::{PORT, VERSION};
 use crate::pairing::{ADDRESS, NAME};
 
@@ -17,7 +18,6 @@ const IDENTIFICATION_REFUSED: u16 = 0x1d03;
 const IDENTIFICATION_WANTED: u16 = 0x1d00;
 const SIGNATURE: u16 = 0xaa03;
 const SIGNATURE_REFUSED: u16 = 0xaa04;
-const SIGNED_IN: u16 = 0xaa05;
 const START: u16 = 0x4301;
 const START_POSSIBLE: u16 = 0x4300;
 
@@ -41,9 +41,11 @@ pub enum Next {
     Start,
 }
 
-/// What a `message` from the iPhone calls for. `address` is this dongle's, and `sign` has the Apple chip do it
+/// What a `message` from the iPhone calls for. `address` is this dongle's, `offer` is what the car has for it, and
+/// `sign` has the Apple chip do it
 pub fn answer(
-    message: &Message, address: [u8; ADDRESS], certificate: &[u8], sign: impl FnOnce(&[u8]) -> Vec<u8>) -> Next {
+    message: &Message, address: [u8; ADDRESS], offer: &Offer, certificate: &[u8],
+    sign: impl FnOnce(&[u8]) -> Vec<u8>) -> Next {
     match message.id {
         CERTIFICATE_WANTED => return Next::Send(iap2::message(CERTIFICATE, &[parameter(0, certificate)])),
         CHALLENGE => {
@@ -54,7 +56,7 @@ pub fn answer(
         HOTSPOT_WANTED => return Next::Hotspot,
         // It names the parts that it didn't like, which are ours
         IDENTIFICATION_REFUSED => println!("the iPhone refused what we are: {:02x?}", message.parameters),
-        IDENTIFICATION_WANTED => return Next::Send(iap2::message(IDENTIFICATION, &identification(address))),
+        IDENTIFICATION_WANTED => return Next::Send(iap2::message(IDENTIFICATION, &identification(address, offer))),
         SIGNATURE_REFUSED => println!("the iPhone refused the signature"),
         SIGNED_IN => return Next::SignedIn,
         START_POSSIBLE => {
@@ -89,14 +91,14 @@ pub fn start(password: &str, device: &str, id: &str) -> Vec<u8> {
         START, &[parameter(1, &hotspot.concat()), parameter(2, &port), text(3, device), text(4, id), text(5, VERSION)])
 }
 
-fn identification(mut address: [u8; ADDRESS]) -> Vec<Vec<u8>> {
+fn identification(mut address: [u8; ADDRESS], offer: &Offer) -> Vec<Vec<u8>> {
     // Linux has it backwards
     address.reverse();
     let bluetooth = [parameter(0, &[0, 0]), text(1, "Bluetooth"), parameter(2, &[]), parameter(3, &address)];
     // Its name has to be the hotspot's. A fifth part would claim the CarPlay that fills all of a car's screens
     let carplay = [parameter(0, &[0, 1]), text(1, NAME), parameter(2, &[]), parameter(4, &[])];
 
-    vec![
+    let mut parts = vec![
         text(0, NAME),
         // Model, maker, number and versions
         text(1, "U2-Air"),
@@ -104,8 +106,8 @@ fn identification(mut address: [u8; ADDRESS]) -> Vec<Vec<u8>> {
         text(3, &address.map(|byte| format!("{byte:02x}")).concat()),
         text(4, env!("CARGO_PKG_VERSION")),
         text(5, "1"),
-        numbers(6, &SENT),
-        numbers(7, &TAKEN),
+        numbers(6, &[SENT.as_slice(), &offer.sent].concat()),
+        numbers(7, &[TAKEN.as_slice(), &offer.taken].concat()),
         // It gives the iPhone no power, and takes none from it
         parameter(8, &[0]),
         parameter(9, &[0, 0]),
@@ -113,8 +115,11 @@ fn identification(mut address: [u8; ADDRESS]) -> Vec<Vec<u8>> {
         text(12, "en"),
         text(13, "en"),
         parameter(17, &bluetooth.concat()),
-        parameter(24, &carplay.concat()),
-    ]
+    ];
+    parts.extend(offer.places.as_ref().map(|places| parameter(22, places)));
+    parts.push(parameter(24, &carplay.concat()));
+
+    parts
 }
 
 fn numbers(id: u16, values: &[u16]) -> Vec<u8> {
@@ -128,7 +133,9 @@ mod tests {
     const BACKWARDS: [u8; ADDRESS] = [6, 5, 4, 3, 2, 1];
 
     fn asked(id: u16, parameters: Vec<u8>) -> Next {
-        answer(&Message { id, parameters }, BACKWARDS, &[7; 3], |challenge| [challenge, challenge].concat())
+        let offer = Offer { sent: vec![0x5000], taken: vec![0x5001], places: Some(vec![5]) };
+
+        answer(&Message { id, parameters }, BACKWARDS, &offer, &[7; 3], |challenge| [challenge, challenge].concat())
     }
 
     #[test]
@@ -154,6 +161,11 @@ mod tests {
         // CarPlay without a cable, and not the kind for all of a car's screens
         let carplay = Message { id: 0, parameters: said.parameter(24).unwrap().to_vec() };
         assert_eq!((carplay.parameter(4), carplay.parameter(5)), (Some([].as_slice()), None));
+
+        // And what the car has for it
+        assert_eq!(said.parameter(6), Some([0x43, 1, 0x57, 3, 0x50, 0].as_slice()));
+        assert!(said.parameter(7).unwrap().ends_with(&[0x57, 2, 0x50, 1]));
+        assert_eq!(said.parameter(22), Some([5].as_slice()));
     }
 
     #[test]

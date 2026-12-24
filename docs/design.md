@@ -33,7 +33,7 @@ How the software on the dongle is put together. It isn't built yet: this is what
 | `apple_chip.rs` | Has the Apple chip sign, and reads its certificate once in each start |
 | `bluetooth.rs` | Calls the iPhone, takes its call, and holds the connection to it |
 | `cable.rs` | The cable to the car: an iPhone on it, the swap of USB roles, and back |
-| `car.rs` | What the car is told in the accessory protocol: which iPhone we are |
+| `car.rs` | What the car is told in the accessory protocol: which iPhone we are. What goes on between the car and the real one |
 | `clock.rs` | The iPhone's clock, which every time in its session is by, and ours, which the car goes by |
 | `clock_chip.rs` | The words that outlive a restart, and the restart itself |
 | `copies.rs` | The record of both copies in the flash: which one goes first |
@@ -144,11 +144,11 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 **A talk,** which is a call or Siri, is such a sound of the iPhone's with the car's microphone beside it. The car is asked for both ways at once, at the iPhone's own rate where it has that for both, and the best that it has where not. What the microphone hears comes unpacked at the car's own rate, and goes on to the iPhone as Opus, 20 ms a packet, as soon as there's enough for one. Opus takes any rate of the car's, so nothing is converted. It ends when the iPhone closes its stream, or gets a newer sound that isn't a talk. No more than the newest 0.22 s of a talk wait here, since it would otherwise stay behind by as long as the car took to open its stream, or as we were halted. That's 0.15 s, and the 73 ms that the car gets ahead of time. Whoever calls is heard 0.24 s later, as measured on the PC, and the Lexus says that it takes 0.08 s itself. While a car takes 11 s to open its stream, what's said is lost, but neither the rest nor the session.
 
-**Buttons, touchpad and vibration** pass through as they come. The iPhone is told that the touchpad can vibrate, and its commands for that go to the car.
+**Buttons, touchpad and vibration** pass through as they come, and so does whether it's night. The iPhone is told that the touchpad can vibrate, and its commands for that go to the car.
 
-**The car's position, and day and night,** go to the iPhone. **The song, artist and album** go to the car, as by wire.
+**The car's position** goes to the iPhone, and **the song, artist and album** go to the car, as by wire. Both are messages of the accessory protocol, which go on byte for byte: the car's wish to hear about calls and the song, and its position, one way, and what the iPhone has to say to that the other. Each end only hears of those that the other one lists. The car says what it wants once, usually before an iPhone is there, so its wishes are kept for each one that comes. An album's cover doesn't go on, since the display behind the wheel shows none by wire either.
 
-**The car's limits don't pass.** The iPhone is told that the car limits nothing, and isn't sent its speed, gear or parking brake. A switch on the settings page turns this off, and it's off for a new owner.
+**The car's limits don't pass.** The iPhone is told that the car limits nothing, and the car's word that it does from now on ends here. Its speed and gear could only come in lines beside its position. The iPhone hears of the line with the position alone, so it never asks for the others. Whether a real iPhone is fine with that is for the test with one to show. A switch on the settings page turns this off, and it's off for a new owner.
 
 ## Until the iPhone is there
 

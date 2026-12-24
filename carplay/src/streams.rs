@@ -123,6 +123,11 @@ impl Streams {
         }
     }
 
+    /// Whether the iPhone takes the car's messages
+    pub fn is_signed_in(&self) -> bool {
+        self.accessory.as_ref().is_some_and(|accessory| accessory.is_signed_in)
+    }
+
     /// The next packet of the screen's stream, with a picture's time by our clock. While one waits here, the iPhone has
     /// to
     pub fn picture(&mut self) -> Option<Vec<u8>> {
