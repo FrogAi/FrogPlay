@@ -33,8 +33,8 @@ const SONG_WANTED: u16 = 0x5000;
 const FOR_IPHONE: [u16; 5] = [CALLS_WANTED, CALLS_UNWANTED, SONG_WANTED, SONG_UNWANTED, PLACE];
 /// What the car gets as it comes: a call, the song, and that it should say where it is, or stop that
 pub const FOR_CAR: [u16; 4] = [0x4155, 0x5001, PLACE_WANTED, PLACE_UNWANTED];
-pub const PLACE_UNWANTED: u16 = 0xfffc;
-pub const PLACE_WANTED: u16 = 0xfffa;
+const PLACE_UNWANTED: u16 = 0xfffc;
+const PLACE_WANTED: u16 = 0xfffa;
 
 // Where its identification lists what it sends and takes
 const SENT: u16 = 6;

@@ -93,9 +93,6 @@ impl Turn {
             news.iter().for_each(|message| iphone.send(message));
         }
         for message in iphone.for_car() {
-            if [car::PLACE_UNWANTED, car::PLACE_WANTED].contains(&message.id) {
-                println!("the iPhone sent {:#06x} for the car", message.id);
-            }
             self.accessory.send(&iap2::message(message.id, &[message.parameters]));
         }
         for packet in self.accessory.outgoing() {

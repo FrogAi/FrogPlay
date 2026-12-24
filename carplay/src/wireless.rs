@@ -264,7 +264,10 @@ impl Session {
     fn hear(&mut self, body: &[u8]) -> Option<()> {
         let command = plist::read(body)?;
         let kind = command.get("type")?.text()?;
-        println!("the iPhone says {kind}");
+        // It says so at each step of a finger on the touchpad
+        if kind != "performHapticFeedback" {
+            println!("the iPhone says {kind}");
+        }
 
         // This one is about our Bluetooth, and all others are for the car
         if kind == "disableBluetooth" {
