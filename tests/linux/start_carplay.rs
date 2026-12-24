@@ -26,7 +26,6 @@ fn main() {
         thread::sleep(Duration::from_secs(1));
     }
     assert!(carplay.try_wait().unwrap().is_none(), "carplay ended");
-    carplay.kill().unwrap();
     println!("carplay ran for {seconds} seconds");
     hang();
 }

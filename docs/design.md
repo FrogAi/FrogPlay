@@ -27,23 +27,26 @@ How the software on the dongle is put together. It isn't built yet: this is what
 
 | File | Job |
 | :- | :- |
+| `addresses.rs` | Gives each device on the hotspot an address |
 | `apple_chip.rs` | Has the Apple chip sign, and reads its certificate once in each start |
 | `bluetooth.rs` | Calls the iPhone, takes its call, and holds the connection to it |
 | `car.rs` | The car's half: be an iPhone on a cable, swap roles, the wired CarPlay session |
 | `dongle.rs` | Everything that's special to the U2-Air |
+| `hotspot.rs` | Opens the hotspot, and answers there who asks for an address or for our CarPlay |
 | `iap2.rs` | Apple's accessory messages, which both halves speak, from either end |
 | `init.rs` | The program `init` |
-| `linux.rs` | What Rust's library doesn't have of Linux: Bluetooth's connections, and waiting for several things at once |
+| `linux.rs` | What Rust's library doesn't have of Linux: Bluetooth's connections, news about networks, some settings of connections, and waiting for several things at once |
 | `main.rs` | The main loop, and the order of a start |
-| `network.rs` | Gives out addresses, and finds and answers names |
+| `names.rs` | Says on the network where our CarPlay is |
 | `page.rs` | The settings page and its icon |
 | `pairing.rs` | Bluetooth's settings, and who may pair and connect |
-| `phone.rs` | The iPhone's half: the wireless CarPlay session |
+| `phone.rs` | What the iPhone is told over Bluetooth: who we are, the hotspot, and where our CarPlay is |
 | `services.rs` | Tells an iPhone what the dongle offers over Bluetooth, and finds the same on the iPhone |
 | `session.rs` | What both CarPlay sessions share: sign-in, encryption, requests, streams |
 | `sound.rs` | The sound thread |
 | `storage.rs` | Settings, pairing, the log of starts, and the records of both copies, which `init` uses too |
 | `update.rs` | Fetches, checks and writes an update |
+| `wireless.rs` | The iPhone's half: the wireless CarPlay session |
 
 **What's special to the U2-Air** is in four places, all named for it or beside the hardware they describe:
 
@@ -63,8 +66,9 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 | Load the Wi-Fi driver, then the Bluetooth driver | Linux |
 | Open the hotspot | Wi-Fi driver, settings |
 | Call the paired iPhone | Hotspot open, Bluetooth ready, pairing, and a car that has asked whether this is an iPhone for CarPlay (`0x53`) |
-| Send the hotspot's details | The iPhone has signed in over Bluetooth |
-| Answer the iPhone's address request, and find its CarPlay service | The iPhone is on the hotspot |
+| Send the hotspot's details | The iPhone asks for them over Bluetooth, and the hotspot is open |
+| Answer the iPhone's address request | The iPhone is on the hotspot |
+| Tell the iPhone where our CarPlay is, so that it comes there | The iPhone says that CarPlay can start |
 | Set up the iPhone's session | The car's description |
 | Swap USB roles | The car asks |
 | Set up the car's session | The car is back as a device |
@@ -117,7 +121,7 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 
 - **Pairing is open** when no iPhone is paired, and for a few minutes when the setup tool on the PC asks for it. It never opens because the paired iPhone is away.
 - **Only the paired iPhone is called.** Ottocast's software calls whatever connected last, and once that was a laptop.
-- **Other devices may join the hotspot,** as one did in each start in the car. The iPhone is the one that announces a CarPlay service and has the keys from pairing.
+- **Other devices may join the hotspot,** as one did in each start in the car. The iPhone is the one that has the keys from pairing.
 
 ## When something goes wrong
 
@@ -131,6 +135,7 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 | The car has been gone for 5 minutes and the power is still on | The radio goes off until a car asks, or for an update on |
 | The iPhone drops out | Ask it over Wi-Fi first, then call it over Bluetooth |
 | The iPhone isn't there | Call again when the last call is reported over, with one named rest between rounds |
+| The iPhone was told where our CarPlay is, and doesn't come within 10 s (chosen) | Hang up, and call it again after the same rest |
 | The storage is broken or full | CarPlay starts with what could be read, and the log says so |
 
 The light is on while something still has to be saved, and off once it is.

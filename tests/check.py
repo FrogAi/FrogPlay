@@ -1,7 +1,8 @@
 # The whole check, before anything of ours goes on the dongle. It builds everything and runs every test of the project,
-# from the project's folder, in WSL as root:
-#   DONGLE_FIRMWARE=<Ottocast's files> LEXUS_RECORDING=<the car's starts> python3 -B -m tests.check <build folder>
+# from the project's folder, in WSL as root: DONGLE_FIRMWARE=<Ottocast's files> python3 -B -m tests.check <build folder>
 # Behind that go the groups to run, such as "test" when the dongle isn't there, and with none it runs them all
+#
+# The iPhone's tests need DONGLE_SETTINGS too, which tests/carplay/iphone_joins.py explains
 #
 # DONGLE_FIRMWARE holds these, made in that folder. <unpacked> is the folder that tools/firmware/unpack.py makes:
 #   customer          unsquashfs -d customer <unpacked>/update/customer
@@ -10,13 +11,9 @@
 #   qemu-arm-static   usr/bin/qemu-arm-static out of Ubuntu's qemu-user-static, with apt-get download and dpkg -x
 #   root              unsquashfs -d root <unpacked>/factory/rootfs.fex
 #
-# LEXUS_RECORDING holds start-1.txt to start-3.txt, the logs of Ottocast's software plugged into the Lexus, and
-# info.plist, the car's answer to /info
-#
-# It needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, curl 8.5.0, dtc 1.7.0, ffmpeg
-# 6.1.1, flex 2.6.4, gdb-multiarch 15.1, iproute2 6.1.0, kmod 31, mkimage 2025.10, OpenSSL 3.0.13, patch 2.7.6, Python
-# 3.12.3 with cryptography 41.0.7, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and Zig
-# 0.17.1
+# It needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, curl 8.5.0, dtc 1.7.0, flex
+# 2.6.4, gdb-multiarch 15.1, kmod 31, mkimage 2025.10, OpenSSL 3.0.13, patch 2.7.6, Python 3.12.3 with its own library
+# only, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and Zig 0.17.1
 import hashlib
 import os
 import shutil

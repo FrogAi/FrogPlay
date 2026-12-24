@@ -17,7 +17,12 @@ LIMIT = 90
 VENDOR = "1f3a"
 
 
-def log(linux, source, arguments, files={}, seconds=0):
+def log(linux, source, arguments, files={}):
+    return emulator.log(start(linux, source, arguments, files))
+
+
+def start(linux, source, arguments, files={}, seconds=0):
+    # As the emulator's functions for a log take it
     chip = Path(shutil.which("xfel")).parent / "chips/v831.c"
 
     memory.set_up(chip)
@@ -26,7 +31,7 @@ def log(linux, source, arguments, files={}, seconds=0):
     wait_until_recovery(True, LIMIT + seconds)
 
     memory.set_up(chip)
-    return emulator.log(SimpleNamespace(kept=memory.read(memory.LOG, memory.LOG_SIZE)))
+    return SimpleNamespace(kept=memory.read(memory.LOG, memory.LOG_SIZE))
 
 
 def wait_until_recovery(wanted, limit=LIMIT):

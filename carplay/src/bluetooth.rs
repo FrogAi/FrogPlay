@@ -1,13 +1,12 @@
 //! The connection to the paired iPhone: calls it, takes its own call, and answers questions about our service.
 
-use std::ffi::c_short;
 use std::fs::File;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Write};
 use std::mem;
 use std::time::{Duration, Instant};
 
 use crate::iap2::{Link, Message};
-use crate::linux::{self, Kind, READABLE, WRITABLE};
+use crate::linux::{self, Kind, Waits, read};
 use crate::pairing::{ADDRESS, KEY, Pairing};
 use crate::services;
 
@@ -23,6 +22,9 @@ const ANYONE: [u8; ADDRESS] = [0; ADDRESS];
 const USUAL_CHANNEL: u8 = 1;
 
 pub struct Bluetooth {
+    /// Whether there's a use for the iPhone. It may always call by itself
+    pub may_call: bool,
+
     call: Call,
     connection: Option<Connection>,
     pairing: Pairing,
@@ -52,6 +54,8 @@ struct Connection {
 impl Bluetooth {
     pub fn new(iphone: Option<[u8; KEY]>) -> Self {
         Self {
+            may_call: false,
+
             call: Call::Resting(Instant::now()),
             connection: None,
             pairing: Pairing::new(iphone),
@@ -70,6 +74,16 @@ impl Bluetooth {
         self.pairing.address
     }
 
+    /// Starts over with the iPhone, after a rest
+    pub fn end(&mut self) {
+        self.connection = None;
+        self.call = Call::Resting(Instant::now() + REST);
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.connection.is_some()
+    }
+
     /// The iPhone has signed in, so its connection may last
     pub fn keep(&mut self) {
         if let Some(connection) = &mut self.connection {
@@ -81,34 +95,39 @@ impl Bluetooth {
         if let Some(connection) = &mut self.connection {
             connection.link.send(message);
             if let Err(error) = connection.write() {
-                self.end(error);
+                self.fail(error);
             }
         }
     }
 
-    /// Until `work` has something to do
-    pub fn wait(&self) {
-        let mut files: Vec<(&File, c_short)> = vec![
-            (&self.calls, READABLE), (&self.control, READABLE), (&self.questions, READABLE)];
-        files.extend(self.guests.iter().map(|(guest, _)| (guest, READABLE)));
+    /// What `work` has something to do for
+    pub fn wait(&self, waits: &mut Waits) {
+        for file in [&self.calls, &self.control, &self.questions] {
+            waits.readable(file);
+        }
+        for (guest, _) in &self.guests {
+            waits.readable(guest);
+        }
 
-        let mut limits = Vec::new();
         if let Some(connection) = &self.connection {
-            files.push((&connection.file, READABLE));
-            limits.extend(connection.limit);
-            limits.extend(connection.link.due());
+            waits.readable(&connection.file);
+            for limit in connection.limit.into_iter().chain(connection.link.due()) {
+                waits.until(limit);
+            }
         } else {
             match &self.call {
-                Call::Resting(end) => limits.extend(self.pairing.callable().map(|_| *end)),
-                Call::Reaching(file) | Call::Calling(file) => files.push((file, WRITABLE)),
+                Call::Resting(end) => {
+                    if self.may_call && self.pairing.callable().is_some() {
+                        waits.until(*end);
+                    }
+                }
+                Call::Reaching(file) | Call::Calling(file) => waits.writable(file),
                 Call::Asking(file, _, limit) => {
-                    files.push((file, READABLE));
-                    limits.push(*limit);
+                    waits.readable(file);
+                    waits.until(*limit);
                 }
             }
         }
-
-        linux::wait(&files, limits.into_iter().min());
     }
 
     /// Does all that can be done without waiting, and gives back the iPhone's messages
@@ -126,7 +145,7 @@ impl Bluetooth {
         if let Some(connection) = &mut self.connection {
             match connection.work(now) {
                 Ok(messages) => return messages,
-                Err(error) => self.end(error),
+                Err(error) => self.fail(error),
             }
         }
 
@@ -148,10 +167,9 @@ impl Bluetooth {
         self.call = Call::Resting(now);
     }
 
-    fn end(&mut self, error: io::Error) {
+    fn fail(&mut self, error: io::Error) {
         println!("the connection to the iPhone ended: {error}");
-        self.connection = None;
-        self.call = Call::Resting(Instant::now() + REST);
+        self.end();
     }
 
     fn take_calls(&mut self, now: Instant) {
@@ -171,7 +189,7 @@ impl Bluetooth {
         // What goes wrong on the way leaves it at a rest
         self.call = match mem::replace(&mut self.call, Call::Resting(now + REST)) {
             Call::Resting(end) => match self.pairing.callable() {
-                Some(iphone) if end <= now => {
+                Some(iphone) if self.may_call && end <= now => {
                     println!("calling the iPhone");
                     Call::Reaching(linux::call(Kind::Services, &services_address(iphone))?)
                 }
@@ -217,8 +235,7 @@ impl Bluetooth {
             self.pairing.take(&message);
         }
         if let Some(message) = self.pairing.next() {
-            // It takes a message whole or not at all, and then says 0 bytes and answers why
-            let _ = self.control.write(&message).unwrap();
+            self.control.write_all(&message).unwrap();
         }
     }
 }
@@ -258,21 +275,6 @@ fn ask(mut file: File, place: usize, now: Instant) -> io::Result<Call> {
     file.write_all(&services::question(services::IPHONE[place]))?;
 
     Ok(Call::Asking(file, place, now + ANSWER_LIMIT))
-}
-
-// What's there by now, for all but the serial connection exactly one message
-fn read(file: &mut File) -> io::Result<Option<Vec<u8>>> {
-    // More than the longest message of any kind here
-    let mut data = vec![0; 4096];
-    match file.read(&mut data) {
-        Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
-        Ok(size) => {
-            data.truncate(size);
-            Ok(Some(data))
-        }
-        Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 // Linux's sockaddr_rc

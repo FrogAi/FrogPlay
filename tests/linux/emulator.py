@@ -36,9 +36,12 @@ def firmware(radio):
 
 
 def log(start):
-    # Without the seconds that Linux puts in front of each line. The dongle's can hold wrong digits
-    return re.sub(
-        r"^\[ *\d+\.\d+\] ", "", memory.in_order(start.kept).decode(errors="replace"), flags=re.MULTILINE)
+    return re.sub(r"^\[ *\d+\.\d+\] ", "", log_with_times(start), flags=re.MULTILINE)
+
+
+def log_with_times(start):
+    # With the seconds that Linux puts in front of each line. The dongle's can hold wrong digits
+    return memory.in_order(start.kept).decode(errors="replace")
 
 
 def modules(linux):

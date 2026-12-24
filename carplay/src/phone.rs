@@ -1,30 +1,44 @@
-//! The iPhone's half: signs in with it, as a car that has wireless CarPlay.
+//! What the iPhone is told over Bluetooth: who we are, the hotspot, and where our CarPlay is.
 
+use crate::addresses::DONGLE;
+use crate::hotspot;
 use crate::iap2::{self, Message, parameter, text};
+use crate::names::{PORT, VERSION};
 use crate::pairing::{ADDRESS, NAME};
 
 // The messages' numbers, and what's in them, are from CatPlay, LIVI and xcertplay, which agree on them
 const CERTIFICATE: u16 = 0xaa01;
 const CERTIFICATE_WANTED: u16 = 0xaa00;
 const CHALLENGE: u16 = 0xaa02;
+const HOTSPOT: u16 = 0x5703;
+const HOTSPOT_WANTED: u16 = 0x5702;
 const IDENTIFICATION: u16 = 0x1d01;
 const IDENTIFICATION_REFUSED: u16 = 0x1d03;
 const IDENTIFICATION_WANTED: u16 = 0x1d00;
 const SIGNATURE: u16 = 0xaa03;
 const SIGNATURE_REFUSED: u16 = 0xaa04;
 const SIGNED_IN: u16 = 0xaa05;
+const START: u16 = 0x4301;
+const START_POSSIBLE: u16 = 0x4300;
 
 // All that wireless CarPlay needs, as mhi2 has it: we send the hotspot's details, with CarPlay's start and alone
-const SENT: [u16; 2] = [0x4301, 0x5703];
+const SENT: [u16; 2] = [START, HOTSPOT];
 // And the iPhone sends whether CarPlay can start, its name, language, time and ID, whether it does CarPlay without a
 // cable, its addresses, and its question for the hotspot's details
-const TAKEN: [u16; 8] = [0x4300, 0x4e09, 0x4e0a, 0x4e0b, 0x4e0c, 0x4e0d, 0x4e0e, 0x5702];
+const TAKEN: [u16; 8] = [START_POSSIBLE, 0x4e09, 0x4e0a, 0x4e0b, 0x4e0c, 0x4e0d, 0x4e0e, HOTSPOT_WANTED];
+
+// WPA2, as in radio/hostapd.conf
+const ENCRYPTION: [u8; 1] = [2];
 
 #[derive(Debug, PartialEq)]
 pub enum Next {
+    /// The iPhone wants the hotspot's details
+    Hotspot,
     Nothing,
     Send(Vec<u8>),
     SignedIn,
+    /// CarPlay can start
+    Start,
 }
 
 /// What a `message` from the iPhone calls for. `address` is this dongle's, and `sign` has the Apple chip do it
@@ -37,15 +51,42 @@ pub fn answer(
                 return Next::Send(iap2::message(SIGNATURE, &[parameter(0, &sign(challenge))]));
             }
         }
+        HOTSPOT_WANTED => return Next::Hotspot,
         // It names the parts that it didn't like, which are ours
         IDENTIFICATION_REFUSED => println!("the iPhone refused what we are: {:02x?}", message.parameters),
         IDENTIFICATION_WANTED => return Next::Send(iap2::message(IDENTIFICATION, &identification(address))),
         SIGNATURE_REFUSED => println!("the iPhone refused the signature"),
         SIGNED_IN => return Next::SignedIn,
+        START_POSSIBLE => {
+            // Its second part is about CarPlay without a cable, and begins with whether that can start
+            let wireless = message.parameter(1).map(|parameters| Message { id: 0, parameters: parameters.to_vec() });
+            if wireless.is_some_and(|wireless| wireless.parameter(0) == Some(&[1])) {
+                return Next::Start;
+            }
+            println!("the iPhone can't start CarPlay");
+        }
         id => println!("the iPhone sent {id:#06x} with {} bytes", message.parameters.len()),
     }
 
     Next::Nothing
+}
+
+/// How the iPhone gets on the hotspot
+pub fn hotspot(password: &str) -> Vec<u8> {
+    let channel = parameter(4, &[hotspot::channel()]);
+
+    iap2::message(HOTSPOT, &[text(1, NAME), text(2, password), parameter(3, &ENCRYPTION), channel])
+}
+
+/// Has the iPhone come to our CarPlay by itself: the hotspot's details again, and what our name says there too
+pub fn start(password: &str, device: &str, id: &str) -> Vec<u8> {
+    let hotspot = [
+        text(0, NAME), text(1, password), parameter(2, &[hotspot::channel()]), text(3, &DONGLE.to_string()),
+        parameter(4, &ENCRYPTION)];
+    let port = u32::from(PORT).to_be_bytes();
+
+    iap2::message(
+        START, &[parameter(1, &hotspot.concat()), parameter(2, &port), text(3, device), text(4, id), text(5, VERSION)])
 }
 
 fn identification(mut address: [u8; ADDRESS]) -> Vec<Vec<u8>> {
@@ -113,6 +154,17 @@ mod tests {
         // CarPlay without a cable, and not the kind for all of a car's screens
         let carplay = Message { id: 0, parameters: said.parameter(24).unwrap().to_vec() };
         assert_eq!((carplay.parameter(4), carplay.parameter(5)), (Some([].as_slice()), None));
+    }
+
+    #[test]
+    fn only_starts_when_the_iphone_can() {
+        // With a cable it can, and without one it depends
+        let cable = parameter(0, &parameter(0, &[1]));
+        let with = |can| [cable.clone(), parameter(1, &parameter(0, &[can]))].concat();
+
+        assert_eq!(asked(START_POSSIBLE, with(1)), Next::Start);
+        assert_eq!(asked(START_POSSIBLE, with(0)), Next::Nothing);
+        assert_eq!(asked(START_POSSIBLE, cable.clone()), Next::Nothing);
     }
 
     #[test]

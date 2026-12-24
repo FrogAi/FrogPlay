@@ -1,16 +1,23 @@
-//! What Rust's library doesn't have of Linux: waiting for several files at once, and Bluetooth's sockets. The numbers
-//! are from Linux's include/net/bluetooth and include/uapi.
+//! What Rust's library doesn't have of Linux: waiting for several files at once, and the sockets of Bluetooth and for
+//! news about networks. The numbers are from Linux's include/net/bluetooth and include/uapi.
 
 use std::ffi::{c_int, c_short, c_ulong};
 use std::fs::File;
-use std::io;
+use std::io::{self, ErrorKind, Read};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-pub const READABLE: c_short = 1;
-pub const WRITABLE: c_short = 4;
+const READABLE: c_short = 1;
+const WRITABLE: c_short = 4;
 
+const ANSWERS_WANTED: (c_int, c_int) = (1, 9);
+// How many seconds of silence come before the first question, and how many between questions
+const ANSWERS_AFTER: (c_int, c_int) = (6, 4);
+const ANSWERS_EVERY: (c_int, c_int) = (6, 5);
+const ANSWERS_LIMIT: (c_int, c_int) = (6, 18);
 const L2CAP_OPTIONS: (c_int, c_int) = (6, 1);
+const NETWORK: (c_int, c_int) = (1, 25);
 const SECURITY: (c_int, c_int) = (274, 4);
 const SOCKET_ERROR: (c_int, c_int) = (1, 4);
 // SOCK_CLOEXEC and SOCK_NONBLOCK
@@ -21,14 +28,24 @@ const IN_PROGRESS: i32 = 115;
 pub const BLUETOOTH: u8 = 31;
 /// The address for management, of every chip there is
 pub const MANAGEMENT: [u8; 6] = [BLUETOOTH, 0, 0xff, 0xff, 3, 0];
+/// The address for news about networks as a whole
+pub const NETWORKS: [u8; 12] = [16, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
 
 // The longest address, L2CAP's
 const ADDRESS: usize = 14;
 
 pub enum Kind {
     Management,
+    Networks,
     Serial,
     Services,
+}
+
+/// What there is to wait for, from every part of the program
+#[derive(Default)]
+pub struct Waits {
+    files: Vec<Watched>,
+    until: Option<Instant>,
 }
 
 #[repr(C)]
@@ -47,6 +64,31 @@ unsafe extern "C" {
     fn poll(files: *mut Watched, count: c_ulong, milliseconds: c_int) -> c_int;
     fn setsockopt(socket: c_int, level: c_int, option: c_int, value: *const u8, size: u32) -> c_int;
     fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
+}
+
+impl Waits {
+    pub fn readable(&mut self, file: &impl AsRawFd) {
+        self.files.push(Watched { file: file.as_raw_fd(), wanted: READABLE, happened: 0 });
+    }
+
+    pub fn until(&mut self, limit: Instant) {
+        self.until = Some(self.until.map_or(limit, |until| until.min(limit)));
+    }
+
+    /// Until something can be done with one of the files, or the first limit is over
+    pub fn wait(mut self) {
+        // Rounded up, so that it's really over then. -1 waits for as long as it takes
+        let milliseconds = self.until.map_or(-1, |until| {
+            until.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000) as c_int
+        });
+
+        // The entries are all there is, and Linux fills them in
+        check(unsafe { poll(self.files.as_mut_ptr(), self.files.len() as c_ulong, milliseconds) });
+    }
+
+    pub fn writable(&mut self, file: &impl AsRawFd) {
+        self.files.push(Watched { file: file.as_raw_fd(), wanted: WRITABLE, happened: 0 });
+    }
 }
 
 /// The next one that called, with its address, if there is one
@@ -92,6 +134,17 @@ fn check(result: c_int) -> c_int {
     result
 }
 
+/// Has Linux end a TCP connection when the other end hasn't answered for `limit`, also when there's nothing to send
+pub fn end_without_answers(connection: &impl AsRawFd, limit: Duration) {
+    // It asks for the first time halfway to the limit, and each second from there on (chosen)
+    let half = limit.as_secs() as c_int / 2;
+    for ((level, option), value) in [
+        (ANSWERS_WANTED, 1), (ANSWERS_AFTER, half), (ANSWERS_EVERY, 1), (ANSWERS_LIMIT, limit.as_millis() as c_int)] {
+        // Linux only reads the value
+        check(unsafe { setsockopt(connection.as_raw_fd(), level, option, value.to_ne_bytes().as_ptr(), 4) });
+    }
+}
+
 /// The longest message that the other end takes
 pub fn largest(file: &File) -> usize {
     let size: [u8; 2] = option(file, L2CAP_OPTIONS);
@@ -109,12 +162,13 @@ pub fn listener(kind: Kind, address: &[u8]) -> File {
 }
 
 fn open(kind: Kind) -> File {
-    let (form, protocol) = match kind {
-        Kind::Management => (3, 1),
-        Kind::Serial => (1, 3),
-        Kind::Services => (5, 0),
+    let (family, form, protocol) = match kind {
+        Kind::Management => (BLUETOOTH, 3, 1),
+        Kind::Networks => (NETWORKS[0], 3, 0),
+        Kind::Serial => (BLUETOOTH, 1, 3),
+        Kind::Services => (BLUETOOTH, 5, 0),
     };
-    let raw = check(unsafe { socket(BLUETOOTH.into(), form | FLAGS, protocol) });
+    let raw = check(unsafe { socket(family.into(), form | FLAGS, protocol) });
     // The new file is nobody else's
     let file = unsafe { File::from_raw_fd(raw) };
 
@@ -145,17 +199,53 @@ fn option<const SIZE: usize>(file: &File, (level, option): (c_int, c_int)) -> [u
     value
 }
 
-/// Until something can be done with one of the files, or `until`
-pub fn wait(files: &[(&File, c_short)], until: Option<Instant>) {
-    let mut watched: Vec<_> = files
-        .iter()
-        .map(|(file, wanted)| Watched { file: file.as_raw_fd(), wanted: *wanted, happened: 0 })
-        .collect();
-    // Rounded up, so that it's really over then. -1 waits for as long as it takes
-    let milliseconds = until.map_or(-1, |until| {
-        until.saturating_duration_since(Instant::now()).as_micros().div_ceil(1000) as c_int
-    });
+/// The port `number` of all addresses, on one network
+pub fn port(number: u16, network: &str) -> UdpSocket {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, number)).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    // Linux only reads the name
+    let (level, option) = NETWORK;
+    check(unsafe { setsockopt(socket.as_raw_fd(), level, option, network.as_ptr(), network.len() as u32) });
 
-    // The entries are all there is, and Linux fills them in
-    check(unsafe { poll(watched.as_mut_ptr(), watched.len() as c_ulong, milliseconds) });
+    socket
+}
+
+/// What's there by now, for all but a serial connection one message
+pub fn read(file: &mut File) -> io::Result<Option<Vec<u8>>> {
+    // More than the longest of any kind here, which is Linux's list of networks
+    let mut data = vec![0; 16 << 10];
+    match file.read(&mut data) {
+        Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
+        Ok(size) => {
+            data.truncate(size);
+            Ok(Some(data))
+        }
+        Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The next packet that came, if there is one, with who sent it
+pub fn received(socket: &UdpSocket) -> Option<(Vec<u8>, SocketAddr)> {
+    // The longest one there is on a network
+    let mut data = vec![0; 1500];
+    match socket.recv_from(&mut data) {
+        Ok((size, from)) => {
+            data.truncate(size);
+            Some((data, from))
+        }
+        Err(error) if error.kind() == ErrorKind::WouldBlock => None,
+        Err(error) => {
+            println!("a packet didn't come in: {error}");
+            None
+        }
+    }
+}
+
+/// One that doesn't go out is asked for again, or wasn't needed
+pub fn send(socket: &UdpSocket, packet: &[u8], to: impl Into<SocketAddr>) {
+    let to = to.into();
+    if let Err(error) = socket.send_to(packet, to) {
+        println!("a packet to {to} didn't go out: {error}");
+    }
 }
