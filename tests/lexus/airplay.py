@@ -16,10 +16,10 @@ ABOUT = {"deviceID", "et", "features", "macAddress", "model", "name", "osBuildVe
          "timingPort"}
 PROTECTED = {"eiv", "ekey"}
 
-# The commands of a phone, from catplay
+# The commands of a phone, from catplay, and `updateVocoderInfo`, which a real iPhone sent in a call
 COMMANDS = {
     "disableBluetooth", "duckAudio", "hidSetInputMode", "modesChanged", "performHapticFeedback", "requestUI",
-    "suggestUI", "unduckAudio"}
+    "suggestUI", "unduckAudio", "updateVocoderInfo"}
 
 # What a car that wants the chip's proof doesn't answer without it: the phone's first request, or the one behind that
 REFUSES = {
