@@ -17,8 +17,8 @@ ASK = 0xC0185500
 IPHONE = ("05ac", "12a8")
 # Seconds the PC gets to have the dongle, and to see it leave (chosen)
 LIMIT = 30
-# Seconds for a swap with no car, 3 of them for the dongle's wait. The others are for the PC to have it again, which took
-# up to 5.3 s on Windows' side alone
+# Seconds for a swap with no car, 3 of them for the dongle's wait. The others are for the PC to have it again, which
+# took up to 5.3 s on Windows' side alone
 SWAP = 15
 STARTS = 20
 SWAPS = 100

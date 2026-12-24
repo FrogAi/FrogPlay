@@ -96,7 +96,10 @@ class Link:
             except OSError:
                 piece = b""  # What a pulled cable looks like on a device
 
-            loop.call_soon_threadsafe(self.pieces.put_nowait, piece)
+            try:
+                loop.call_soon_threadsafe(self.pieces.put_nowait, piece)
+            except RuntimeError:
+                return  # The car is done, and the phone still had something to say
 
     async def receive(self):
         while not self.arrived:

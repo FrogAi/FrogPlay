@@ -117,8 +117,8 @@ class DriveTest(unittest.TestCase):
 
 
 def make_film(path, seconds, size):
-    # As an iPhone sends it: 60 pictures a second, each in one unit, and only the first is a whole one. With the noise it
-    # has 8 Mbit/s, near the 10 that the car's part has to carry
+    # As an iPhone sends it: 60 pictures a second, each in one unit, and only the first is a whole one. With the noise
+    # it has 8 Mbit/s, near the 10 that the car's part has to carry
     subprocess.run([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
         f"testsrc=duration={seconds}:rate=60:size={size},noise=alls=50:allf=t", "-b:v", "8M", "-c:v", "libx264", "-bf",

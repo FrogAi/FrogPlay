@@ -1,7 +1,6 @@
-# Has carplay open the dongle's hotspot, set up its Bluetooth, and call an iPhone that isn't there. It needs what
-# tests/linux/dongle.py says, and `serial` as tests/linux/dongle_swap.py says
+# Has carplay open the dongle's hotspot, set up its Bluetooth, and call an iPhone that isn't there, once the pretend
+# Lexus of tests/lexus is. It needs what tests/carplay/carplay.py says, and `serial` as tests/linux/dongle_swap.py says
 import os
-import plistlib
 import re
 import shutil
 import tempfile
@@ -9,7 +8,7 @@ import unittest
 
 from pathlib import Path
 
-from tests.carplay import carplay
+from tests.carplay import carplay, lexus_by_usb, test_drive
 
 # Of Linux's settings, a bit each (BlueZ's doc/mgmt-protocol.rst). Whether the chip has the newer encryption is its own
 # matter
@@ -28,15 +27,14 @@ class DongleCarplayTest(unittest.TestCase):
 
         self.assertEqual(int(settings, 16) & ~ANY, wanted, settings)
 
-    def run_carplay(self, iphone=None):
+    def run_carplay(self, iphone=None, car=None):
         with tempfile.TemporaryDirectory() as folder:
             settings = Path(folder)
             carplay.complete_settings(settings)
-            (settings / "car").write_bytes(plistlib.dumps({}, fmt=plistlib.FMT_BINARY))
             shutil.copy(Path(os.environ["DONGLE_SETTINGS"]) / "serial", settings)
             if iphone:
                 (settings / "iphone").write_bytes(iphone)
-            log, _ = carplay.run(SECONDS, settings)
+            log, _ = carplay.run(SECONDS, settings, car)
 
         self.assertIn(f"carplay ran for {SECONDS} seconds", log)
         return log
@@ -50,7 +48,10 @@ class DongleCarplayTest(unittest.TestCase):
 
     def test_only_the_paired_iphone_is_called(self):
         # An address that no device is sold with, as its second bit says, and a key without a number to compare
-        log = self.run_carplay(bytes.fromhex("010000000002" "00" "04") + bytes(range(16)) + b"\0")
+        iphone = bytes.fromhex("010000000002" "00" "04") + bytes(range(16)) + b"\0"
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "kept"
+        # Its time counts from where the car and the dongle know each other
+        log = self.run_carplay(iphone, lambda: lexus_by_usb.drive(test_drive.INFO, folder, f"{SECONDS - 3} leave\n"))
 
         self.assertSettings(log, SET_UP)
         self.assertEqual(log.count("calling the iPhone"), 2)

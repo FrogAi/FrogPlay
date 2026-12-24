@@ -30,6 +30,7 @@ INFO_AFTER = 0.02
 MICROPHONE_AFTER = 0.13
 PICTURE_AFTER = 0.02
 RECORD_AFTER = 0.07
+REFUSES_AFTER = 0.5  # Chosen: nothing else comes from the car by then, so the phone has to go on by itself
 SETUP_AFTER = 0.01
 SOUND_AFTER = 0.49
 
@@ -44,6 +45,7 @@ class Session:
 
         self.car = car
         self.caller = asyncio.get_running_loop().create_future()
+        self.changes = asyncio.Lock()
         self.clock = None
         self.hands = None
         self.modes = modes.Modes(car.info, car.report)
@@ -75,6 +77,9 @@ class Session:
                     self.modes.hear(body["params"])
 
                 await asyncio.sleep(self.recorded + COMMANDS_AFTER - loop.time())
+                # Chosen, the hardest case for a phone: in the logs its answer to changeModes never waits for ours
+                async with self.changes:
+                    pass
             case "POST", "/feedback":
                 # That the speeds go out here is a guess, from catplay and xcertplay
                 if self.speeds:
@@ -89,7 +94,7 @@ class Session:
 
                 await asyncio.sleep(CALLS_BEFORE)
                 self.recorded = loop.time()
-                does = hands.Hands(self.command, self.car.info, self.leave, self.modes)
+                does = hands.Hands(self.changes, self.command, self.car.info, self.leave, self.modes)
                 self.hands = self.start(self.jobs, does.run(self.recorded, self.car.at_once, self.car.script))
             case "SETUP", _:
                 if "streams" in body:
@@ -271,6 +276,7 @@ class Session:
                     raise ValueError(f"The phone asks for {method} {path} by {version}")
                 # As catplay's issues have it from cars that want to pair or to sign. That it hangs up then is chosen
                 if self.car.wants_proof and method == "SETUP" and body.get("et") == 1:
+                    await asyncio.sleep(REFUSES_AFTER)
                     self.car.kept.note("car", "refused")
                     web.write(writer, "RTSP/1.0 403 Forbidden", {"CSeq": headers["cseq"]})
                     break

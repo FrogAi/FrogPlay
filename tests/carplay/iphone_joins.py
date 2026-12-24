@@ -1,15 +1,17 @@
-# Has the iPhone come to the dongle's CarPlay on five starts in a row, and says how long each step took. It needs what
-# tests/linux/dongle.py says, an iPhone beside the dongle, and in DONGLE_SETTINGS the path of a folder for the settings,
+# Has the iPhone come to the dongle's CarPlay on five starts in a row, with the pretend Lexus of tests/lexus as the car,
+# and says how long each step took. It needs what tests/carplay/carplay.py says for that, an iPhone beside the dongle,
+# and in DONGLE_SETTINGS the path of a folder for the settings,
 # outside the repository, with `serial` in it as tests/linux/dongle_swap.py says, and what a car says about itself as
 # `car`. The first time the iPhone pairs: "CarPlay Dongle" is then in its Bluetooth settings for three minutes. Run
 # it twice for ten starts, five with the iPhone locked and five with it unlocked
 import os
 import re
+import tempfile
 import unittest
 
 from pathlib import Path
 
-from tests.carplay import carplay
+from tests.carplay import carplay, lexus_by_usb
 
 STARTS = 5
 # Behind it the iPhone isn't there, or something's wrong. Ottocast's software took 15.4 at most in the car by itself
@@ -47,7 +49,9 @@ class IphoneJoinsTest(unittest.TestCase):
 
     @classmethod
     def run_carplay(cls, seconds):
-        log, paired = carplay.run(seconds, cls.settings)
+        with tempfile.TemporaryDirectory() as folder:
+            log, paired = carplay.run(seconds, cls.settings, lambda: lexus_by_usb.drive(
+                cls.settings / "car", Path(folder) / "kept", f"{seconds - 5} leave\n"))
         for name, value in paired.items():
             (cls.settings / name).write_bytes(value)
 

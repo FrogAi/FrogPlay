@@ -32,22 +32,22 @@ pub struct Invite {
 
 impl Invite {
     /// On the network with that `number`, where our address is `here`. `device` is the one that our iPhone has as a
-    /// device
-    pub fn new(number: u32, here: Ipv6Addr, device: &str) -> Self {
+    /// device. It fails when the car has just left
+    pub fn new(number: u32, here: Ipv6Addr, device: &str) -> io::Result<Self> {
         let (everyone, port) = EVERYONE_THERE;
         let place = SocketAddrV6::new(everyone, port, 0, number);
-        let names = UdpSocket::bind(place).unwrap();
-        names.join_multicast_v6(&everyone, number).unwrap();
-        names.set_multicast_loop_v6(false).unwrap();
-        names.set_nonblocking(true).unwrap();
+        let names = UdpSocket::bind(place)?;
+        names.join_multicast_v6(&everyone, number)?;
+        names.set_multicast_loop_v6(false)?;
+        names.set_nonblocking(true)?;
         linux::go_far(&names);
 
         let now = Instant::now();
-        Self {
+        Ok(Self {
             is_asked: false,
 
             callers: vec![],
-            calls: line::listener(SocketAddrV6::new(here, IPHONE_PORT, 0, number)),
+            calls: line::listener(SocketAddrV6::new(here, IPHONE_PORT, 0, number))?,
             car: None,
             everyone: place,
             look: now,
@@ -55,7 +55,7 @@ impl Invite {
             names,
             records: names::iphone_records(here, device),
             say: now,
-        }
+        })
     }
 
     pub fn wait(&self, waits: &mut Waits) {

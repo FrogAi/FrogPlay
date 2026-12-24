@@ -83,7 +83,7 @@ impl Turn {
 
         if self.invite.is_none() && let Some((number, here)) = self.network.work()? {
             println!("the car's network is there");
-            self.invite = Some((Invite::new(number, here, &self.device), SocketAddrV6::new(here, 0, 0, number)));
+            self.invite = Some((Invite::new(number, here, &self.device)?, SocketAddrV6::new(here, 0, 0, number)));
         }
         if let Some((invite, here)) = &mut self.invite && let Some(car) = invite.work() {
             if self.session.is_none() {

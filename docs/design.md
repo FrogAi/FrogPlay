@@ -84,10 +84,10 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 | Read the settings and the pairing | Linux |
 | Load the Wi-Fi driver, then the Bluetooth driver | Linux |
 | Open the hotspot | Wi-Fi driver, settings |
-| Call the paired iPhone | Hotspot open, Bluetooth ready, pairing, and a car that has asked whether this is an iPhone for CarPlay (`0x53`) |
+| Call the paired iPhone | Hotspot open, Bluetooth ready, pairing, and a car that has asked us to swap (`0x51`) |
 | Send the hotspot's details | The iPhone asks for them over Bluetooth, and the hotspot is open |
 | Answer the iPhone's address request | The iPhone is on the hotspot |
-| Tell the iPhone where our CarPlay is, so that it comes there | The iPhone says that CarPlay can start |
+| Tell the iPhone where our CarPlay is, so that it comes there | The iPhone says that CarPlay can start, and the car's description |
 | Set up the iPhone's session | The car's description |
 | Swap USB roles | The car asks |
 | Set up the car's session | The car is back as a device |
@@ -96,7 +96,7 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 - **The two halves never wait for each other, apart from two things.** The iPhone's session needs the car's description, and the car's screen needs the iPhone's first picture.
 - **The iPhone on the cable is in our program,** through what Linux calls a raw gadget: Linux passes on every question of the car, and the program answers it. Linux's usual ways can't show what an iPhone does. One refuses its sound part, which is in the configuration that the Lexus picks, one takes a single configuration, and Linux's own sound and keyboard parts look different from an iPhone's. Linux's documentation calls raw gadget a tool for tests, since a program can describe a broken device with it. Ours only ever describes this one. It has a thread of its own, so the car gets its answers while everything else still starts.
 - **The network to the car comes up by itself,** beside the accessory protocol, and neither waits for the other.
-- **No car, no call.** On a charger the iPhone is left alone and the dongle can fetch an update. The Lexus asks 0.1 s after it has seen the dongle (measured in the car), so this costs nothing there.
+- **No car, no call.** On a charger the iPhone is left alone and the dongle can fetch an update. The Lexus asks us to swap 1.0 to 1.5 s after its first question (measured in the car). A call at that question would come sooner. Whether that's worth it is for the work on the starting time.
 - **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` then writes 3 to START and takes the recovery mark away. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. Before a restart of its own, our software writes 4.
 - **The car's description is read at every start,** and the iPhone's session waits for it. The Lexus gives its screen and its controls new IDs each time (measured in the car), so an iPhone that went ahead with the last ones would have to start over.
 - **The car is held after its session is set up, before its screen opens.** The log keeps how long the car stays there, and whether it gives up.
@@ -206,7 +206,7 @@ The next start goes to the newer copy that's under its limit: 5 failed starts, o
 
 A new version that gets five starts without a car goes behind the old one, and only the version after it is fetched. That stays, since to our software a broken USB port looks the same as no car.
 
-**Storage** holds the settings, the pairing, the hotspot's name and key, the car's last description, and the log. It has no file system. Everything in it is a record like the loader's: a name, a rising number, a size, the data and a checksum, one behind the other. The newest good one with a name counts. A cut while writing leaves a bad record at the end, and the one before still counts. A block is only erased when the newest of everything in it is somewhere else, and never while sound plays, since an erase holds everything up. A version that needs a setting in a new form saves it under a new name and leaves the old one alone, so going back works.
+**Storage** holds the settings, the pairing, the hotspot's name and key, and the log. It has no file system. Everything in it is a record like the loader's: a name, a rising number, a size, the data and a checksum, one behind the other. The newest good one with a name counts. A cut while writing leaves a bad record at the end, and the one before still counts. A block is only erased when the newest of everything in it is somewhere else, and never while sound plays, since an erase holds everything up. A version that needs a setting in a new form saves it under a new name and leaves the old one alone, so going back works.
 
 The log is the one exception. It has eight blocks of its own, written one behind the other in a ring, and the oldest is erased when the next one is needed.
 

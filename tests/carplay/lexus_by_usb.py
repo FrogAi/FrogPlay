@@ -4,6 +4,7 @@ import os
 import select
 import subprocess
 import sys
+import tempfile
 import time
 import tty
 
@@ -18,7 +19,7 @@ ANSWER_LIMIT = 5
 
 def drive(info, folder, script):
     # Until the car leaves. What it found wrong is in the text of what's given back. It keeps everything in `folder`,
-    # which it makes, and `script` is a file as tests/lexus/hands.py describes it
+    # which it makes, and `script` is what tests/lexus/hands.py describes
     for driver in ["cdc_acm", "cdc_ncm"]:
         subprocess.run(["modprobe", driver], check=True)
     wait_for(PORT.exists)
@@ -37,9 +38,13 @@ def drive(info, folder, script):
             os.write(port, b"\0")
         os.read(port, 1)
 
-        return subprocess.run(
-            [sys.executable, "-m", "tests.lexus", PORT, network, info, folder, "--script", script],
-            stderr=subprocess.PIPE, text=True)
+        with tempfile.NamedTemporaryFile("w") as file:
+            file.write(script)
+            file.flush()
+
+            return subprocess.run(
+                [sys.executable, "-m", "tests.lexus", PORT, network, info, folder, "--script", file.name],
+                stderr=subprocess.PIPE, text=True)
     finally:
         os.close(port)
 

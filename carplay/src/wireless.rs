@@ -59,7 +59,7 @@ impl Session {
             without_bluetooth: false,
 
             callers: vec![],
-            calls: line::listener((Ipv4Addr::UNSPECIFIED, PORT)),
+            calls: line::listener((Ipv4Addr::UNSPECIFIED, PORT)).unwrap(),
             certificate,
             expected: None,
             iphone: None,
@@ -70,8 +70,9 @@ impl Session {
         }
     }
 
-    /// The car is gone, and the iPhone's session with it. For the next one it has to come again
+    /// Whoever is here has to come again, and nothing is left of what the iPhone said
     pub fn end(&mut self) {
+        self.callers.clear();
         self.expected = None;
         self.iphone = None;
         self.close();
@@ -336,7 +337,7 @@ pub mod tests {
         let iphone = Iphone::new(&[key().public_key().as_ref(), THEIR_ID].concat());
 
         Session {
-            without_bluetooth: false, callers: vec![], calls: line::listener((Ipv4Addr::LOCALHOST, 0)),
+            without_bluetooth: false, callers: vec![], calls: line::listener((Ipv4Addr::LOCALHOST, 0)).unwrap(),
             certificate: vec![9; 607], expected: None, iphone: None, messages: vec![], said: vec![],
             sign_in: dongle(iphone), streams: None }
     }

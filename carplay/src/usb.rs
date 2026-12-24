@@ -1,6 +1,7 @@
 //! The car as our USB device: its end of the accessory protocol, through Linux's usbfs. Its network has a driver in
 //! Linux. The numbers are from usbdevice_fs.h and chapter 9 of USB 2.0.
 
+use std::collections::VecDeque;
 use std::ffi::{c_int, c_uchar, c_uint, c_void};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
@@ -87,13 +88,15 @@ impl Usb {
             sending: Transfer::new(to_car),
 
             incoming: vec![0; PACKET],
-            outgoing: vec![0; LONGEST],
+            outgoing: vec![],
         })
     }
 
     /// Hands everything on, both ways and one packet at a time, until `turn` ends or the car is gone
     pub fn pass(&mut self, turn: &mut File) -> io::Result<()> {
         let mut is_sending = false;
+        let mut packet = vec![0; LONGEST];
+        let mut waiting = VecDeque::new();
         submit(&self.file, &mut self.reading, &mut self.incoming)?;
 
         loop {
@@ -109,24 +112,26 @@ impl Usb {
                     submit(&self.file, &mut self.reading, &mut self.incoming)?;
                 }
             }
-            if !is_sending {
-                match turn.read(&mut self.outgoing) {
+            // Also while the car takes nothing, since the turn can end then. There are never more than the few packets
+            // that the protocol lets go without an answer
+            loop {
+                match turn.read(&mut packet) {
                     Ok(0) => return Ok(()),
-                    Ok(size) => {
-                        submit(&self.file, &mut self.sending, &mut self.outgoing[..size])?;
-                        is_sending = true;
-                    }
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                    Ok(size) => waiting.push_back(packet[..size].to_vec()),
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                     Err(error) => return Err(error),
                 }
+            }
+            if !is_sending && let Some(next) = waiting.pop_front() {
+                self.outgoing = next;
+                submit(&self.file, &mut self.sending, &mut self.outgoing)?;
+                is_sending = true;
             }
 
             // Linux says that it can be written to when a transfer is done
             let mut waits = Waits::default();
             waits.writable(&self.file);
-            if !is_sending {
-                waits.readable(turn);
-            }
+            waits.readable(turn);
             waits.wait();
         }
     }

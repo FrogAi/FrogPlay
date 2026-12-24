@@ -21,6 +21,8 @@ use watchdog::{feed, hang, open_watchdog};
 
 // It took about ten seconds until now, so with room (chosen)
 const PC: Duration = Duration::from_secs(60);
+// For the drive, which takes about 15 seconds. When the PC's end stops early, nothing tells the dongle (chosen)
+const LIMIT: Duration = Duration::from_secs(60);
 
 // Linux's number for its network with nobody else on it, where the drive's iPhone is
 const ALONE: u32 = 1;
@@ -33,10 +35,13 @@ fn main() {
     let _port = usb_line::wait_for_pc(PC, || feed(&mut watchdog));
     let mut drive = Command::new("/drive").args(["--exact", "--ignored", "--nocapture", "drive::a_drive"])
         .envs([("CABLE", usb_line::PORT), ("DRIVE", "/film"), ("IPHONE", "0")]).spawn().unwrap();
-    gadget::wait_until(Duration::MAX, || {
+    let has_ended = gadget::wait_until(LIMIT, || {
         feed(&mut watchdog);
         drive.try_wait().unwrap().is_some()
     });
+    if !has_ended {
+        drive.kill().unwrap();
+    }
     println!("the drive ends with {}", drive.wait().unwrap());
     hang();
 }

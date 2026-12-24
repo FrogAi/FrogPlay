@@ -13,6 +13,7 @@ from tests.linux import dongle, emulator
 from tools.launcher import build
 
 FILM = 5  # Seconds. Chosen, since the dongle's memory holds it three times
+LIMIT = 60  # Seconds, as start_drive.rs has it
 
 
 class DongleDriveTest(unittest.TestCase):
@@ -20,13 +21,13 @@ class DongleDriveTest(unittest.TestCase):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         film = folder / "film.h264"
         test_drive.make_film(film, FILM, "1280x480")
-        (folder / "script").write_text(f"1.6 picture\n{FILM + 4} leave\n")
 
         cars = []
         log = emulator.log(dongle.start(
             Path(os.environ["DONGLE_SWAP_LINUX"]), "start_drive.rs", "",
             {"/drive": carplay.drives("--release", "--target", build.DONGLE), "/film/film.h264": film},
-            beside=lambda: cars.append(lexus_by_usb.drive(test_drive.INFO, folder / "kept", folder / "script"))))
+            LIMIT, lambda: cars.append(
+                lexus_by_usb.drive(test_drive.INFO, folder / "kept", f"1.6 picture\n{FILM + 4} leave\n"))))
         print(log)
 
         [car] = cars

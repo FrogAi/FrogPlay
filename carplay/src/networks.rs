@@ -68,8 +68,9 @@ impl CarNetwork {
             return Ok(None);
         };
         // Linux gathers small packets into one transfer before the car gets them, and by its code it can lose one then.
-        // With no time for that and room for only one, each goes out by itself. A car that takes even less refuses the
-        // second, and another driver than the cable's has neither
+        // With no time for that each goes out by itself. Each time it also gets memory for the longest transfer, 32 KB
+        // in one piece, which may not be there, so that's made shorter. A car that takes even less refuses the second,
+        // and another driver than the cable's has neither
         for (setting, value) in [("tx_timer_usecs", "0"), ("tx_max", "3500")] {
             let _ = fs::write(format!("/sys/class/net/{name}/cdc_ncm/{setting}"), value);
         }

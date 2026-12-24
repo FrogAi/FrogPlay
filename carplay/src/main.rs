@@ -103,6 +103,8 @@ fn main() {
 
         if turn.is_none() && let Some((cable, _)) = turns.as_ref().and_then(linux::accepted) {
             turn = Some(Turn::new(cable, &id));
+            // One that came without a car is none that this car has heard of
+            session.end();
         }
         if let Some(current) = &mut turn && let Err(error) = current.work(&mut session) {
             println!("the car's turn ends: {error}");
@@ -151,9 +153,10 @@ fn main() {
 
         if !bluetooth.is_connected() {
             wanted.clear();
-        } else if let Some(device) = hotspot.device() && turn.as_ref().is_some_and(|turn| turn.car().is_some()) {
+        } else if let Some(device) = hotspot.device() {
             // The iPhone hears about this car first of all, so it only comes once the car has said it
-            for next in wanted.drain(..) {
+            let is_known = turn.as_ref().is_some_and(|turn| turn.car().is_some());
+            for next in wanted.extract_if(.., |next| is_known || *next == Next::Hotspot) {
                 if next == Next::Hotspot {
                     println!("the iPhone gets the hotspot's details");
                     bluetooth.send(&phone::hotspot(&password));

@@ -116,6 +116,8 @@ impl Session {
             let setup = session.setup(vec![("et", 1.into())]);
             session.tasks.push_back(Task::Setup(setup));
         }
+        // So that `wait` has something to wait for
+        session.go_on();
 
         Ok(session)
     }
@@ -254,7 +256,7 @@ impl Session {
 
     // Asks what's next, unless something is under way
     fn go_on(&mut self) {
-        while self.asked.is_none() && let Some(task) = self.tasks.pop_front() {
+        while let Some(task) = self.next() {
             let (what, kind, body) = match &task {
                 Task::Answer(body) => {
                     self.is_deciding = false;
@@ -333,6 +335,21 @@ impl Session {
     }
 
     // Our first request, but for the proof. We offer nothing beyond the usual, and the Lexus never agreed to any of it
+    // An answer only waits until the commands in front of it are on their way, since the car may leave us without one of
+    // its own until then
+    fn next(&mut self) -> Option<Task> {
+        if self.asked.is_none() {
+            return self.tasks.pop_front();
+        }
+
+        let first = self.tasks.iter().position(|task| matches!(task, Task::Answer(_) | Task::Command(_)))?;
+        if matches!(self.tasks[first], Task::Command(_)) {
+            return None;
+        }
+
+        self.tasks.remove(first)
+    }
+
     fn setup(&self, more: Vec<(&'static str, Value)>) -> Value {
         let mut said = map([
             ("deviceID", self.device.as_str().into()),

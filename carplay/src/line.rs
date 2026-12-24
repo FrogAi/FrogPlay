@@ -34,7 +34,7 @@ pub struct Line {
 
 impl Door {
     pub fn new(pieces: Pieces) -> Self {
-        Self { calls: listener((Ipv4Addr::UNSPECIFIED, 0)), line: None, pieces: Some(pieces) }
+        Self { calls: listener((Ipv4Addr::UNSPECIFIED, 0)).unwrap(), line: None, pieces: Some(pieces) }
     }
 
     /// The line, once it's open
@@ -154,9 +154,9 @@ pub fn called(calls: &TcpListener) -> Option<(OwnedFd, IpAddr)> {
 }
 
 /// Open to calls at an address and its port, or at one that Linux picks when it's 0
-pub fn listener(address: impl ToSocketAddrs) -> TcpListener {
-    let calls = TcpListener::bind(address).unwrap();
-    calls.set_nonblocking(true).unwrap();
+pub fn listener(address: impl ToSocketAddrs) -> io::Result<TcpListener> {
+    let calls = TcpListener::bind(address)?;
+    calls.set_nonblocking(true)?;
 
-    calls
+    Ok(calls)
 }

@@ -7,7 +7,6 @@
 import json
 import os
 import subprocess
-import tempfile
 import unittest
 
 from pathlib import Path
@@ -42,10 +41,7 @@ class IphonePictureTest(unittest.TestCase):
         cls.folder = Path(os.environ["DONGLE_DRIVE"])
 
         def car():
-            with tempfile.NamedTemporaryFile("w") as file:
-                file.write(script())
-                file.flush()
-                cls.car = lexus_by_usb.drive(settings / "car", cls.folder, file.name)
+            cls.car = lexus_by_usb.drive(settings / "car", cls.folder, script())
 
         cls.log, _ = carplay.run(SECONDS, settings, car)
         cls.lines = [json.loads(line) for line in (cls.folder / "session.jsonl").read_text().splitlines()]

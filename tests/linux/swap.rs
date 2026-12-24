@@ -264,6 +264,9 @@ fn main() {
             car.leave();
             assert!(wait_until(LIMIT, || linux::read(&mut turn).is_err()), "the turn goes on");
             println!("the turn ended with the car");
+        } else {
+            // It's still there, and takes nothing anymore
+            turn.write_all(&[2; 6]).unwrap();
         }
         drop(turn);
 

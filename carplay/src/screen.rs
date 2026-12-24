@@ -38,7 +38,7 @@ impl Screen {
         let cipher = Cipher::new(secrecy::stream_key(secret, number), [0; 8]);
 
         Self {
-            calls: line::listener((Ipv4Addr::UNSPECIFIED, 0)),
+            calls: line::listener((Ipv4Addr::UNSPECIFIED, 0)).unwrap(),
             cipher,
             stream: None,
 

@@ -29,7 +29,8 @@ RESOURCES = {
 
 
 class Hands:
-    def __init__(self, command, info, leave, who_has):
+    def __init__(self, changes, command, info, leave, who_has):
+        self.changes = changes
         self.command = command
         self.leave = leave
         self.modes = who_has
@@ -68,7 +69,8 @@ class Hands:
             raise ValueError(f"The car can't do {action}")
 
     async def change(self, *resources):
-        self.modes.settle(resources, await self.command("changeModes", params={"resources": resources}))
+        async with self.changes:
+            self.modes.settle(resources, await self.command("changeModes", params={"resources": resources}))
 
     # That reports go this way, and a press is one down and one up, is a guess, from catplay
     async def report(self, control, data):
