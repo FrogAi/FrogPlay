@@ -284,7 +284,7 @@ With music and a moving map at 10 Mbit/s (chosen). A call takes the music's plac
 
 What Wi-Fi, USB, encryption and sound really take together has to stay under half, and the chip under 80 °C over ten minutes at the desk. Added up, the first four rows are 49, and ten minutes with the processor full ended at 64 °C.
 
-All of it together is only measured without Wi-Fi so far. With a film of 9 Mbit/s and a call, `carplay` takes 40 on the dongle, with its encryption, the call, and what Linux does for it when it reads and writes. Linux takes 11 more by itself. Wi-Fi's 23 at that rate would make it 74, which is over the 70. But the film came from a made-up iPhone on the dongle, whose connection costs time too, and that goes when a real one sends it. So the first ten minutes with an iPhone show whether this holds (`tests/carplay/iphone_picture.py`). If it doesn't, the first thing to save is in the main loop: it asks each of its files by itself whether something came, which is up to a third of the time that it spends in Linux.
+All of it together took 52 and 61 in two runs of eleven minutes at the desk, with a real iPhone's song and pictures at 3.7 and 4.5 Mbit/s (`tests/carplay/iphone_picture.py`). A call takes 3 more than a song. A film of 9 Mbit/s would go over the 70, but no iPhone has sent that much for this long. If one does, the first thing to save is in the main loop: it asks each of its files by itself whether something came, which is up to a third of the time that it spends in Linux.
 
 ### Time
 
