@@ -100,8 +100,11 @@ def install(backup, software, country):
     }
     # The dongle keeps the rest of its settings itself
     start, end = place("settings")
-    if "country" not in records.settings(now[start:end]):
-        parts |= {"log": b"", "settings": records.write_settings({"country": country.encode()})}
+    settings = records.settings(now[start:end])
+    if not settings:
+        parts["log"] = b""
+    if settings.get("country") != country.encode():
+        parts["settings"] = records.write_settings(settings | {"country": country.encode()})
     wanted = replaced(now, parts)
 
     start, end = place("loader")

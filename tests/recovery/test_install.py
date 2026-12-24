@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from loader import build
-from tools.recovery import flash, install, memory, records, second_stage
+from tools.recovery import flash, forget, install, memory, records, second_stage
 
 
 class Dongle:
@@ -141,16 +141,19 @@ class InstallTest(unittest.TestCase):
         self.assertLessEqual(dongle.cuts.keys(), {"nothing", "ottocast", "recovery", 1})
         self.assertEqual(dongle.next_start(dongle.now), 1)
 
-        # The next version finds the same loader, and leaves what the dongle keeps
-        start, end = install.place("log")
-        dongle.now[start:start + 5] = b"a log"
+        # The next version finds the same loader, and leaves what the dongle keeps but for a country that was wrong
+        kept = {"carplay": b"1", "country": b"US", "iphone": b"2", "key": b"3"}
+        dongle.now = install.replaced(dongle.now, {"log": b"a log", "settings": records.write_settings(kept)})
         dongle.cuts.clear()
         install.install(dongle.backup, self.software(2), "DE")
         self.assertEqual(dongle.starts, install.TIMES)
         self.assertLessEqual(dongle.cuts.keys(), {"recovery", 1, 2})
         self.assertEqual(dongle.next_start(dongle.now), 2)
         self.assertEqual(self.in_part("log")[:5], b"a log")
-        self.assertEqual(records.settings(self.in_part("settings")), {"country": b"US"})
+        self.assertEqual(records.settings(self.in_part("settings")), kept | {"country": b"DE"})
+
+        forget.forget()
+        self.assertEqual(records.settings(self.in_part("settings")), {"country": b"DE", "key": b"3"})
 
         # One with another loader is tried again
         dongle.cuts.clear()
@@ -266,6 +269,9 @@ class InstallTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "rootfs has changed"):
             install.install(self.dongle.backup, software, "US")
         self.dongle.now[start] ^= 1
+
+        with self.assertRaisesRegex(ValueError, "our software's settings"):
+            forget.forget()
 
         for value, reason in [("FLASH", "flash chip"), ("STARTUP_STAGES", "startup stages")]:
             with mock.patch.object(install, value, ""), self.assertRaisesRegex(ValueError, reason):

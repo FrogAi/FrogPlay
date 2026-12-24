@@ -1,5 +1,6 @@
 # Has a dongle with our software go into USB recovery, which nothing but its own software can do with the case closed.
-# It has to be attached to WSL, as the iPhone that it poses as. In WSL as root, from the project's folder:
+# It has to be attached to WSL, as the iPhone that it poses as. One that's there already stays. In WSL as root, from the
+# project's folder:
 #   python3 -B -m tools.recovery.ask
 import ctypes
 import fcntl
@@ -52,7 +53,8 @@ if __name__ == "__main__":
         except BrokenPipeError:
             continue
     else:
-        sys.exit("No dongle with our software is attached")
+        if not memory.in_recovery():
+            sys.exit("No dongle with our software is attached to WSL")
 
     memory.wait_until_recovery(True)
     print("The dongle is in USB recovery")

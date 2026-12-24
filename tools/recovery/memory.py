@@ -70,6 +70,10 @@ def in_order(kept):
     return log[start:] + log[:start]
 
 
+def in_recovery():
+    return any(map(is_recovery, Path("/sys/bus/usb/devices").glob("*/idVendor")))
+
+
 def is_recovery(maker):
     # The tests' own USB device has the same numbers, but it's a fast one (480), and recovery isn't
     return maker.read_text().strip() == VENDOR and maker.with_name("speed").read_text().strip() == "12"
@@ -143,9 +147,9 @@ def start(linux, programs=None, arguments=""):
 def wait_until_recovery(wanted, limit=LIMIT):
     end = time.monotonic() + limit
     # Asking xfel instead could hang it, when the dongle leaves in the middle of its answer
-    while any(map(is_recovery, Path("/sys/bus/usb/devices").glob("*/idVendor"))) != wanted:
+    while in_recovery() != wanted:
         if time.monotonic() > end:
-            raise TimeoutError(f"Waited {limit} s for the dongle's USB recovery to be {wanted}")
+            raise TimeoutError(f"Nothing changed for {limit} s. Look whether usbipd still hands the dongle to WSL")
         time.sleep(0.5)
 
 
