@@ -108,7 +108,7 @@ def check(folder, groups):
     if groups:
         print(f"Every {' and '.join(groups)} test passed. The programs they passed on are in {passed}")
     else:
-        print(f"No test has run. The programs are in {passed}")
+        print(f"No test has run. {passed} names the programs that were built")
 
 
 def run_group(word, needed):
@@ -127,8 +127,11 @@ def run_group(word, needed):
 if __name__ == "__main__":
     # Otherwise these lines come behind the tests' and the tools' in a file
     sys.stdout.reconfigure(line_buffering=True)
-    folder, *groups = sys.argv[1:]
-    groups = groups or GROUPS
-    if groups == ["none"]:
+    folder, *words = sys.argv[1:]
+    if words == ["none"]:
         groups = []
+    elif words:
+        groups = words
+    else:
+        groups = GROUPS
     check(Path(folder).resolve(), groups)

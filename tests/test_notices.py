@@ -19,6 +19,13 @@ class NoticesTest(unittest.TestCase):
 
         self.assertEqual(notices.texts(self.library), ["ISC License", "Copyright 2015 Brian Smith."])
 
+    def test_copyright_that_goes_on_in_the_next_line_stays_whole(self):
+        (self.library / "LICENSE").write_text("ISC License")
+        (self.library / "lib.rs").write_text("/* Copyright (c) 2005 Free Standards Group, and\n *   Red Hat, Inc. */\n")
+
+        self.assertEqual(
+            notices.texts(self.library), ["ISC License", "Copyright (c) 2005 Free Standards Group, and Red Hat, Inc."])
+
     def test_library_without_a_license_text_is_refused(self):
         with self.assertRaises(SystemExit):
             notices.texts(self.library)

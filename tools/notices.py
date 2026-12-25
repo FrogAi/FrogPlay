@@ -19,7 +19,9 @@ def copyrights(folder):
     lines = set()
     for file in folder.rglob("*"):
         if file.suffix in [".S", ".c", ".h", ".rs", ".s"]:
-            lines.update(line.strip() for line in re.findall(r'Copyright [^\n"*\\]+', file.read_text()))
+            # One that ends like this goes on in the next line
+            text = re.sub(r"(Copyright .*(?:,|\band))\s*\n\W*", r"\1 ", file.read_text())
+            lines.update(line.strip() for line in re.findall(r'Copyright [^\n"*\\]+', text))
 
     return "\n".join(sorted(lines))
 
@@ -106,7 +108,8 @@ if __name__ == "__main__":
 
     for name, version in crates:
         [folder] = Path(build.CARGO_HOME).glob(f"registry/src/*/{name}-{version}")
-        parts[folder.name] = texts(folder)
+        # Some licenses ask for where the code is
+        parts[f"{folder.name}, from https://crates.io/crates/{name}/{version}"] = texts(folder)
 
     with target.open("w") as file:
         for name, part in sorted(parts.items()):

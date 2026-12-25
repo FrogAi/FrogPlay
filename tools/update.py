@@ -1,7 +1,7 @@
 # Makes the file that a dongle updates itself with, out of what tools/pack.py made. In WSL, from the project's folder:
 #   python3 -B -m tools.update <software> <private key> <new file>
 # The private key is made once and stays out of the project. Its other half goes into carplay/publisher, below the
-# address where dongles look for the file:
+# address where dongles look for the file, over https with TLS 1.3, from a server that can give a part of it:
 #   openssl genpkey -algorithm ed25519 -out <private key>
 #   openssl pkey -in <private key> -outform DER -pubout | tail -c 32 | xxd -p -c 32
 #
