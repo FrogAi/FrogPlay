@@ -117,7 +117,7 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 - **The iPhone on the cable is in our program,** through what Linux calls a raw gadget: Linux passes on every question of the car, and the program answers it. Linux's usual ways can't show what an iPhone does. One refuses its sound part, which is in the configuration that the Lexus picks, one takes a single configuration, and Linux's own sound and keyboard parts look different from an iPhone's. Linux's documentation calls raw gadget a tool for tests, since a program can describe a broken device with it. Ours only ever describes this one. It has a thread of its own, so the car gets its answers while everything else still starts.
 - **The network to the car comes up by itself,** beside the accessory protocol, and neither waits for the other.
 - **No car, no call.** On a charger the iPhone is left alone and the dongle can fetch an update. The Lexus asks us to swap 1.0 to 1.5 s after its first question (measured in the car). A call at that question would come sooner. Whether that's worth it is for the work on the starting time.
-- **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` says so, and `init` writes 3 to START and takes the recovery mark away. When that takes more than 20 seconds (chosen, ten times what it takes), `init` restarts the dongle. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. A 4 in START is for a restart that was planned: the one into USB recovery that the PC asks for, the one after an update, and the ones from the settings page. For the last three `carplay` ends, and `init` writes down what's still in memory for the log of starts and restarts the dongle.
+- **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` says so, and `init` writes 3 to START and takes the recovery mark away. When that takes more than 20 seconds (chosen, six times what it took from the flash), `init` restarts the dongle. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. A 4 in START is for a restart that was planned: the one into USB recovery that the PC asks for, the one after an update, and the ones from the settings page. For the last three `carplay` ends, and `init` writes down what's still in memory for the log of starts and restarts the dongle.
 - **The car's description is read at every start,** and the iPhone's session waits for it. The Lexus gives its screen and its controls new IDs each time (measured in the car), so an iPhone that went ahead with the last ones would have to start over.
 - **The car is held after its session is set up, before its screen opens.** The log keeps how long the car stays there, and whether it gives up.
 - **The hotspot stays up when the iPhone is slow.** Ottocast's software takes it down after 12 s and starts over, which lost about 21 s each time (measured in the car).
@@ -132,8 +132,8 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 | Ottocast's two startup stages | 0.34 | measured in ten starts |
 | The small loader reads Linux | 0.4 | measured, 1.9 MB with its checksum. The flash alone would take half of that at 80 Mbit/s |
 | Linux unpacks itself | 0.6 to 0.9 | estimated |
-| Linux until the first program | 0.3 | measured |
-| Drivers, random numbers, the hotspot | 1.4 | measured, with the drivers inside Linux |
+| Linux until the first program | 0.2 | measured |
+| Drivers, random numbers, the hotspot | 0.9 | measured from memory. Reading the files from the flash comes on top |
 
 | From the hotspot to the first picture | Seconds | From |
 | :- | -: | :- |
@@ -232,10 +232,10 @@ When a car asks, the update ends where it is and the hotspot comes back. An iPho
 | 0 | 384 | Ottocast's startup stages. Never written |
 | 384 | 256 | Ottocast's start settings. Never written |
 | 640 | 64 | The small loader. Written once |
-| 704 | 2,176 | Linux, copy A |
-| 2,880 | 2,176 | Linux, copy B |
-| 5,056 | 4,352 | Drivers, firmware and programs, copy A |
-| 9,408 | 4,352 | Drivers, firmware and programs, copy B |
+| 704 | 2,432 | Linux, copy A |
+| 3,136 | 2,432 | Linux, copy B |
+| 5,568 | 4,096 | Drivers, firmware and programs, copy A |
+| 9,664 | 4,096 | Drivers, firmware and programs, copy B |
 | 13,760 | 128 | Which copy goes first |
 | 13,888 | 832 | Spare |
 | 14,720 | 64 | Ottocast's `private`. Never written |
@@ -255,34 +255,34 @@ A new version that gets five starts without a car goes behind the old one, and o
 
 **The install** writes all of it over USB recovery (`tools/recovery/install.py`). First Ottocast's U-Boot starts the loader 20 times from memory, with a copy that lies where only Ottocast's update mode looks. Then the loader goes in, then everything else, and the record last. At the first install, a loss of power before the loader leaves Ottocast's software, and one after it leads back to USB recovery. On a dongle that has our software already, both lead there. Only the half second while the loader is written has nothing to fall back on, and the one in which going back to Ottocast's software writes the start of that.
 
-**The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. Each begins with its number, its first start, and a checksum of both.
+**The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. That holds up all other reading from the flash, so it's done once the dongle is ready when less than 8 KB are left. Each begins with its number, its first start, and a checksum of both.
 
 ## The log of starts
 
-The last 100 starts. It's what our programs print anyway, and Linux's own errors, so one line in the code serves the tests and the car. Nothing in it says who was called, what was played or where the car was.
+The last starts: at least 260 without a car, or 49 in which a lot goes on in CarPlay (counted from 1.5 KB for one and 8 for the other, both measured). It's what our programs print anyway, and Linux's own errors, so one line in the code serves the tests and the car. Nothing in it says who was called, what was played or where the car was.
 
 - A line is `<start> <milliseconds since Linux started> <what> <more>`, such as `212 1685 hotspot open`.
 - The first line of a start has our version and which copy that is, how many starts in a row failed before it, how far the chip's clock was when the loader began, and how the last start ended: the power went, a crash, or a planned restart. After a crash, the end of Linux's kept log follows.
 - Then comes a line when each step in "The order of a start" is reached, and one with why each session ended. What the car or the iPhone says and nobody here knows is there by its number and size, never with what was in it.
 - When the dongle is ready, when CarPlay runs and when that ends, `init` adds how busy the processor was and what memory is left. That's for the car visits and goes after them.
 - `init` takes out every hardware address.
-- Lines are written while CarPlay comes up, the last one with the first picture, since the car may take the power without a session's end. While CarPlay runs they wait in memory, the newest 64 KB (chosen), and are written when it ends.
+- Lines are written while CarPlay comes up, the last one with the first picture, since the car may take the power without a session's end. While CarPlay runs they wait in memory, the newest 16 KB (chosen), and are written when it ends.
 - The PC prints it over USB recovery (`tools/recovery/log.py`).
 
 ## Limits
 
-A piece that goes over its limit fails the tests, so nobody finds out in the car. A limit is a ceiling with room above what was measured, and it only moves with a reason written here.
+The tests fail when Linux, or the one file with everything else, doesn't fit its place in the flash. A limit is a ceiling with room above what was measured, and it only moves with a reason written here.
 
 ### Flash, one copy
 
 | What | KB at most | Now |
 | :- | -: | :- |
-| Linux with `init`, on its own 2,176 | 2,176 | 2,102, measured |
-| Drivers, firmware, country rules, `hostapd` | 1,700 | 1,444, measured, packed |
+| Linux with `init`, on its own 2,432 | 2,432 | 2,102, measured. Its place was 2,176, so an update could have added 74 at most, and it got 256 from the rest, which has more to spare. Packed so that it unpacks 0.4 s sooner, it would take 3,000 |
+| Drivers, firmware, country rules, `hostapd` | 1,600 | 1,444, measured, packed |
 | `wpa_supplicant` | 500 | 452, measured, packed |
 | `carplay` | 1,600 | 1,424, measured, packed as the flash has it. The secure download takes more than was estimated, so 200 of the limit are from the drivers, which don't need them |
-| Letters and pictures of the settings page | 300 | 72, measured, packed |
-| **All but Linux, on 4,352** | **4,100** | 3,384, measured, packed into one file |
+| Letters and pictures of the settings page | 200 | 72, measured, packed |
+| **All but Linux, on 4,096** | **3,900** | 3,384, measured, packed into one file |
 
 ### Memory
 
@@ -318,15 +318,15 @@ All of it together took 52 and 61 in two runs of eleven minutes at the desk, wit
 
 | What | At most | Now |
 | :- | -: | :- |
-| From Linux's start to the open hotspot, the middle one of ten starts | 2.0 s | 1.7 s, measured |
+| From Linux's start to the open hotspot, the middle one of ten starts | 2.0 s | 1.06 s, measured in two starts from memory. The installed version before took 3.49 from the flash, and this one isn't measured there yet |
 | The same, against the last version | 0.1 s slower | the least that ten starts can show |
-| The log's share of a start | 0.1 s | not built |
+| The log's share of a start | 0.1 s | not measured |
 | The settings page's share | 0.1 s | not measured |
 | One step of the settings page, in which the loop does nothing else | 73 ms, the sound that the car has ahead | 44 ms, measured |
 | The updater's share | 0.1 s | not measured |
 | A picture, from its last byte in to its last byte out | 17 ms | one picture at 60 a second |
 | Any picture late, or Wi-Fi silent | 0.5 s | 0.36 s of silence at most in an hour at 25 Mbit/s, measured |
 | A pause or a skip on the iPhone, until it's heard | 0.5 s | 0.14 and 0.44, counted |
-| From a crash of `carplay` back to a picture | 10 s (chosen) | not built. The car's half alone took Ottocast's 4.7 |
+| From a crash of `carplay` back to a picture | 10 s (chosen) | 0.8 to 1.0 until the dongle is ready again, measured. The rest isn't. The car's half alone took Ottocast's 4.7 |
 
 Each share is the upper end of the measured difference's 90% range, over ten starts with the feature and ten without.

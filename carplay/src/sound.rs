@@ -67,7 +67,8 @@ pub struct Sound {
     is_live: bool,
 
     // For the log: how many packets were asked for again, couldn't be unpacked, came, and never came, how often none
-    // was left, which is once at the end of a sound that's played out, and how many waited at the least
+    // was left, which is once at the end of a sound that's played out, and how many waited at the least, when it began
+    // or the next one came
     asked: usize,
     broken: usize,
     came: usize,
@@ -177,6 +178,7 @@ impl Sound {
             }
 
             self.turn = Some(*self.held.first_key_value()?.0);
+            self.least = self.least.min(self.held.len());
             if self.music.is_some() {
                 self.decoder = Some(Decoder::Aac(Box::new(aac())));
             } else {
@@ -257,6 +259,9 @@ impl Sound {
             return None;
         }
 
+        if self.turn.is_some() {
+            self.least = self.least.min(self.held.len());
+        }
         if number > latest + 1 {
             self.again = Some(Instant::now());
         }
@@ -283,7 +288,6 @@ impl Sound {
             return false;
         }
 
-        self.least = self.least.min(self.held.len());
         self.turn = Some(turn + 1);
         let packet = self.held.remove(&turn);
         let mut samples = decoder.unpack(packet.as_deref());
@@ -439,6 +443,24 @@ mod tests {
         assert!(sound.held.is_empty());
         sound.receive(&mut packet(10));
         assert!(begins(&mut sound));
+    }
+
+    #[test]
+    fn counts_what_waits_until_the_next_one_comes() {
+        let (mut sound, _iphone) = pair();
+        for number in 0..3 {
+            sound.receive(&mut packet(number));
+        }
+        assert!(begins(&mut sound));
+        assert_eq!(sound.least, 3);
+
+        // One is unpacked
+        sound.receive(&mut packet(3));
+        assert_eq!(sound.least, 2);
+
+        // Its end says nothing about that
+        sound.take(4 * SAMPLES, Format::MUSIC);
+        assert_eq!((sound.dry, sound.least), (1, 2));
     }
 
     #[test]

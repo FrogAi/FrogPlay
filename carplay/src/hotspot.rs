@@ -4,9 +4,12 @@
 use std::fs::File;
 use std::io::Write;
 use std::net::{Ipv4Addr, UdpSocket};
+use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
+
+use aws_lc_rs::pbkdf2;
 
 use crate::addresses::{ASKER, Addresses, Answer, DEVICE, DONGLE, GIVER, SHARED};
 use crate::linux::{self, Kind, Waits};
@@ -19,6 +22,8 @@ const SETTINGS: &str = include_str!("../../radio/hostapd.conf");
 
 // The part of a message about a network that has its Wi-Fi's address
 const DEVICE_PART: u16 = 1;
+// How often a password is hashed to a Wi-Fi's key (IEEE 802.11, annex J.4)
+const ROUNDS: NonZeroU32 = NonZeroU32::new(4096).unwrap();
 
 pub struct Hotspot {
     addresses: Addresses,
@@ -59,7 +64,7 @@ impl Hotspot {
             id: id.into(),
             networks,
             running: None,
-            settings: format!("{SETTINGS}country_code={country}\nssid={NAME}\nwpa_passphrase={password}\n"),
+            settings: format!("{SETTINGS}country_code={country}\nssid={NAME}\nwpa_psk={}\n", key(NAME, password)),
         }
     }
 
@@ -206,4 +211,23 @@ impl Drop for Running {
 /// The one that the hotspot is on
 pub fn channel() -> u8 {
     SETTINGS.lines().find_map(|line| line.strip_prefix("channel=")).unwrap().parse().unwrap()
+}
+
+/// A Wi-Fi's key by its name and password. hostapd takes 0.13 seconds for it, and only when all else is ready
+fn key(name: &str, password: &str) -> String {
+    let mut key = [0; 32];
+    pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA1, ROUNDS, name.as_bytes(), password.as_bytes(), &mut key);
+
+    key.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_standards_own_example() {
+        // IEEE 802.11-2020, J.4.2
+        assert_eq!(key("IEEE", "password"), "f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e");
+    }
 }

@@ -36,15 +36,15 @@ const TICKS: u64 = 3;
 const FIRST_TRY: u32 = 1;
 const GOOD: u32 = 3;
 
-// Until the start has to be good. That took 2 seconds on the dongle, so with a lot of room (chosen)
+// Until the start has to be good. That took 3.5 seconds on the dongle, so with a lot of room (chosen)
 const LIMIT: Duration = Duration::from_secs(20);
 // How long a good start waits for CarPlay before it counts as good without it (chosen)
 const NOBODY: Duration = Duration::from_secs(60);
 // How many lines of a crash are worth keeping (chosen)
 const CRASH: usize = 40;
-// As much as waits for the log at most, about 600 lines (chosen). Something that goes on and on would fill the memory,
+// As much as waits for the log at most, about 200 lines (chosen). Something that goes on and on would fill the memory,
 // and the newest lines have why a session ended
-const WAITS: usize = 64 << 10;
+const WAITS: usize = 16 << 10;
 
 // How many characters a hardware address has
 const ADDRESS: usize = 17;
@@ -136,6 +136,15 @@ fn listen(tell: Sender<News>) {
     }
 }
 
+/// Does something with the log of starts, unless that has failed before
+fn keep_log(log: &mut Option<Log<Part>>, what: impl FnOnce(&mut Log<Part>) -> io::Result<()>) {
+    if let Some(kept) = log && let Err(error) = what(kept) {
+        // Said a second time, this would come back here forever
+        *log = None;
+        println!("the log of starts ends: {error}");
+    }
+}
+
 /// How busy the processor was until now, and what memory is left. Only the car visits need it, so it goes after them
 fn load() -> String {
     let [processor, memory] = ["/proc/stat", "/proc/meminfo"].map(|file| fs::read_to_string(file).unwrap());
@@ -172,11 +181,7 @@ fn without_addresses(text: &str) -> String {
 
 fn write_down(log: &mut Option<Log<Part>>, waiting: &mut String) {
     let lines = mem::take(waiting);
-    if let Some(kept) = log && let Err(error) = kept.add(&lines) {
-        // Said a second time, this would come back here forever
-        *log = None;
-        println!("the log of starts ends: {error}");
-    }
+    keep_log(log, |log| log.add(&lines));
 }
 
 fn main() {
@@ -263,6 +268,7 @@ fn main() {
                         // Last, so a cut in between leaves the way into recovery
                         chip.set(RECOVERY, 0);
                     }
+                    keep_log(&mut log, Log::make_room);
                     ready = true;
                     until = Some(Instant::now() + NOBODY);
                     waiting += &format!("{number} {time} {}\n", load());
@@ -311,6 +317,14 @@ mod tests {
     fn no_address_stays_wherever_it_stands() {
         assert_eq!(without_addresses("left 02:00:00:00:00:01\n[ 2.0] (0A:0b:00:00:00:02), at 10:41:07 é"),
             "left <address>\n[ 2.0] (<address>), at 10:41:07 é");
+    }
+
+    #[test]
+    fn nothing_waits_for_a_log_that_failed() {
+        let mut waiting = "a line\n".into();
+        write_down(&mut None, &mut waiting);
+
+        assert_eq!(waiting, "");
     }
 
     #[test]

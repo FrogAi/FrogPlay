@@ -471,9 +471,10 @@ pub mod tests {
 
     #[test]
     fn finds_the_marker_behind_anything() {
-        for before in [[0, 0, 0], [0xff, 0x55, 0], [0xff, 0x5a, 1]] {
+        let packet = packet(ACKNOWLEDGED, 1, 0, CONTROL, &ASK);
+        for before in [&[0, 0, 0], [0xff, 0x55, 0].as_slice(), &[0xff, 0x5a, 1], &packet] {
             let mut link = Link::new(Instant::now());
-            receive(&mut link, &[before.as_slice(), &MARKER].concat());
+            receive(&mut link, &[before, &MARKER].concat());
 
             assert!(link.answered(), "{before:02x?}");
         }

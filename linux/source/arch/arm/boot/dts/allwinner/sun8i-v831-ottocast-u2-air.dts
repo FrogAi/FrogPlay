@@ -179,6 +179,7 @@
 		compatible = "jedec,spi-nor";
 		reg = <0>;
 		spi-max-frequency = <50000000>;
+		spi-rx-bus-width = <2>;
 
 		/* As in tools/recovery/flash.py */
 		partitions {
@@ -206,22 +207,22 @@
 
 			partition@b0000 {
 				label = "linux-a";
-				reg = <0xb0000 0x220000>;
+				reg = <0xb0000 0x260000>;
 			};
 
-			partition@2d0000 {
+			partition@310000 {
 				label = "linux-b";
-				reg = <0x2d0000 0x220000>;
+				reg = <0x310000 0x260000>;
 			};
 
-			partition@4f0000 {
+			partition@570000 {
 				label = "files-a";
-				reg = <0x4f0000 0x440000>;
+				reg = <0x570000 0x400000>;
 			};
 
-			partition@930000 {
+			partition@970000 {
 				label = "files-b";
-				reg = <0x930000 0x440000>;
+				reg = <0x970000 0x400000>;
 			};
 
 			partition@d70000 {

@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from loader import build
-from tools.recovery import memory
+from tools.recovery import flash, memory
 
 # QEMU has no V831. Its Orange Pi PC, with an Allwinner H3, has the same processor and watchdog, and plain memory where
 # the clock chip's words go
@@ -22,10 +22,11 @@ FLASH = 0x40200000
 STARTED = 0x43000000
 
 BLOCK = 0x10000
-BLOCKS = [0xD70000, 0xD80000]
+RECORDS, _ = flash.LAYOUT["records"]
+BLOCKS = [RECORDS, RECORDS + BLOCK]
 # Where the two copies lie in the flash
-A = 0x0B0000
-B = 0x2D0000
+A, _ = flash.LAYOUT["linux-a"]
+B, _ = flash.LAYOUT["linux-b"]
 
 FIRST_TRY = 1
 SECOND_TRY = 2

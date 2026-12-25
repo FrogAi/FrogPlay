@@ -9,6 +9,7 @@ use crate::car;
 use crate::iap2::Message;
 use crate::line::{self, Line};
 use crate::linux::Waits;
+use crate::modes;
 use crate::names::PORT;
 use crate::plist;
 use crate::requests::{self, PLIST, Request};
@@ -232,7 +233,10 @@ impl Session {
             (_, "/command") => self.hear(&asked.body)?,
             // It asks this every two seconds, and only wants an answer
             (_, "/feedback") => {}
-            ("FLUSH", _) => self.streams.as_mut()?.flush(),
+            ("FLUSH", _) => {
+                println!("the iPhone wants none of its sound any more");
+                self.streams.as_mut()?.flush();
+            }
             // One that came without having been told to has to go and wait for that
             (_, "/info") => body = describe()?,
             ("SETUP", _) => {
@@ -269,8 +273,10 @@ impl Session {
     fn hear(&mut self, body: &[u8]) -> Option<()> {
         let command = plist::read(body)?;
         let kind = command.get("type")?.text()?;
+        if let Some([screen, sound]) = modes::has(&command) {
+            println!("the iPhone says that it has the screen for good: {screen}, and the sound: {sound}");
         // It says so at each step of a finger on the touchpad
-        if kind != "performHapticFeedback" {
+        } else if kind != "performHapticFeedback" {
             println!("the iPhone says {kind}");
         }
 
@@ -279,10 +285,6 @@ impl Session {
             self.without_bluetooth = true;
         } else {
             self.said.push(Said::Command(body.into()));
-        }
-        // Who has the screen and the sound now
-        if kind == "modesChanged" {
-            println!("{:?}", command.get("params"));
         }
 
         Some(())

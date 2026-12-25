@@ -101,12 +101,12 @@ mod tests {
     use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
     use super::*;
-    use crate::flash;
     use crate::flash::tests::Pretend;
+    use crate::{copies, flash};
 
-    // Where docs/design.md has the Linux of each copy. A runs in these tests
-    const A: u32 = 0xb_0000;
-    const B: u32 = 0x2d_0000;
+    // A runs in these tests
+    const A: u32 = copies::PARTS[0].0;
+    const B: u32 = copies::PARTS[1].0;
 
     // One flash with all that an update needs, two blocks each, and with one loss of power for all of them
     const PARTS: [&str; 5] = ["records", "linux-a", "linux-b", "files-a", "files-b"];

@@ -255,12 +255,13 @@ class InstallTest(unittest.TestCase):
         other[end - 1] ^= 1
         blank = bytearray(self.dongle.backup)
         blank[start + install.IDENTITY:end] = b"\xff" * (end - start - install.IDENTITY)
+        _, room = flash.LAYOUT["linux-a"]
 
         for reason, act in {
             "another dongle": lambda: install.install(other, software, "US"),
             "another dongle, or": lambda: install.install(blank, software, "US"),
-            "holds 2228224 bytes": lambda: install.install(
-                self.dongle.backup, self.software(2, linux=0x220001), "US"),
+            f"holds {room} bytes": lambda: install.install(
+                self.dongle.backup, self.software(2, linux=room + 1), "US"),
         }.items():
             with self.subTest(reason), self.assertRaisesRegex(ValueError, reason):
                 act()

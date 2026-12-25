@@ -7,7 +7,7 @@ use crate::clock_chip::PLACE;
 use crate::flash::{self, BLOCK, Flash};
 
 // Where docs/design.md has the Linux of each copy, and the parts of the flash with that and with its files
-const PARTS: [(u32, [&str; 2]); 2] = [(0xb_0000, ["linux-a", "files-a"]), (0x2d_0000, ["linux-b", "files-b"])];
+pub const PARTS: [(u32, [&str; 2]); 2] = [(0xb_0000, ["linux-a", "files-a"]), (0x31_0000, ["linux-b", "files-b"])];
 
 // How many starts in a row may fail, for one that CarPlay never ran on and for one that it did (chosen)
 const LIMIT: u32 = 5;
@@ -48,11 +48,11 @@ impl<F: Flash> Copies<F> {
     /// `start` is what the clock chip's word says
     pub fn open(flash: F, start: u32) -> io::Result<Self> {
         let mut newest: Option<(usize, Record)> = None;
+        let mut data = vec![0; BLOCK];
         for block in 0..2 {
-            for end in (block * BLOCK..(block + 1) * BLOCK).step_by(SIZE) {
-                let mut bytes = [0; SIZE];
-                flash.read(end, &mut bytes)?;
-                if bytes == [0xff; SIZE] {
+            flash.read(block * BLOCK, &mut data)?;
+            for (place, bytes) in data.as_chunks::<SIZE>().0.iter().enumerate() {
+                if *bytes == [0xff; SIZE] {
                     break;
                 }
 
@@ -62,7 +62,7 @@ impl<F: Flash> Copies<F> {
                 }
                 let good = flash::checksum(&bytes[..SIZE - 4]) == record[15];
                 if good && newest.is_none_or(|(_, newest)| record[0] > newest[0]) {
-                    newest = Some((end, record));
+                    newest = Some((block * BLOCK + place * SIZE, record));
                 }
             }
         }
@@ -235,8 +235,8 @@ mod tests {
     use super::*;
     use crate::flash::tests::Pretend;
 
-    const A: u32 = 0xb_0000;
-    const B: u32 = 0x2d_0000;
+    const A: u32 = PARTS[0].0;
+    const B: u32 = PARTS[1].0;
 
     // How a copy behaves
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -482,6 +482,19 @@ mod tests {
         }
 
         assert!(seen.len() > 500, "{} states", seen.len());
+    }
+
+    #[test]
+    fn finds_the_newest_record_in_either_block() {
+        let mut copies = Dongle::new().copies(A);
+        for _ in 0..2 {
+            for _ in 0..BLOCK / SIZE {
+                copies.count(false).unwrap();
+            }
+
+            let found = Copies::open(copies.flash.clone(), A).unwrap();
+            assert_eq!((found.end, found.number), (copies.end, copies.number));
+        }
     }
 
     #[test]

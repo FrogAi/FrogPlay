@@ -8,6 +8,9 @@ use crate::flash::{self, BLOCK, Flash};
 const BLOCKS: usize = 8;
 // What the flash writes at once. Behind something that was cut off, only the next page is sure to be blank
 const PAGE: usize = 256;
+// When a block has less than this left, the next one is emptied ahead of time. That's about what a start with CarPlay
+// takes, measured in two of them
+const ROOM: usize = 8 << 10;
 // The number of the block, which goes up, the number of the start that began it, and the checksum of both, since a cut
 // in the middle of an erase can leave anything there
 const HEAD: usize = 12;
@@ -65,6 +68,15 @@ impl<F: Flash> Log<F> {
         Ok(())
     }
 
+    /// Emptying a block holds up all that's read from the flash, so it's done when nobody waits for that
+    pub fn make_room(&mut self) -> io::Result<()> {
+        if BLOCK - self.end < ROOM {
+            self.next_block()?;
+        }
+
+        Ok(())
+    }
+
     fn next_block(&mut self) -> io::Result<()> {
         self.block = (self.block + 1) % BLOCKS;
         self.number += 1;
@@ -113,6 +125,21 @@ mod tests {
         log.add("1 300 the first line\n").unwrap();
         log.flash.data[3 * BLOCK..][..HEAD].fill(0xfe);
 
+        assert_eq!(Log::open(log.flash).unwrap().start, 2);
+    }
+
+    #[test]
+    fn makes_room_ahead_of_time() {
+        let mut log = Log::open(Pretend::new(BLOCKS)).unwrap();
+        log.make_room().unwrap();
+        assert_eq!(log.number, 1);
+
+        log.add(&"1 300 a line\n".repeat((BLOCK - ROOM) / 13)).unwrap();
+        log.make_room().unwrap();
+        assert_eq!(log.number, 2);
+        log.add("1 400 the last line\n").unwrap();
+
+        assert!(text(&log.flash).ends_with("1 300 a line\n1 400 the last line\n"));
         assert_eq!(Log::open(log.flash).unwrap().start, 2);
     }
 

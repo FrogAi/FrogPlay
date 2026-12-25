@@ -13,6 +13,36 @@ Builds the dongle's hardware description. It can go once Linux knows the V831 it
  	sun8i-h2-plus-orangepi-zero.dtb sun8i-orangepi-zero-interface-board.dtbo
  sun8i-h3-orangepi-zero-plus2-interface-board-dtbs += \
 
+Takes 0.6 s of fixed waits out of Bluetooth's start, which held up all that comes behind it. The chip started afresh
+after 1 ms without power (measured on 2026-12-24), and 20 ms stay to be safe (chosen). Then Linux asks it every 10 ms
+until it answers, in place of every 100. It's ours, and it stays.
+
+--- a/drivers/bluetooth/hci_h5.c
++++ b/drivers/bluetooth/hci_h5.c
+@@ -31,7 +31,7 @@
+ #define H5_TX_WIN_MAX		4
+ 
+ #define H5_ACK_TIMEOUT	msecs_to_jiffies(250)
+-#define H5_SYNC_TIMEOUT	msecs_to_jiffies(100)
++#define H5_SYNC_TIMEOUT	msecs_to_jiffies(10)
+ 
+ /*
+  * Maximum Three-wire packet:
+@@ -980,12 +980,10 @@
+ 	/* The controller needs reset to startup */
+ 	gpiod_set_value_cansleep(h5->enable_gpio, 0);
+ 	gpiod_set_value_cansleep(h5->device_wake_gpio, 0);
+-	msleep(100);
++	msleep(20);
+ 
+-	/* The controller needs up to 500ms to wakeup */
+ 	gpiod_set_value_cansleep(h5->enable_gpio, 1);
+ 	gpiod_set_value_cansleep(h5->device_wake_gpio, 1);
+-	msleep(500);
+ }
+ 
+ static void h5_btrtl_close(struct h5 *h5)
+
 Builds the V831's clock driver. It can go once Linux knows the V831 itself.
 
 --- a/drivers/clk/sunxi-ng/Kconfig
@@ -45,6 +75,63 @@ Builds the V831's clock driver. It can go once Linux knows the V831 itself.
  sun8i-de2-ccu-y			+= ccu-sun8i-de2.o
  sun8i-r-ccu-y			+= ccu-sun8i-r.o
  sun9i-a80-ccu-y			+= ccu-sun9i-a80.o
+
+Switches a card slot on when Linux looks for a card there, beside the rest of the start. Linux did it ahead of that and
+held up everything for 0.18 s. It's ours, and it stays.
+
+--- a/drivers/mmc/host/sunxi-mmc.c
++++ b/drivers/mmc/host/sunxi-mmc.c
+@@ -1465,6 +1465,7 @@
+ 
+ 	/* TODO: This driver doesn't support HS400 mode yet */
+ 	mmc->caps2 &= ~MMC_CAP2_HS400;
++	mmc->caps2 |= MMC_CAP2_NO_PRESCAN_POWERUP;
+ 
+ 	ret = sunxi_mmc_init_host(host);
+ 	if (ret)
+
+Reads our files from the flash in pieces of 4 KB. Linux asks for every 512 bytes by themselves, and asking takes longer
+than reading them. With the two lines further down, 7.7 MB arrive in a second in place of 3.1 (measured on 2026-12-24).
+It's ours, and it stays.
+
+--- a/drivers/mtd/mtdblock_ro.c
++++ b/drivers/mtd/mtdblock_ro.c
+@@ -18,7 +18,7 @@
+ 	size_t retlen;
+ 	int err;
+ 
+-	err = mtd_read(dev->mtd, (block * 512), 512, &retlen, buf);
++	err = mtd_read(dev->mtd, block * 4096, 4096, &retlen, buf);
+ 	if (err && !mtd_is_bitflip(err))
+ 		return 1;
+ 	return 0;
+@@ -29,7 +29,7 @@
+ {
+ 	size_t retlen;
+ 
+-	if (mtd_write(dev->mtd, (block * 512), 512, &retlen, buf))
++	if (mtd_write(dev->mtd, block * 4096, 4096, &retlen, buf))
+ 		return 1;
+ 	return 0;
+ }
+@@ -44,7 +44,7 @@
+ 	dev->mtd = mtd;
+ 	dev->devnum = mtd->index;
+ 
+-	dev->size = mtd->size >> 9;
++	dev->size = mtd->size >> 12;
+ 	dev->tr = tr;
+ 	dev->readonly = 1;
+ 
+@@ -65,7 +65,7 @@
+ 	.name		= "mtdblock",
+ 	.major		= MTD_BLOCK_MAJOR,
+ 	.part_bits	= 0,
+-	.blksize 	= 512,
++	.blksize 	= 4096,
+ 	.readsect	= mtdblock_readsect,
+ 	.writesect	= mtdblock_writesect,
+ 	.add_mtd	= mtdblock_add_mtd,
 
 Stops the Wi-Fi driver's receive loop when reading from the radio fails. Linux counted the data as read and went on,
 while it still lay in the radio. It's Alastair D'Silva's (2fc87b00daf2), without its part for a check that Linux 6.18
@@ -139,6 +226,25 @@ once our Linux has the full one.
  
  	rtwsdio->irq_thread = NULL;
  }
+
+Leaves the radio on when Linux has nothing for it to do. That's only so for a moment before the hotspot opens and before
+it joins the home Wi-Fi, and switching it on again takes half a second (measured on 2026-12-24). It's ours, and it
+stays.
+
+--- a/drivers/net/wireless/realtek/rtw88/mac80211.c
++++ b/drivers/net/wireless/realtek/rtw88/mac80211.c
+@@ -95,11 +95,6 @@
+ 	if (changed & IEEE80211_CONF_CHANGE_CHANNEL)
+ 		rtw_set_channel(rtwdev);
+ 
+-	if ((changed & IEEE80211_CONF_CHANGE_IDLE) &&
+-	    (hw->conf.flags & IEEE80211_CONF_IDLE) &&
+-	    !test_bit(RTW_FLAG_SCANNING, rtwdev->flags))
+-		rtw_enter_ips(rtwdev);
+-
+ out:
+ 	mutex_unlock(&rtwdev->mutex);
+ 	return ret;
 
 Sends a broadcast at once, unless a phone on the hotspot dozes. Then 16 may wait for it to wake, and one more every
 tenth of a second, and the rest still go at once. Linux let all of them wait, and a pile of them held up everything else
@@ -403,6 +509,20 @@ Linux knows the V831 itself.
 +#define CLK_DCXO_OUT		3
  
  #endif /* _DT_BINDINGS_CLK_SUN6I_RTC_H_ */
+
+Lets the flash answer on two lines, as it does for the loader. Linux only knows that of newer chips. It can go once
+Linux knows the V831 itself.
+
+--- a/drivers/spi/spi-sun6i.c
++++ b/drivers/spi/spi-sun6i.c
+@@ -790,6 +790,7 @@
+ 
+ static const struct sun6i_spi_cfg sun8i_h3_spi_cfg = {
+ 	.fifo_depth	= SUN8I_FIFO_DEPTH,
++	.mode_bits	= SPI_RX_DUAL,
+ 	.has_clk_ctl	= true,
+ };
+ 
 
 Keeps a packet that arrives while no program has a read waiting. Linux threw it away after telling the other side that
 it had arrived. The second needs the first. Both are Elvira Khabirova's and already in Linux (a21aced0fc77 and
