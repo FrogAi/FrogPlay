@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tests.carplay import carplay, lexus_by_usb, test_drive
 from tests.linux import dongle, emulator
-from tools.launcher import build
+from tools import build
 
 FILM = 5  # Seconds. Chosen, since the dongle's memory holds it three times
 LIMIT = 60  # Seconds, as start_drive.rs has it

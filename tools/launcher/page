@@ -1,7 +1,0 @@
-#!/bin/sh
-# The launcher's page, which Ottocast's web server serves from cgi-bin. Errors go into the answer, since the server
-# drops them
-
-printf "Content-Type: text/plain\r\n\r\n"
-
-exec /mnt/customer/launcher/launch /mnt/customer/launcher/key /tmp 2>&1

@@ -9,7 +9,7 @@ import time
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 
-from tools.launcher import build
+from tools import build
 from tools.recovery import flash, memory, records
 
 # The V831's clocks, pins, USB port and clock chip, whose registers the tests read after a start

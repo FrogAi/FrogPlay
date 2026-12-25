@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from loader import build as loader
-from tools.launcher import build
+from tools import build
 
 # Where updates come from, and the key that they're signed with
 PUBLISHER = Path(__file__).parents[1] / "carplay/publisher"

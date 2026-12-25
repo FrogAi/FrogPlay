@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 from tests.carplay import carplay
 from tests.linux import emulator, test_init
 from tools import update
-from tools.launcher import build
+from tools import build
 from tools.recovery import flash, records
 
 KEY = ed25519.Ed25519PrivateKey.from_private_bytes(bytes(32))

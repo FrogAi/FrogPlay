@@ -30,8 +30,7 @@ import unittest
 from pathlib import Path
 
 from loader import build as loader
-from tools import pack
-from tools.launcher import build
+from tools import build, pack
 from tools.recovery import flash
 
 # What the tests that begin with each word need, in the order they run
@@ -90,7 +89,7 @@ def check(folder, groups):
     }
 
     # The made-up path keeps LLVM's own part of them from being built
-    for fuzz in sorted([*Path().glob("*/fuzz"), *Path().glob("*/*/fuzz")]):
+    for fuzz in sorted(Path().glob("*/fuzz")):
         print(f"Checking {fuzz}")
         subprocess.run(["cargo", "check", "--locked"], check=True, cwd=fuzz,
                        env=os.environ | {"CUSTOM_LIBFUZZER_PATH": "/not/built"})
@@ -101,7 +100,6 @@ def check(folder, groups):
     # tools/pack.py takes nothing else
     done = {
         "files.bin": packed,
-        "launch": (cargo / build.DONGLE / "release/launch").read_bytes(),
         "linux.bin": linux.read_bytes(),
         "loader.bin": loader.image(loader.build()),
     }

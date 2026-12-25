@@ -1,5 +1,5 @@
-# The Rust that built the launcher on the dongle, since another one builds a different program. The second target is for
-# the loader, which runs without a Linux
+# One Rust for every build, since another one builds a different program. The second target is for the loader, which
+# runs without a Linux
 [toolchain]
 channel = "1.100.1"
 components = ["clippy"]

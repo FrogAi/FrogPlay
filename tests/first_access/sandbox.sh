@@ -75,8 +75,6 @@ case "$CASE" in
     blocked_folder)
         touch "$ROOT/tmp/first_access"
         ;;
-    helper)
-        ;;
     normal)
         # Keeps storage busy for a while after the update is done
         sleep 8 >> "$ROOT/mnt/UDISK/bt_conf.ini" &
@@ -110,22 +108,9 @@ until (echo > /dev/tcp/127.0.0.1/80); do
 done
 
 cd "$REPOSITORY"
-if [ "$CASE" = helper ]; then
-    # Ottocast's app replaces the first web server with its own
-    timeout 30 sh -c "until curl --fail --output /dev/null --silent http://127.0.0.1/cgi-bin/launch; do sleep 0.2; done" || true
-    # Written to the error stream, which the page puts into the answer
-    printf '#!/bin/sh\necho "launched in $PWD" >&2\n' > "$BASE/program"
-    python3 -B -m tools.launcher.send "$BASE/sign" "$BASE/private" 127.0.0.1 "$BASE/program" > "$BASE/launched" || true
-    printf '#!/bin/sh\nexit 3\n' > "$BASE/failing"
-    python3 -B -m tools.launcher.send "$BASE/sign" "$BASE/private" 127.0.0.1 "$BASE/failing" > "$BASE/failed" ||
-        echo "send ended with $?" >> "$BASE/failed"
-
-    timeout 30 sh -c "until curl --fail --silent http://127.0.0.1/cgi-bin/recovery; do sleep 0.2; done" || true
-else
-    mkdir "$BASE/copy"
-    # The rehearsal copies in under 10 seconds
-    timeout 30 python3 -B -m tools.first_access.copy_memory 127.0.0.1 "$BASE/update.img" "$BASE/copy" || true
-fi
+mkdir "$BASE/copy"
+# The rehearsal copies in under 10 seconds
+timeout 30 python3 -B -m tools.first_access.copy_memory 127.0.0.1 "$BASE/update.img" "$BASE/copy" || true
 
 # Long enough for the update service, which looks once a second, to wipe the storage and restart
 sleep 10

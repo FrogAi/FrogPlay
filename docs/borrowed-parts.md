@@ -14,9 +14,9 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | libnl-tiny, by the OpenWrt project | Commit 40493a655d8c, the newest on 2026-12-22. It has no releases | LGPL-2.1 | hostapd and wpa_supplicant | How both talk to Linux's Wi-Fi. A build we share needs its source and `radio/build.sh`, so that anyone can build both with a changed one |
 | Realtek's firmware for the RTL8821CS | 24.11.0 for Wi-Fi and 0x75b8f098 for Bluetooth, from linux-firmware 20261124 | Its own, in linux-firmware's `LICENCE.rtlwifi_firmware.txt`: it can be shared unchanged, with that text | The radio's parts | Runs in the radio itself, which keeps none of its own |
 | wireless-regdb | 2026.09.03 | ISC | The radio's parts | Each country's Wi-Fi rules. Without them Linux allows no hotspot on the fast channels |
-| musl | 1.2.5, as Rust 1.100.1 and Zig 0.17.1 ship it | MIT | The launcher, our programs in our Linux, hostapd, and wpa_supplicant | The C library Rust and Zig build into each program for the dongle |
+| musl | 1.2.5, as Rust 1.100.1 and Zig 0.17.1 ship it | MIT | Our programs in our Linux, hostapd, and wpa_supplicant | The C library Rust and Zig build into each program for the dongle |
 | Rust's standard library | 1.100.1 | MIT OR Apache-2.0 | Every Rust program | The language's own library. It builds in addr2line 0.27.1, gimli 0.34.0, hashbrown 0.17.1, miniz_oxide 0.9.1, object 0.39.1 and rustc-demangle 0.1.28 (MIT OR Apache-2.0, miniz_oxide also Zlib), for its hash maps and to say where a program failed |
-| LLVM's libunwind, crtbegin and crtend, and compiler-rt's builtins | As Rust 1.100.1 ships them, from LLVM 23.1.5 | Apache-2.0 WITH LLVM-exception | The launcher, and our programs in our Linux | What Rust builds into each program for the dongle for unwinding, a program's start and end, and arithmetic the processor lacks |
+| LLVM's libunwind, crtbegin and crtend, and compiler-rt's builtins | As Rust 1.100.1 ships them, from LLVM 23.1.5 | Apache-2.0 WITH LLVM-exception | Our programs in our Linux | What Rust builds into each program for the dongle for unwinding, a program's start and end, and arithmetic the processor lacks |
 | Zig's compiler-rt | 0.17.1 | MIT | hostapd and wpa_supplicant | The same arithmetic, for what Zig builds |
 | Inter, by Rasmus Andersson | 4.001, in Google Fonts' commit dbfdcd6cf817 | OFL-1.1 | The settings page | Its letters, drawn ahead by `page/`. The font itself isn't in there |
 | aws-lc-rs, aws-lc-sys | 1.20.0, 0.48.0 | ISC AND (Apache-2.0 OR ISC), and for the second also Apache-2.0, MIT and BSD-3-Clause parts, all in its `LICENSE` | `carplay` | All encryption, hashes, signatures and random numbers of the CarPlay connections, and all encryption of an update's download and the check of its signature, by Amazon's AWS-LC, which has fast code for this processor |
@@ -30,20 +30,11 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | symphonia-codec-aac, symphonia-core | 0.6.1 | MPL-2.0 | `carplay` | Unpack the iPhone's music, which is AAC. Half a megabyte of memory, where the library that Android has takes 11 |
 | symphonia-common, symphonia-metadata | 0.6.1 | MPL-2.0 | `carplay` | Used by those two |
 | bitflags, bytemuck, lazy_static, log, num-complex, regex-lite, smallvec | 2.13.2, 1.25.2, 1.5.1, 0.4.35, 0.4.6, 0.1.9, 1.16.7 | MIT OR Apache-2.0, bytemuck also Zlib | `carplay` | Used by symphonia's parts |
-| ed25519-dalek | 3.0.0 | BSD-3-Clause | The launcher, `key` and `sign` | Ed25519 signatures. Writing our own would be a security risk |
-| curve25519-dalek | 5.1.0 | BSD-3-Clause | The same | Used by ed25519-dalek |
-| subtle | 2.6.1 | BSD-3-Clause | The same, and `carplay` | Used by curve25519-dalek and rustls, for comparisons that take the same time whatever the values |
-| sha2 | 0.11.3 | MIT OR Apache-2.0 | The same | SHA-512, which Ed25519 is built on |
-| block-buffer, crypto-common, digest, hybrid-array, typenum | 0.12.3, 0.2.2, 0.11.3, 0.4.16, 1.20.1 | MIT OR Apache-2.0 | The same | The hashing interface sha2 and curve25519-dalek share |
-| ed25519, signature | 3.0.0, 3.0.0 | Apache-2.0 OR MIT | The same | The signature types ed25519-dalek uses |
-| cfg-if | 1.0.5 | MIT OR Apache-2.0 | The same | Used by curve25519-dalek and sha2 to pick code for each processor |
-| cpufeatures | 0.3.2 | MIT OR Apache-2.0 | `key` and `sign` | Lets curve25519-dalek and sha2 use the PC's faster instructions |
+| subtle | 2.6.1 | BSD-3-Clause | `carplay` | Used by rustls, for comparisons that take the same time whatever the values |
 
-`carplay/Cargo.lock`, `page/Cargo.lock` and `tools/launcher/Cargo.lock` pin every version, beside crates that only other systems build.
+`carplay/Cargo.lock` and `page/Cargo.lock` pin every version, beside crates that only other systems build.
 
 ## Used only while building
-
-These run while the launcher's programs are built and aren't in them: rustc_version 0.4.1 and semver 1.0.28 (both MIT OR Apache-2.0). For `key` and `sign` only, since curve25519-dalek uses it only on the PC's processor, so do curve25519-dalek-derive 0.1.1, proc-macro2 1.0.107, quote 1.0.47, syn 2.0.119 (all MIT OR Apache-2.0), and unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0). syn is held at 2 by curve25519-dalek-derive 0.1.1.
 
 For `carplay`, autocfg 1.5.2 (Apache-2.0 OR MIT) builds num-traits, and these build AWS-LC, cmake and pkg-config Opus too: cc 1.15.0, cmake 0.1.58, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192, pkg-config 0.3.34 and shlex 2.0.1 (all MIT OR Apache-2.0), and dunce 1.0.5 (CC0-1.0 OR MIT-0 OR Apache-2.0).
 
@@ -62,7 +53,7 @@ For `carplay`, autocfg 1.5.2 (Apache-2.0 OR MIT) builds num-traits, and these bu
 
 ## Used only for testing
 
-`carplay/fuzz` and `tools/launcher/fuzz` feed random input to the code that reads bytes from an iPhone, a network or a web server, and to the launcher's check, with cargo-fuzz, on the PC only. They add libfuzzer-sys 0.4.13 ((MIT OR Apache-2.0) AND NCSA), which builds LLVM's libFuzzer into the fuzzing program, and arbitrary 1.5.0, cc 1.15.0, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192 and shlex 2.0.1 (all MIT OR Apache-2.0). Their `Cargo.lock` files pin them, beside crates that only other systems build (`cargo tree`, 2026-12-21).
+`carplay/fuzz` feeds random input to the code that reads bytes from an iPhone, a network or a web server, with cargo-fuzz, on the PC only. It adds libfuzzer-sys 0.4.13 ((MIT OR Apache-2.0) AND NCSA), which builds LLVM's libFuzzer into the fuzzing program, and arbitrary 1.5.0, cc 1.15.0, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192 and shlex 2.0.1 (all MIT OR Apache-2.0). Its `Cargo.lock` pins them, beside crates that only other systems build (`cargo tree`, 2026-12-21).
 
 ## Tools
 

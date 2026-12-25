@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from tests.carplay import carplay
-from tools.launcher import build
+from tools import build
 
 
 class CarplayTest(unittest.TestCase):
