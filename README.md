@@ -16,7 +16,7 @@ This replaces Ottocast's software on the dongle with this project's. Do it right
 
 2. Wait until it says "Done. The dongle can be unplugged". Until then, keep the dongle plugged in, the window with usbipd open and the PC awake. "The risk" says why.
 
-   It begins with a test that takes about 20 minutes. The dongle starts a small part of the new software 20 times, and only when that worked each time does the install go on.
+   It begins with a test that takes about 10 minutes. The dongle starts a small part of the new software 20 times, and only when that worked each time does the install go on.
 
 3. On your iPhone, open Settings, then Bluetooth. If the dongle is already in the list, tap the "i" next to it and choose "Forget This Device". Without that, the iPhone can't pair with it again.
 
