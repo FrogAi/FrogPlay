@@ -17,10 +17,10 @@
 # LEXUS_RECORDING holds start-1.txt to start-3.txt, the logs of Ottocast's software plugged into the Lexus, and
 # info.plist, the car's answer to /info
 #
-# It needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, cmake 3.28.3, curl 8.5.0, dtc
-# 1.7.0, ffmpeg 6.1.1, flex 2.6.4, gdb-multiarch 15.1, iproute2 6.1.0, kmod 31, mkimage 2025.10, OpenSSL 3.0.13, patch
-# 2.7.6, Python 3.12.3 with cryptography 41.0.7, QEMU 11.2.0, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1,
-# and Zig 0.17.1
+# To build, it needs arm-linux-gnueabihf-gcc 13.3.0 with its binutils 2.42, bc 1.07.1, bison 3.8.2, cmake 3.28.3, curl
+# 8.5.0, flex 2.6.4, kmod 31, patch 2.7.6, Python 3.12.3, Rust 1.100.1 by rust-toolchain.toml, squashfs-tools 4.6.1, and
+# Zig 0.17.1. The tests also need dtc 1.7.0, ffmpeg 6.1.1, gdb-multiarch 15.1, iproute2 6.1.0, mkimage 2025.10, OpenSSL
+# 3.0.13, Python's cryptography 41.0.7, and QEMU 11.2.0
 import hashlib
 import os
 import shutil
@@ -52,7 +52,11 @@ def build_linux(folder, first_program, *options):
 
 
 def check(folder, groups):
-    for command, wanted in [("qemu-arm --version", QEMU), ("qemu-system-arm --version", QEMU), ("zig version", ZIG)]:
+    versions = [("zig version", ZIG)]
+    if groups:
+        versions += [("qemu-arm --version", QEMU), ("qemu-system-arm --version", QEMU)]
+
+    for command, wanted in versions:
         version = subprocess.run(
             command.split(), check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines()[0]
         print(f"{command}: {version}")
