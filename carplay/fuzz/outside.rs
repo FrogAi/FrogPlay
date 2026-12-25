@@ -132,7 +132,7 @@ fuzz_target!(|data: &[u8]| {
             }
             sound.work();
         }
-        while sound.take(1024, Format::MUSIC).is_some() {}
+        while sound.take(1024, Format::MUSIC, Instant::now()).is_some() {}
     }
 
     let mut sign_in = SignIn::new("", &[1; KEY], Iphone::new(&[2; KEY + 1]));

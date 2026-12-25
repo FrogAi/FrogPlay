@@ -188,8 +188,8 @@ impl Streams {
 
     /// The next `count` samples of each channel for the car's stream of a `kind`, once something plays there. The
     /// newest has it
-    pub fn sound(&mut self, kind: i64, count: usize, format: Format) -> Option<Vec<i16>> {
-        self.voices.iter_mut().rfind(|voice| of_car(voice.kind) == kind)?.sound.take(count, format)
+    pub fn sound(&mut self, kind: i64, count: usize, format: Format, due: Instant) -> Option<Vec<i16>> {
+        self.voices.iter_mut().rfind(|voice| of_car(voice.kind) == kind)?.sound.take(count, format, due)
     }
 
     /// Gives the iPhone the `samples` that the car's microphone heard next, with `rate` of them a second, if it listens

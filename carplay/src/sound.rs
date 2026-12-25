@@ -34,9 +34,9 @@ const HERE: [u8; 2] = [0x80, 0xd6];
 // LIVI asks as often
 const AGAIN_PAUSE: Duration = Duration::from_millis(100);
 
-/// How long after its first packet music begins, which is how late any other may come, however far apart the iPhone's
-/// bursts are. A skip is heard 0.14 s after that (chosen, until the dongle has measured the iPhone)
-pub const HOLD: Duration = Duration::from_millis(300);
+/// How long after its first packet music begins, which is how late any other may come. An iPhone's second burst came
+/// 0.36 s late in each of seven songs, and later ones up to 0.42 (measured). A skip is heard 0.14 s after that
+pub const HOLD: Duration = Duration::from_millis(450);
 /// The same for all else, which has no bursts. With 80 ms, mhi2 had 6 to 33 gaps in each spoken direction
 pub const HOLD_SPEECH: Duration = Duration::from_millis(150);
 // The most packets of a talk that wait, 20 ms each: as long as that, and as what the car gets ahead of time when its
@@ -169,11 +169,12 @@ impl Sound {
         self.data.try_clone().unwrap()
     }
 
-    /// The next `count` samples of each channel, once it has begun. The `format` stays the same until it's flushed, and
-    /// for music it's always [`Format::MUSIC`]
-    pub fn take(&mut self, count: usize, format: Format) -> Option<Vec<i16>> {
+    /// The next `count` samples of each channel, once it has begun. They're `due` at an even pace, so the first ones
+    /// that a car gets, ahead of time, were due before now. The `format` stays the same until it's flushed, and for
+    /// music it's always [`Format::MUSIC`]
+    pub fn take(&mut self, count: usize, format: Format, due: Instant) -> Option<Vec<i16>> {
         if self.turn.is_none() {
-            if self.since?.elapsed() < self.hold {
+            if due < self.since? + self.hold {
                 return None;
             }
 
@@ -364,10 +365,10 @@ mod tests {
 
     // Whether something is heard a while after it came
     fn begins(sound: &mut Sound) -> bool {
-        assert_eq!(sound.take(1, Format::MUSIC), None);
+        assert_eq!(sound.take(1, Format::MUSIC, Instant::now()), None);
         thread::sleep(HOLD);
 
-        sound.take(1, Format::MUSIC).is_some()
+        sound.take(1, Format::MUSIC, Instant::now()).is_some()
     }
 
     fn pair() -> (Sound, UdpSocket) {
@@ -391,7 +392,7 @@ mod tests {
             thread::sleep(HOLD_SPEECH);
 
             // One packet's
-            assert!(sound.take(960, Format::MUSIC).is_some());
+            assert!(sound.take(960, Format::MUSIC, Instant::now()).is_some());
             assert!(sound.held.keys().copied().eq(end - LIVE as i64 + 1..end));
         }
     }
@@ -416,7 +417,7 @@ mod tests {
         assert_eq!(asked(&mut sound).unwrap(), [0x80, 0xd5, 0, 1, 0, 0, 0, 1]);
 
         thread::sleep(HOLD);
-        assert_eq!(sound.take(4 * SAMPLES, Format::MUSIC).unwrap().len(), 4 * SAMPLES * 2);
+        assert_eq!(sound.take(4 * SAMPLES, Format::MUSIC, Instant::now()).unwrap().len(), 4 * SAMPLES * 2);
         assert_eq!((sound.broken, sound.dry, sound.lost), (0, 0, 1));
         assert_eq!(asked(&mut sound), None);
         // It comes too late
@@ -431,7 +432,7 @@ mod tests {
         assert!(begins(&mut sound));
 
         // Nothing is behind that one
-        assert_eq!(sound.take(2 * SAMPLES, Format::MUSIC), Some(vec![0; 2 * SAMPLES * 2]));
+        assert_eq!(sound.take(2 * SAMPLES, Format::MUSIC, Instant::now()), Some(vec![0; 2 * SAMPLES * 2]));
         assert_eq!(sound.dry, 1);
         sound.receive(&mut packet(8));
         assert!(begins(&mut sound));
@@ -459,7 +460,7 @@ mod tests {
         assert_eq!(sound.least, 2);
 
         // Its end says nothing about that
-        sound.take(4 * SAMPLES, Format::MUSIC);
+        sound.take(4 * SAMPLES, Format::MUSIC, Instant::now());
         assert_eq!((sound.dry, sound.least), (1, 2));
     }
 
@@ -475,9 +476,21 @@ mod tests {
 
         // Each has 20 ms, in whatever format it's wanted
         let format = Format { channels: 2, rate: 24_000 };
-        assert_eq!(sound.take(4 * 480, format).unwrap().len(), 4 * 480 * 2);
+        assert_eq!(sound.take(4 * 480, format, Instant::now()).unwrap().len(), 4 * 480 * 2);
         assert!(sound.is_over());
         assert_eq!((sound.asked, sound.broken, sound.dry, sound.lost), (0, 1, 0, 1));
+    }
+
+    #[test]
+    fn stays_whole_when_the_car_opens_its_stream_late() {
+        let (mut sound, _iphone) = pair();
+        sound.receive(&mut packet(0));
+        thread::sleep(HOLD);
+
+        // Then the car gets some ahead of time, and the packets behind them would have less time to come
+        let now = Instant::now();
+        assert_eq!(sound.take(1, Format::MUSIC, now - AGAIN_PAUSE), None);
+        assert!(sound.take(1, Format::MUSIC, now).is_some());
     }
 
     #[test]

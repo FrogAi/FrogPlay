@@ -139,8 +139,8 @@ impl Session {
     }
 
     /// The next `count` samples of each channel for the car's stream of a `kind`, once something plays there
-    pub fn sound(&mut self, kind: i64, count: usize, format: Format) -> Option<Vec<i16>> {
-        self.streams.as_mut()?.sound(kind, count, format)
+    pub fn sound(&mut self, kind: i64, count: usize, format: Format, due: Instant) -> Option<Vec<i16>> {
+        self.streams.as_mut()?.sound(kind, count, format, due)
     }
 
     /// Gives the iPhone the `samples` that the car's microphone heard next, with `rate` of them a second, if it listens

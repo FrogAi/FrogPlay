@@ -145,7 +145,8 @@ impl Speaker {
         self.time = self.time.wrapping_add(late as u32 * SAMPLES as u32);
 
         while self.due <= clock::now() {
-            let samples = iphone.as_mut().and_then(|iphone| iphone.sound(kind, SAMPLES, format))
+            let due = clock::moment(self.due);
+            let samples = iphone.as_mut().and_then(|iphone| iphone.sound(kind, SAMPLES, format, due))
                 .unwrap_or_else(|| vec![0; SAMPLES * format.channels]);
             let sound: Vec<_> = samples.into_iter().flat_map(i16::to_be_bytes).collect();
             let head = [&[0x80, kind as u8], &self.number.to_be_bytes()[..], &self.time.to_be_bytes(), &[0; 4]];

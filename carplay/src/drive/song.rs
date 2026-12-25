@@ -1,6 +1,7 @@
-//! A sound as an iPhone sends it. Of a song some packets come at once, and then none for as long as they last. A few
-//! get lost, and come again when they're asked for. Of all else each packet comes when it's due, but for a few that are
-//! late, and in a call and for Siri the iPhone listens too.
+//! A sound much as an iPhone sends it. Of a song some packets come at once, and then none for as long as they last,
+//! and after the first ones for longer. A real iPhone sends those first ones one by one. A few get lost, and come again
+//! when they're asked for. Of all else each packet comes when it's due, but for a few that are late, and in a call and
+//! for Siri the iPhone listens too.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
@@ -14,6 +15,8 @@ use crate::streams::{MAIN, MUSIC, OVER};
 // Of so many packets one gets lost in a song, and in all else is late by that. Those behind it wait for it (chosen)
 const SOME: usize = 25;
 const LATE: Duration = Duration::from_millis(100);
+// How much later than it's due all of a song but its first packets comes, as measured with a real iPhone
+const LATER: Duration = Duration::from_millis(360);
 
 pub const HEADER: usize = 12;
 pub const TIME: usize = 4;
@@ -95,6 +98,9 @@ impl Song {
         }
 
         self.due += self.pause;
+        if self.kind == MUSIC && self.sent.is_empty() {
+            self.due += LATER;
+        }
         for sound in packets.iter().skip(self.sent.len()).take(self.burst) {
             let number = self.sent.len();
             let mut packet = [&[0x80, self.kind as u8], &(number as u16).to_be_bytes()[..],

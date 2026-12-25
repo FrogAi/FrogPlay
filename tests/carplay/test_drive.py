@@ -226,7 +226,7 @@ class DriveTest(Drive):
 
         # The first part ends between two bursts, so it had four of them
         check_song(self, self.folder, 0, 0.65, 1.05)
-        check_song(self, self.folder, 4 * BURST, 0.8, 1.2, number=2)
+        check_song(self, self.folder, 3 * BURST, 0.8, 1.2, number=2)
         # The iPhone gave the sound away, so the car got it back at once and not a second later
         end, _ = self.ends("sound")
         self.assertLess(self.lines[end]["time"] - self.gives_sound(modes.CAR)[-1], 0.2)
@@ -259,7 +259,7 @@ class DriveTest(Drive):
         self.drive("0", "1.4 picture\n6.5 leave\n", song="0.3 5.8", speech="alert 1.2")
 
         check_speech(self, self.folder, 2, 2)
-        _, end, packet = check_song(self, self.folder, 4 * BURST, 1.2, 2.2, bursts=10, number=3)
+        _, end, packet = check_song(self, self.folder, 3 * BURST, 1.2, 2.2, bursts=10, number=3)
         # The song went on without being heard, and isn't behind by more than what the car needs for a new stream
         begun, opened = self.gives_sound(modes.PHONE)[0], self.opens_sound()[-1]
         self.assertLess(opened - begun - packet * PACKED / 2 / RATE, 0.9)
@@ -270,10 +270,10 @@ class DriveTest(Drive):
         self.drive("0", "1.4 picture\n4.5 leave\n", song="0.3 1.65 1.65 3.15")
 
         check_song(self, self.folder, 0, 0.65, 1.05)
-        begin, *_ = check_song(self, self.folder, 4 * BURST, 1, 1.4)
-        # One stream has both, and it's heard within half a second. The Lexus itself takes 35 ms until then
+        begin, *_ = check_song(self, self.folder, 3 * BURST, 0.85, 1.25)
+        # One stream has both, and it's heard within 0.65 s. The Lexus itself takes 35 ms until then
         self.assertEqual(len(self.ends("sound")), 1)
-        self.assertLess(self.opens_sound()[0] + 0.032 + begin - self.gives_sound(modes.PHONE)[-1], 0.5 - 0.035)
+        self.assertLess(self.opens_sound()[0] + 0.032 + begin - self.gives_sound(modes.PHONE)[-1], 0.65 - 0.035)
 
     def test_a_silent_car(self):
         # Longer than it waits for something from us (airplay.py)
