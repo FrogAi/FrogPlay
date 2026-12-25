@@ -267,6 +267,7 @@ The last 100 starts. It's what our programs print anyway, and Linux's own errors
 - When the dongle is ready, when CarPlay runs and when that ends, `init` adds how busy the processor was and what memory is left. That's for the car visits and goes after them.
 - `init` takes out every hardware address.
 - Lines are written while CarPlay comes up, the last one with the first picture, since the car may take the power without a session's end. While CarPlay runs they wait in memory, the newest 64 KB (chosen), and are written when it ends.
+- The PC prints it over USB recovery (`tools/recovery/log.py`).
 
 ## Limits
 
