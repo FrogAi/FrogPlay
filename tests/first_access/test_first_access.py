@@ -64,10 +64,10 @@ class FirstAccessTest(unittest.TestCase):
         self.assertEqual(self.codes["blocked_folder"], 0)
 
     def test_copies_match_the_dongle(self):
+        whole = b"".join(self.flash("normal", number) for number in SLOTS)
+
         for copy in ["first", "second"]:
-            for number, (name, _) in SLOTS.items():
-                copied = (self.bases["normal"] / "copy" / copy / f"{number}-{name}.bin").read_bytes()
-                self.assertEqual(copied, self.flash("normal", number), self.log("normal"))
+            self.assertEqual((self.bases["normal"] / "copy" / f"{copy}.bin").read_bytes(), whole, self.log("normal"))
 
     def test_only_the_settings_slot_is_written(self):
         for number in [0, 2, 4]:
@@ -100,7 +100,7 @@ class FirstAccessTest(unittest.TestCase):
         self.assertEqual(waiting["ly_boot_mode"], "update")
         self.assertIn("bt_conf.ini", self.storage("unknown_updater"))
         self.assertEqual(self.codes["unknown_updater"], 0)
-        self.assertIn("Not going on", self.log("unknown_updater"))
+        self.assertIn("stays in Ottocast's update mode", self.log("unknown_updater"))
 
 
 def rehearse(case, base, firmware):

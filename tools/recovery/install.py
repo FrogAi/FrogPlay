@@ -5,7 +5,8 @@
 #   python3 -B -m tools.recovery.install <backup>
 # <backup> holds the dongle's whole flash as first.bin and second.bin, <software> is what tools/pack.py made, and
 # <country> the two letters of where the dongle is used, such as US. Ottocast's software goes back as it is in <backup>,
-# so that has to be made right before the first install, into a new folder:
+# so that has to be made right before the first install, into a new folder, by tools.first_access.copy_memory or, for a
+# dongle that's in USB recovery already:
 #   python3 -B -m tools.recovery.backup <backup>
 import hashlib
 import shutil

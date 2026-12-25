@@ -1,6 +1,6 @@
-# Copies the whole memory of a dongle with Ottocast's software twice, compares the two, and has it start into USB
+# Copies the whole flash of a dongle with Ottocast's software twice, compares the two, and has it start into USB
 # recovery. The PC has to be on the dongle's own Wi-Fi, where its address is 192.168.1.101. From the project's folder:
-#   python3 -B -m tools.first_access.copy_memory <address> <file of tools.first_access.build> <folder>
+#   python3 -B -m tools.first_access.copy_memory <address> <file of tools.first_access.build> <new folder>
 # Behind that, hand the dongle on to WSL only once the PC has been back on its usual Wi-Fi for ten seconds. WSL's
 # network starts anew when that changes, up to 8.1 s later (measured), and that cuts what comes to it over USB
 import hashlib
@@ -10,6 +10,7 @@ import urllib.request
 
 from pathlib import Path
 
+AGAIN = "Unplug the dongle, plug it back in, and run this again with another new folder"
 BOUNDARY = "carplay-dongle"
 # Seconds each step may take. The rehearsal needs under 10, and the dongle is slower than the PC
 PATIENCE = 60
@@ -23,27 +24,26 @@ def ask(address, question):
 
 
 def copy_memory(address, image, folder):
-    for copy in ["first", "second"]:
-        (folder / copy).mkdir()
+    folder.mkdir()
 
     upload(address, image)
     wait_for_read_only_storage(address)
 
     unknown_programs = ask(address, "unknown_programs").decode()
 
-    layout = ask(address, "layout").decode()
-    (folder / "layout.txt").write_text(layout)
-
+    # By number, which is their order in the flash
+    slots = sorted(map(int, ask(address, "slots").split()))
     for copy in ["first", "second"]:
-        for number, slot in slots(layout).items():
-            (folder / copy / f"{number}-{slot['name']}.bin").write_bytes(copy_slot(address, number))
+        print(f"Making the {copy} of two copies. Leave the dongle plugged in")
+        (folder / f"{copy}.bin").write_bytes(b"".join(copy_slot(address, slot) for slot in slots))
 
-    for path in sorted((folder / "first").iterdir()):
-        if path.read_bytes() != (folder / "second" / path.name).read_bytes():
-            raise ValueError(f"The two copies of {path.name} differ")
+    if (folder / "first.bin").read_bytes() != (folder / "second.bin").read_bytes():
+        raise ValueError(f"The two copies differ. {AGAIN}")
 
     if unknown_programs:
-        raise ValueError(f"Not going on, since the dongle's updater isn't the one rehearsed with:\n{unknown_programs}")
+        raise ValueError(
+            "Both copies are the same, but the dongle's updater isn't one that this was tried with, so it stays in "
+            f"Ottocast's update mode, also after a restart:\n{unknown_programs}")
 
     mark_recovery(address)
     ask(address, "restart")
@@ -52,7 +52,7 @@ def copy_memory(address, image, folder):
 def copy_slot(address, number):
     data = ask(address, f"flash={number}")
     if hashlib.md5(data).hexdigest() != ask(address, f"checksum={number}").decode().split()[0]:
-        raise ValueError(f"Slot {number} arrived damaged")
+        raise ValueError(f"Slot {number} arrived damaged. {AGAIN}")
 
     return data
 
@@ -61,16 +61,6 @@ def mark_recovery(address):
     answer = ask(address, "recovery_mark").decode().strip()
     if answer != "marked":
         raise ValueError(f"The dongle couldn't set the recovery mark: {answer}")
-
-
-def slots(layout):
-    found = {}
-    for line in layout.splitlines():
-        path, value = line.split(":", 1)
-        _, device, field = path.rsplit("/", 2)
-        found.setdefault(int(device.removeprefix("mtd")), {})[field] = value
-
-    return dict(sorted(found.items()))
 
 
 def storage_is_read_only(address):
@@ -106,3 +96,4 @@ def wait_for_read_only_storage(address):
 if __name__ == "__main__":
     address, image, folder = sys.argv[1:]
     copy_memory(address, Path(image).read_bytes(), Path(folder))
+    print("Done. Both copies are the same, and the dongle is in USB recovery")

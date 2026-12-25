@@ -21,14 +21,14 @@ answer_pc() {
         flash=*)
             cat "/dev/mtdblock${QUERY_STRING#*=}"
             ;;
-        layout)
-            grep . /sys/class/mtd/mtd*[0-9]/name /sys/class/mtd/mtd*[0-9]/offset /sys/class/mtd/mtd*[0-9]/size
-            ;;
         recovery_mark)
             insmod "$WORK/recovery_mark.ko" 2>&1 && echo marked
             ;;
         restart)
             (sleep 1; reboot -f) > /dev/null 2>&1 &
+            ;;
+        slots)
+            ls -d /sys/class/mtd/mtd*[0-9] | sed "s/.*mtd//"
             ;;
         storage)
             grep /mnt/UDISK /proc/mounts

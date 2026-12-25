@@ -46,9 +46,6 @@ for slot in "$BASE"/flash/*; do
     ln -s "/dev/mtdblock$number" "$ROOT/dev/by-name/$name"
 
     mkdir -p "$ROOT/sys/class/mtd/mtd$number" "$ROOT/sys/class/mtd/mtd${number}ro"
-    echo "$name" > "$ROOT/sys/class/mtd/mtd$number/name"
-    echo 0 > "$ROOT/sys/class/mtd/mtd$number/offset"
-    stat -c %s "$slot" > "$ROOT/sys/class/mtd/mtd$number/size"
 done
 
 # It can't load drivers into the PC's own Linux, so this only keeps what it was asked to load
@@ -108,7 +105,6 @@ until (echo > /dev/tcp/127.0.0.1/80); do
 done
 
 cd "$REPOSITORY"
-mkdir "$BASE/copy"
 # The rehearsal copies in under 10 seconds
 timeout 30 python3 -B -m tools.first_access.copy_memory 127.0.0.1 "$BASE/update.img" "$BASE/copy" || true
 
