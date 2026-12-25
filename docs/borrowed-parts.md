@@ -1,6 +1,6 @@
 # Borrowed parts
 
-Everything in our builds that we didn't write, at the newest stable version on the day it was added, or, for what Rust brings with it, the version in the newest stable Rust. Each license lets us share it, as long as its text and copyright lines come with what we share. The MPL-2.0 also has us say where its parts' source is: crates.io has it, unchanged. Linux asks for more: a build we share also needs its complete source, which is the Linux below with our changes, options and build script.
+Everything in our builds that we didn't write, at the newest stable version on the day it was added, or, for what Rust brings with it, the version in the newest stable Rust. Each license lets us share it, as long as its text and copyright lines come with what we share. The MPL-2.0 also has us say where its parts' source is: crates.io has it, unchanged. Linux asks for more: a build we share also needs its complete source, which is the Linux below with our changes, options and build script. `tools/notices.py` collects the texts and copyright lines out of the parts themselves, into one file that goes beside what we share.
 
 ## Built in
 
@@ -15,7 +15,7 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | Realtek's firmware for the RTL8821CS | 24.11.0 for Wi-Fi and 0x75b8f098 for Bluetooth, from linux-firmware 20261124 | Its own, in linux-firmware's `LICENCE.rtlwifi_firmware.txt`: it can be shared unchanged, with that text | The radio's parts | Runs in the radio itself, which keeps none of its own |
 | wireless-regdb | 2026.09.03 | ISC | The radio's parts | Each country's Wi-Fi rules. Without them Linux allows no hotspot on the fast channels |
 | musl | 1.2.5, as Rust 1.100.1 and Zig 0.17.1 ship it | MIT | Our programs in our Linux, hostapd, and wpa_supplicant | The C library Rust and Zig build into each program for the dongle |
-| Rust's standard library | 1.100.1 | MIT OR Apache-2.0 | Every Rust program | The language's own library. It builds in addr2line 0.27.1, gimli 0.34.0, hashbrown 0.17.1, miniz_oxide 0.9.1, object 0.39.1 and rustc-demangle 0.1.28 (MIT OR Apache-2.0, miniz_oxide also Zlib), for its hash maps and to say where a program failed |
+| Rust's standard library | 1.100.1 | MIT OR Apache-2.0 | Every Rust program | The language's own library. It builds in addr2line 0.27.1, adler2 2.0.1, cfg-if 1.0.4, gimli 0.34.0, hashbrown 0.17.1, libc 0.2.189, memchr 2.8.3, miniz_oxide 0.9.1, object 0.39.1 and rustc-demangle 0.1.28 (MIT OR Apache-2.0, adler2 also 0BSD, miniz_oxide also Zlib, and memchr MIT OR Unlicense), for its hash maps, for Linux's calls and to say where a program failed |
 | LLVM's libunwind, crtbegin and crtend, and compiler-rt's builtins | As Rust 1.100.1 ships them, from LLVM 23.1.5 | Apache-2.0 WITH LLVM-exception | Our programs in our Linux | What Rust builds into each program for the dongle for unwinding, a program's start and end, and arithmetic the processor lacks |
 | Zig's compiler-rt | 0.17.1 | MIT | hostapd and wpa_supplicant | The same arithmetic, for what Zig builds |
 | Inter, by Rasmus Andersson | 4.001, in Google Fonts' commit dbfdcd6cf817 | OFL-1.1 | The settings page | Its letters, drawn ahead by `page/`. The font itself isn't in there |
