@@ -35,8 +35,8 @@ fn main() {
     thread::spawn(|| {
         let port = Port::find();
         port.be_host();
-        // By then the radio's drivers load (chosen)
-        thread::sleep(Duration::from_millis(300));
+        // The middle of the radio's drivers, which took 143 to 149 ms to load
+        thread::sleep(Duration::from_millis(75));
         port.be_device();
         println!("the role changed while the drivers load");
     });
