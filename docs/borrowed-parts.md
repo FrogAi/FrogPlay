@@ -32,7 +32,7 @@ Everything in our builds that we didn't write, at the newest stable version on t
 | bitflags, bytemuck, lazy_static, log, num-complex, regex-lite, smallvec | 2.13.2, 1.25.2, 1.5.1, 0.4.35, 0.4.6, 0.1.9, 1.16.7 | MIT OR Apache-2.0, bytemuck also Zlib | `carplay` | Used by symphonia's parts |
 | subtle | 2.6.1 | BSD-3-Clause | `carplay` | Used by rustls, for comparisons that take the same time whatever the values |
 
-`carplay/Cargo.lock` and `page/Cargo.lock` pin every version, beside crates that only other systems build.
+`carplay/Cargo.lock` and `page/Cargo.lock` pin every version, beside crates that only other systems build or that nothing here switches on.
 
 ## Used only while building
 
@@ -53,7 +53,7 @@ For `carplay`, autocfg 1.5.2 (Apache-2.0 OR MIT) builds num-traits, and these bu
 
 ## Used only for testing
 
-`carplay/fuzz` feeds random input to the code that reads bytes from an iPhone, a network or a web server, with cargo-fuzz, on the PC only. It adds libfuzzer-sys 0.4.13 ((MIT OR Apache-2.0) AND NCSA), which builds LLVM's libFuzzer into the fuzzing program, and arbitrary 1.5.0, cc 1.15.0, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192 and shlex 2.0.1 (all MIT OR Apache-2.0). Its `Cargo.lock` pins them, beside crates that only other systems build (`cargo tree`, 2026-12-21).
+`carplay/fuzz` feeds random input to the code that reads bytes from an iPhone, a network or a web server, with cargo-fuzz, on the PC only. It adds libfuzzer-sys 0.4.13 ((MIT OR Apache-2.0) AND NCSA), which builds LLVM's libFuzzer into the fuzzing program, and arbitrary 1.5.0, cc 1.15.0, find-msvc-tools 0.1.18, jobserver 0.1.36, libc 0.2.192 and shlex 2.0.1 (all MIT OR Apache-2.0). Its `Cargo.lock` pins them, beside crates that only other systems build or that nothing here switches on (`cargo tree`, 2026-12-21).
 
 ## Tools
 

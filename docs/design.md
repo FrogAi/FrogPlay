@@ -41,7 +41,8 @@ How the software on the dongle is put together. A line says so where something i
 | `copies.rs` | The record of both copies in the flash: which one goes first |
 | `description.rs` | What the iPhone is told about the car |
 | `display.rs` | The car's screen, picture by picture |
-| `dongle.rs` | Everything that's special to the U2-Air |
+| `dongle.rs` | The dongle's USB port: which role it has, and its way into USB recovery |
+| `drive.rs` | Only in tests: a drive with a made-up iPhone, whose parts are in `drive/` |
 | `drivers.rs` | Loads the drivers |
 | `fetch.rs` | Reads a file from a web server, from any place in it on |
 | `flash.rs` | Reads, writes and erases parts of the flash |
@@ -87,12 +88,15 @@ How the software on the dongle is put together. A line says so where something i
 | `wired.rs` | The car's half: the wired CarPlay session |
 | `wireless.rs` | The iPhone's half: the wireless CarPlay session |
 
-**What's special to the U2-Air** is in four places, all named for it or beside the hardware they describe:
+**What's special to the U2-Air** is in these places:
 
-- `dongle.rs`: which ports the Apple chip, Bluetooth and the light are on, how the USB port changes roles, and how to get into USB recovery
-- `linux/options` and the hardware description in `linux/source`
+- `carplay/src/dongle.rs`: how the USB port changes roles, and how to get into USB recovery
+- `carplay/src/apple_chip.rs`: which bus the Apple chip is on
+- `linux/options` and the hardware description in `linux/source`, which has the ports of Bluetooth, Wi-Fi and the light
 - `loader/flash.rs` and `loader/loader.ld`
 - the layout of the flash, below
+- the dongle's name, in `carplay/src/phone.rs`, and in `carplay/src/update.rs` and `tools/update.py`, so that no other one takes its updates
+- `tools/recovery`: its startup stages, its flash chip, and what the clock chip and the watchdog have to be told
 
 ## The order of a start
 
@@ -125,7 +129,7 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 
 ### Time
 
-Counted from the restart. Both totals get their real numbers when the steps are built, and no estimate here is a target.
+Counted from the restart. No estimate here is a target.
 
 | Until the hotspot is open | Seconds | From |
 | :- | -: | :- |
@@ -164,7 +168,7 @@ It's on the car's screen, inside CarPlay, and nowhere else. Our icon, named Dong
 
 - **For the iPhone** the car takes the screen, as it would for its own menu, and gives it back at the end. **For the car** our page is the iPhone's picture, and it never hears of the change. The page has a stream of its own at the car, from about a quarter of a second after the press (measured at the desk with an iPhone).
 - **The iPhone can still have the screen** while the page is open. When it only borrows it, as for Siri, the page comes back after that. When it keeps it, as for a call, the page is gone.
-- **What it can do:** show the car's own menu, since our icon has that one's place, forget the iPhone, let the iPhone hear nothing of the car's limits, switch updates off and on, forget the home Wi-Fi, and restart the dongle. It shows which version runs, whether that's the newest one the dongle has seen, when it looked last, and how long the start took. A home Wi-Fi can't be typed in there. That goes over the PC.
+- **What it can do:** show the car's own menu, since our icon has that one's place, forget the iPhone, tell the iPhone that the car limits nothing, switch updates off and on, forget the home Wi-Fi, and restart the dongle. It shows which version runs, whether that's the newest one the dongle has seen, when it looked last, and how long the start took. A home Wi-Fi can't be typed in there. That goes over the PC.
 - **Off for a new owner** are full access, and updates for as long as there's no home Wi-Fi.
 - **Pictures** go to the car only when something on the page changes. They're H.264 without most of its packing: a block of 16 by 16 pixels stays as it was, repeats the edge of the one beside it or above it, which both take a few bits, or is stored as it is. The first picture is black, and a page comes in parts of 115 KB at most, about as much as the largest that an iPhone sent in four hours. It takes no library for packing video. The loop that also carries the sound does it, one step in each turn: drawing the page is one, and each part of it another.
 - **Letters and symbols** are drawn ahead on the PC by `page/`, each as how much it covers of every pixel. So the dongle needs no font, and the page picks the colors. A name keeps the letters of Western and Central Europe, and any other letter is left out.
@@ -196,13 +200,13 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 | The storage has lost what the dongle makes itself, or the pairing | The dongle makes it again, and the iPhone has to pair again |
 | The storage has lost the country | `carplay` ends at every start, since the radio may not send without one, and the dongle ends up in USB recovery. There the PC can write it again |
 
-The light is on while something still has to be saved, and off once it is. So it's on while CarPlay runs, and goes off within a second of its end.
+The light is on while lines of the log still have to be saved, and off once they are. So it's on while CarPlay runs, and goes off within a second of its end.
 
-Every wait for the car, the iPhone, a driver or a program has a limit, but for one: a car that's there and never asks for CarPlay may be asking its driver first. They're all in one list at the top of the file they belong to, each with where its number comes from.
+Every wait for the car, the iPhone, a driver or a program has a limit, but for a few. A car that's there and never asks for CarPlay may be asking its driver first. An iPhone that has signed in, over Bluetooth or to our CarPlay, gets as long as it likes to ask for the next thing, and to say who has the screen. And `hostapd` and `wpa_supplicant` get as long as they take to end, with only the watchdog behind that. The limits are all in one list at the top of the file they belong to, each with where its number comes from.
 
 ## An update
 
-The dongle looks for one after a minute without a car (chosen), once after each start and after each car, if it knows the home Wi-Fi and updates aren't switched off. Otherwise it never does, and the hotspot stays open. Which moments those are in real life gets settled once the car has shown how long its port stays powered.
+The dongle looks for one after a minute in which no car has asked for CarPlay (chosen), once after each start and after each car, if it knows the home Wi-Fi and updates aren't switched off. Otherwise it never does, and the hotspot stays open. Which moments those are in real life gets settled once the car has shown how long its port stays powered.
 
 1. `carplay` closes the hotspot and joins the home Wi-Fi. That takes half a minute at most (chosen), or the hotspot comes back.
 2. It reads the first 4,096 bytes of the newest version. Only one goes on that's signed with the publisher's key, for this model, and above both copies' versions and the highest one ever tried. None goes on while the spare copy is the only one that CarPlay ran on.
@@ -221,7 +225,7 @@ When a car asks, the update ends where it is and the hotspot comes back. One tha
 ## What the PC can ask
 
 - **At the install,** over USB recovery, the setup tool writes the country into the storage, and another one when the first was wrong. `tools/recovery/home.py` tells it the home Wi-Fi, or has it forget that one, and nothing is fetched from then on. What the dongle keeps of the password is the Wi-Fi's own key, made from it on the PC.
-- **While the dongle is a USB device,** it can ask for USB recovery (`tools/recovery/ask.py`), which no car asks for and an iPhone refuses. Not built yet is one more: stay a USB device until the next start, the test mode for the desk.
+- **While the dongle is a USB device,** it can ask for USB recovery (`tools/recovery/ask.py`), which no car asks for and an iPhone refuses.
 
 ## The flash
 
