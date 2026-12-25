@@ -214,6 +214,8 @@ The dongle looks for one after a minute in which no car has asked for CarPlay (c
 4. Block by block, what the spare copy has is compared with the hash of what it should have. Only a block that differs is fetched, checked, written and read back. So a cut update carries on where it was, with nothing kept about how far it got, and a version with the same Linux doesn't fetch that again.
 5. The last record marks the copy as whole, and the dongle restarts into it. That's no failed start.
 
+At the desk, a version that differed in all of its 5.8 MB took 41 seconds from the first look to the last record, 6 of them to join the Wi-Fi and read what it is. One that differed in two blocks took 10.
+
 When a car asks, the update ends where it is and the hotspot comes back. One that was just done then starts with the next start. An iPhone nearby changes nothing.
 
 **The file** is `update.bin`, which `tools/update.py` makes. In front it has the model, the version, Linux's size and checksum, how many blocks the files take, the SHA-256 of each block of 64 KB, and an Ed25519 signature of all that. Then come the blocks.
@@ -322,12 +324,12 @@ All of it together took 52 and 61 in two runs of eleven minutes at the desk, wit
 
 | What | At most | Now |
 | :- | -: | :- |
-| From Linux's start to the open hotspot, the middle one of ten starts | 2.0 s | 1.72 s, measured in ten starts from the flash, which were all within 0.02 of each other |
+| From Linux's start to the open hotspot, the middle one of ten starts | 2.0 s | 1.72 s, measured in ten starts from the flash, which were all within 0.02 of each other. A hundred took 1.71 to 1.87 |
 | The same, against the last version | 0.1 s slower | the least that ten starts can show |
 | The log's share of a start | 0.1 s | not measured |
 | The settings page's share | 0.1 s | not measured |
 | One step of the settings page, in which the loop does nothing else | 73 ms, the sound that the car has ahead | 44 ms, measured |
-| The updater's share | 0.1 s | not measured |
+| The updater's share | 0.1 s | none, since it only begins a minute later. Five starts with a saved home Wi-Fi took 1.72 to 1.74 |
 | A picture, from its last byte in to its last byte out | 17 ms | one picture at 60 a second |
 | Any picture late, or Wi-Fi silent | 0.5 s | 0.36 s of silence at most in an hour at 25 Mbit/s, measured |
 | A pause or a skip on the iPhone, until it's heard | 0.65 s (chosen, since music has to wait for 0.45) | 0.14 and 0.59, counted. From the car's buttons both took 0.9 to 1.4 s with Spotify, which fades each song out first, and a podcast's pause 0.5, measured |
