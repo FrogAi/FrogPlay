@@ -113,11 +113,6 @@ impl SignIn {
         (answered(message, answer.ok_or(WRONG)), secret)
     }
 
-    /// What the paired iPhone gave, which has to outlive a loss of power
-    pub fn paired(&self) -> Option<Vec<u8>> {
-        self.iphone.as_ref().map(Iphone::kept)
-    }
-
     /// The answer in the pairing
     pub fn pair(&mut self, steps: &mut Steps, message: &[u8]) -> Vec<u8> {
         if !steps.may_pair {
@@ -132,6 +127,11 @@ impl SignIn {
         };
 
         answered(message, answer.ok_or(WRONG))
+    }
+
+    /// What the paired iPhone gave, which has to outlive a loss of power
+    pub fn paired(&self) -> Option<Vec<u8>> {
+        self.iphone.as_ref().map(Iphone::kept)
     }
 
     // Whether it's our iPhone that ends the short check

@@ -18,14 +18,14 @@ pub struct Request {
     pub path: String,
 }
 
-/// One of ours, with a property list
-pub fn ask(method: &str, path: &str, number: u32, body: &[u8]) -> Vec<u8> {
-    write(&format!("{method} {path} RTSP/1.0"), &[("CSeq", &number.to_string()), ("Content-Type", PLIST)], body)
-}
-
 /// `kind` says what's in the body, where there is one
 pub fn answer(status: &str, number: &str, kind: &str, body: &[u8]) -> Vec<u8> {
     write(&format!("RTSP/1.0 {status}"), &[("CSeq", number), ("Content-Type", kind)], body)
+}
+
+/// One of ours, with a property list
+pub fn ask(method: &str, path: &str, number: u32, body: &[u8]) -> Vec<u8> {
+    write(&format!("{method} {path} RTSP/1.0"), &[("CSeq", &number.to_string()), ("Content-Type", PLIST)], body)
 }
 
 /// Takes the first request out of `data`, once it's whole

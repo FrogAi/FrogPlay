@@ -11,19 +11,6 @@ from unittest import mock
 from tools.recovery import memory
 
 
-def kept(start, log):
-    return struct.pack("<4sII", b"DBGC", start, len(log)) + log
-
-
-def linux_with(node):
-    zimage = bytearray(0x40)
-    struct.pack_into("<III", zimage, memory.ZIMAGE_MARK_PLACE, memory.ZIMAGE_MARK, 0, len(zimage))
-    description = subprocess.run(
-        ["dtc", "-O", "dtb", "-q"], capture_output=True, check=True, input=f"/dts-v1/; / {{ {node} }};".encode()).stdout
-
-    return zimage + description
-
-
 class MemoryTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -102,3 +89,16 @@ class MemoryTest(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "didn't start up"):
             memory.set_up(self.source)
+
+
+def kept(start, log):
+    return struct.pack("<4sII", b"DBGC", start, len(log)) + log
+
+
+def linux_with(node):
+    zimage = bytearray(0x40)
+    struct.pack_into("<III", zimage, memory.ZIMAGE_MARK_PLACE, memory.ZIMAGE_MARK, 0, len(zimage))
+    description = subprocess.run(
+        ["dtc", "-O", "dtb", "-q"], capture_output=True, check=True, input=f"/dts-v1/; / {{ {node} }};".encode()).stdout
+
+    return zimage + description

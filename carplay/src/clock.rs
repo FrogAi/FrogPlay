@@ -100,16 +100,6 @@ impl Clock {
     }
 }
 
-/// Tells those who ask on `socket` what time it is
-pub fn serve(socket: &UdpSocket) {
-    while let Some((message, from)) = linux::received(socket) {
-        let came = came(socket);
-        if message.len() == MESSAGE && message.starts_with(&QUESTION) {
-            answer(socket, &message, came, from);
-        }
-    }
-}
-
 /// When it's that time by our clock
 pub fn moment(time: u64) -> Instant {
     let parts = u128::from(time) * 1_000_000_000;
@@ -119,6 +109,16 @@ pub fn moment(time: u64) -> Instant {
 
 pub fn now() -> u64 {
     fixed(START.elapsed())
+}
+
+/// Tells those who ask on `socket` what time it is
+pub fn serve(socket: &UdpSocket) {
+    while let Some((message, from)) = linux::received(socket) {
+        let came = came(socket);
+        if message.len() == MESSAGE && message.starts_with(&QUESTION) {
+            answer(socket, &message, came, from);
+        }
+    }
 }
 
 fn answer(socket: &UdpSocket, question: &[u8], came: u64, from: SocketAddr) {

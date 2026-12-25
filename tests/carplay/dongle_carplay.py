@@ -64,6 +64,21 @@ class DongleCarplayTest(unittest.TestCase):
         self.assertIn("the hotspot is open", log)
         self.assertNotIn("calling the iPhone", log)
 
+    def test_only_the_paired_iphone_is_called(self):
+        # An address that no device is sold with, as its second bit says, and a key without a number to compare
+        iphone = bytes.fromhex("010000000002" "00" "04") + bytes(range(16)) + b"\0"
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "kept"
+        # Its time counts from where the car and the dongle know each other
+        log = self.run_carplay(iphone, lambda: lexus_by_usb.drive(test_drive.INFO, folder, f"{SECONDS - 3} leave\n"))
+
+        self.assertSettings(log, SET_UP)
+        self.assertLess(log.index("the hotspot is open"), log.index("calling the iPhone"))
+        # One right behind the other, with half a second between them
+        first, second = (
+            float(re.search(rf"\[ *([0-9.]+)\] {line}", log)[1])
+            for line in ["calling the iPhone", "calls that the iPhone didn't hear: 2"])
+        self.assertAlmostEqual(second - first, 2 * CALL + 0.5, delta=0.5)
+
     def test_pc_sends_it_into_recovery(self):
         serial = (Path(os.environ["DONGLE_SETTINGS"]) / "serial").read_bytes()
         # It never gets to the end of these
@@ -82,18 +97,3 @@ class DongleCarplayTest(unittest.TestCase):
 
             self.assertRegex(log, r"(?s)the PC asks for USB recovery\n.*the dongle restarts", number)
             self.assertNotIn("carplay ran for", log, number)
-
-    def test_only_the_paired_iphone_is_called(self):
-        # An address that no device is sold with, as its second bit says, and a key without a number to compare
-        iphone = bytes.fromhex("010000000002" "00" "04") + bytes(range(16)) + b"\0"
-        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "kept"
-        # Its time counts from where the car and the dongle know each other
-        log = self.run_carplay(iphone, lambda: lexus_by_usb.drive(test_drive.INFO, folder, f"{SECONDS - 3} leave\n"))
-
-        self.assertSettings(log, SET_UP)
-        self.assertLess(log.index("the hotspot is open"), log.index("calling the iPhone"))
-        # One right behind the other, with half a second between them
-        first, second = (
-            float(re.search(rf"\[ *([0-9.]+)\] {line}", log)[1])
-            for line in ["calling the iPhone", "calls that the iPhone didn't hear: 2"])
-        self.assertAlmostEqual(second - first, 2 * CALL + 0.5, delta=0.5)

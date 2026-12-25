@@ -48,6 +48,16 @@ class SwapTest(unittest.TestCase):
         self.assertNotIn("no car came", self.car_comes)
         self.assertNotRegex(self.car_comes, r"(?im)^\S+ 1-1.*(error|fail)")
 
+    def test_car_is_late(self):
+        self.assertRegex(self.car_is_late, r"(?s)the car swaps.*the iPhone left.*no car came.*the iPhone is back")
+        self.assertNotIn("the car is there", self.car_is_late)
+
+    def test_every_byte_goes_through(self):
+        for end in ["car", "dongle"]:
+            for size, parts in [(512, [512]), (6, [6]), (1500, [512, 512, 476])]:
+                line = f"the {end} sent {size} bytes, which came as {parts}\n"
+                self.assertEqual(self.car_comes.count(line), 2, line)
+
     def test_network_is_there_at_once(self):
         # Linux keeps a new address back for a second or more by itself
         waits = [int(wait) for wait in re.findall(r"the network was there after (\d+) ms", self.car_comes)]
@@ -56,15 +66,11 @@ class SwapTest(unittest.TestCase):
         self.assertLess(max(waits), 1000)
         self.assertEqual(self.car_comes.count("4194304 bytes of a film came, and Linux dropped 0 packets"), 2)
 
-    def test_every_byte_goes_through(self):
-        for end in ["car", "dongle"]:
-            for size, parts in [(512, [512]), (6, [6]), (1500, [512, 512, 476])]:
-                line = f"the {end} sent {size} bytes, which came as {parts}\n"
-                self.assertEqual(self.car_comes.count(line), 2, line)
-
-    def test_car_is_late(self):
-        self.assertRegex(self.car_is_late, r"(?s)the car swaps.*the iPhone left.*no car came.*the iPhone is back")
-        self.assertNotIn("the car is there", self.car_is_late)
+    def test_only_a_cars_questions_are_answered(self):
+        self.assertEqual(re.findall(r"(?m)^the car asked (\S+) and got (\S+)", self.car_comes), [
+            ("c0.53", "[01,"), ("40.40", "[]"), *[("c0.45", "Broken")] * 2,
+            *[("c0.53", "[01,"), ("40.51", "[]")] * 2])
+        self.assertEqual(self.car_comes.count("the car asks for c0.45 0000, which isn't there"), 1)
 
     def test_pc_sends_it_into_recovery(self):
         self.assertIn("the car asked 40.ee and got []", self.car_is_late)
@@ -72,9 +78,3 @@ class SwapTest(unittest.TestCase):
         self.assertEqual(test_start.ending(self.late), test_start.IN_RECOVERY)
         # A restart that was planned
         self.assertEqual(self.late.registers[install.START], 4)
-
-    def test_only_a_cars_questions_are_answered(self):
-        self.assertEqual(re.findall(r"(?m)^the car asked (\S+) and got (\S+)", self.car_comes), [
-            ("c0.53", "[01,"), ("40.40", "[]"), *[("c0.45", "Broken")] * 2,
-            *[("c0.53", "[01,"), ("40.51", "[]")] * 2])
-        self.assertEqual(self.car_comes.count("the car asks for c0.45 0000, which isn't there"), 1)

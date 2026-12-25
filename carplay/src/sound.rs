@@ -349,8 +349,12 @@ mod tests {
     // And in Opus
     const QUIET: [u8; 3] = [0xf8, 0xff, 0xfe];
 
-    fn packet(number: u16) -> Vec<u8> {
-        packed(number, &SILENCE)
+    // Whether something is heard a while after it came
+    fn begins(sound: &mut Sound) -> bool {
+        assert_eq!(sound.take(1, Format::MUSIC, Instant::now()), None);
+        thread::sleep(HOLD);
+
+        sound.take(1, Format::MUSIC, Instant::now()).is_some()
     }
 
     fn packed(number: u16, sound: &[u8]) -> Vec<u8> {
@@ -363,12 +367,8 @@ mod tests {
         packet
     }
 
-    // Whether something is heard a while after it came
-    fn begins(sound: &mut Sound) -> bool {
-        assert_eq!(sound.take(1, Format::MUSIC, Instant::now()), None);
-        thread::sleep(HOLD);
-
-        sound.take(1, Format::MUSIC, Instant::now()).is_some()
+    fn packet(number: u16) -> Vec<u8> {
+        packed(number, &SILENCE)
     }
 
     fn pair() -> (Sound, UdpSocket) {

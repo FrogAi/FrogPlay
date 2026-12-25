@@ -176,6 +176,21 @@ impl Iphone {
         }
     }
 
+    fn end(&mut self, kind: i64) {
+        self.ask("TEARDOWN /1", &map([("streams", vec![map([("type", kind.into())])].into())]));
+    }
+
+    fn give(&mut self, resource: i64, owner: i64) {
+        // As if the car had taken it, or given it back
+        let gift = map([("resourceID", resource.into()), ("transferType", owner.into())]);
+        self.modes.change(&map([("resources", vec![gift].into())]));
+        self.tell_modes();
+    }
+
+    fn has_screen(&self) -> bool {
+        self.modes.state().get("resources").unwrap().list()[0].get("entity") == Some(&1.into())
+    }
+
     // What the car wants
     fn hear(&mut self, asked: &Request) {
         let command = plist::read(&asked.body).unwrap();
@@ -208,21 +223,6 @@ impl Iphone {
             self.end(PICTURES);
         }
         self.heard.push(command);
-    }
-
-    fn end(&mut self, kind: i64) {
-        self.ask("TEARDOWN /1", &map([("streams", vec![map([("type", kind.into())])].into())]));
-    }
-
-    fn give(&mut self, resource: i64, owner: i64) {
-        // As if the car had taken it, or given it back
-        let gift = map([("resourceID", resource.into()), ("transferType", owner.into())]);
-        self.modes.change(&map([("resources", vec![gift].into())]));
-        self.tell_modes();
-    }
-
-    fn has_screen(&self) -> bool {
-        self.modes.state().get("resources").unwrap().list()[0].get("entity") == Some(&1.into())
     }
 
     // Whatever the song has to do now. Without a pause the next one is right behind the last

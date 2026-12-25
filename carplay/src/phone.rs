@@ -159,27 +159,6 @@ mod tests {
     }
 
     #[test]
-    fn says_what_it_is() {
-        let Next::Send(data) = asked(IDENTIFICATION_WANTED, vec![]) else {
-            panic!("it said nothing");
-        };
-        let said = Message { id: IDENTIFICATION, parameters: data[6..].to_vec() };
-
-        let bluetooth = Message { id: 0, parameters: said.parameter(17).unwrap().to_vec() };
-        assert_eq!(bluetooth.parameter(3), Some(OURS.as_slice()));
-        assert_eq!(said.parameter(3), Some(b"010203040506\0".as_slice()));
-
-        // CarPlay without a cable, and not the kind for all of a car's screens
-        let carplay = Message { id: 0, parameters: said.parameter(24).unwrap().to_vec() };
-        assert_eq!((carplay.parameter(4), carplay.parameter(5)), (Some([].as_slice()), None));
-
-        // And what the car has for it
-        assert_eq!(said.parameter(6), Some([0x43, 1, 0x57, 3, 0x50, 0].as_slice()));
-        assert!(said.parameter(7).unwrap().ends_with(&[0x57, 2, 0x50, 1]));
-        assert_eq!(said.parameter(22), Some([5].as_slice()));
-    }
-
-    #[test]
     fn knows_the_iphones_time() {
         // Five hours behind Greenwich
         let parameters =
@@ -198,6 +177,27 @@ mod tests {
         assert_eq!(asked(START_POSSIBLE, with(1)), Next::Start);
         assert_eq!(asked(START_POSSIBLE, with(0)), Next::Nothing);
         assert_eq!(asked(START_POSSIBLE, cable.clone()), Next::Nothing);
+    }
+
+    #[test]
+    fn says_what_it_is() {
+        let Next::Send(data) = asked(IDENTIFICATION_WANTED, vec![]) else {
+            panic!("it said nothing");
+        };
+        let said = Message { id: IDENTIFICATION, parameters: data[6..].to_vec() };
+
+        let bluetooth = Message { id: 0, parameters: said.parameter(17).unwrap().to_vec() };
+        assert_eq!(bluetooth.parameter(3), Some(OURS.as_slice()));
+        assert_eq!(said.parameter(3), Some(b"010203040506\0".as_slice()));
+
+        // CarPlay without a cable, and not the kind for all of a car's screens
+        let carplay = Message { id: 0, parameters: said.parameter(24).unwrap().to_vec() };
+        assert_eq!((carplay.parameter(4), carplay.parameter(5)), (Some([].as_slice()), None));
+
+        // And what the car has for it
+        assert_eq!(said.parameter(6), Some([0x43, 1, 0x57, 3, 0x50, 0].as_slice()));
+        assert!(said.parameter(7).unwrap().ends_with(&[0x57, 2, 0x50, 1]));
+        assert_eq!(said.parameter(22), Some([5].as_slice()));
     }
 
     #[test]

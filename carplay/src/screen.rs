@@ -183,6 +183,21 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_or_endless_picture_ends_it() {
+        let mut cipher = Cipher::new(secrecy::stream_key(&SECRET, 1), [0; 8]);
+        let mut changed = sealed(&mut cipher, &packet(PICTURE, 0, &[1; 50]));
+        changed[HEADER + 1] ^= 1;
+        let mut endless = packet(PICTURE, 0, &[]);
+        endless[..KIND].copy_from_slice(&[0xff; KIND]);
+
+        for bad in [changed, endless] {
+            let mut screen = Screen::new(&SECRET, 1);
+            TcpStream::connect((LOCAL, screen.port())).unwrap().write_all(&bad).unwrap();
+            assert!(whole(&mut screen).is_err());
+        }
+    }
+
+    #[test]
     fn it_opens_pictures_from_any_parts() {
         let mut screen = Screen::new(&SECRET, -7);
         let mut iphone = TcpStream::connect((LOCAL, screen.port())).unwrap();
@@ -210,20 +225,5 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
             screen.work(LOCAL).is_err()
         }));
-    }
-
-    #[test]
-    fn a_changed_or_endless_picture_ends_it() {
-        let mut cipher = Cipher::new(secrecy::stream_key(&SECRET, 1), [0; 8]);
-        let mut changed = sealed(&mut cipher, &packet(PICTURE, 0, &[1; 50]));
-        changed[HEADER + 1] ^= 1;
-        let mut endless = packet(PICTURE, 0, &[]);
-        endless[..KIND].copy_from_slice(&[0xff; KIND]);
-
-        for bad in [changed, endless] {
-            let mut screen = Screen::new(&SECRET, 1);
-            TcpStream::connect((LOCAL, screen.port())).unwrap().write_all(&bad).unwrap();
-            assert!(whole(&mut screen).is_err());
-        }
     }
 }

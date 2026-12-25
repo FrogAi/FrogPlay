@@ -235,14 +235,6 @@ fn service() -> Vec<u8> {
 mod tests {
     use super::*;
 
-    fn question(name: &[u8], kind: u16, class: u16) -> Vec<u8> {
-        [name, &kind.to_be_bytes(), &class.to_be_bytes()].concat()
-    }
-
-    fn questions(count: u8, questions: &[Vec<u8>]) -> Vec<u8> {
-        [&[0, 0, 0, 0, 0, count, 0, 0, 0, 0, 0, 0], questions.concat().as_slice()].concat()
-    }
-
     fn dongle_asked(message: &[u8]) -> Option<bool> {
         asked(message, &dongle())
     }
@@ -260,6 +252,14 @@ mod tests {
         assert_eq!(number(message, 6), Some(found.len() as u16));
 
         found
+    }
+
+    fn question(name: &[u8], kind: u16, class: u16) -> Vec<u8> {
+        [name, &kind.to_be_bytes(), &class.to_be_bytes()].concat()
+    }
+
+    fn questions(count: u8, questions: &[Vec<u8>]) -> Vec<u8> {
+        [&[0, 0, 0, 0, 0, count, 0, 0, 0, 0, 0, 0], questions.concat().as_slice()].concat()
     }
 
     fn small(name: Vec<u8>) -> Vec<u8> {

@@ -131,44 +131,6 @@ mod tests {
         }
     }
 
-    // A version's Linux and files. The first block of its Linux is the same in each
-    fn software(version: u8) -> [Vec<u8>; 2] {
-        [[vec![7; BLOCK], vec![version; 100]].concat(), vec![version; SIZE]]
-    }
-
-    // The flash with version 1 as both copies, and a first record as the install writes it
-    fn installed() -> RefCell<Pretend> {
-        let mut flash = Pretend::new(2 * PARTS.len());
-        let [linux, files] = software(1);
-        let [size, checksum] = [linux.len() as u32, flash::checksum(&linux)];
-
-        let record = [1, A, size, checksum, B, size, checksum, 1, 0, 0, 1, 0, 0, 1, 0];
-        let mut record: Vec<_> = record.iter().flat_map(|number: &u32| number.to_le_bytes()).collect();
-        record.extend(flash::checksum(&record).to_le_bytes());
-        for (number, data) in [record, linux.clone(), linux, files.clone(), files].into_iter().enumerate() {
-            flash.write(number * SIZE, &data).unwrap();
-        }
-
-        flash.into()
-    }
-
-    // What the loader finds in the newest record: where the Linux of the first copy lies, its size and its checksum
-    fn first(flash: &RefCell<Pretend>) -> [u32; 3] {
-        flash.borrow().data[..SIZE].as_chunks::<64>().0.iter()
-            .filter(|record| flash::checksum(&record[..60]).to_le_bytes() == record[60..])
-            .map(|record| [0, 4, 8, 12].map(|place| u32::from_le_bytes(*record[place..].first_chunk().unwrap())))
-            .max().unwrap()[1..].try_into().unwrap()
-    }
-
-    fn in_flash(flash: &RefCell<Pretend>, name: &str) -> Vec<u8> {
-        let number = PARTS.iter().position(|part| *part == name).unwrap();
-        flash.borrow().data[number * SIZE..][..SIZE].to_vec()
-    }
-
-    fn key(number: u8) -> Ed25519KeyPair {
-        Ed25519KeyPair::from_seed_unchecked(&[number; 32]).unwrap()
-    }
-
     fn file(model: &[u8; 16], version: u8, key: &Ed25519KeyPair) -> Vec<u8> {
         let software = software(version);
         let blocks = software.each_ref().map(|part| {
@@ -189,8 +151,17 @@ mod tests {
         file
     }
 
-    fn update(file: &[u8]) -> Result<Update, &'static str> {
-        Update::new(file.first_chunk().unwrap(), key(1).public_key().as_ref())
+    // What the loader finds in the newest record: where the Linux of the first copy lies, its size and its checksum
+    fn first(flash: &RefCell<Pretend>) -> [u32; 3] {
+        flash.borrow().data[..SIZE].as_chunks::<64>().0.iter()
+            .filter(|record| flash::checksum(&record[..60]).to_le_bytes() == record[60..])
+            .map(|record| [0, 4, 8, 12].map(|place| u32::from_le_bytes(*record[place..].first_chunk().unwrap())))
+            .max().unwrap()[1..].try_into().unwrap()
+    }
+
+    fn in_flash(flash: &RefCell<Pretend>, name: &str) -> Vec<u8> {
+        let number = PARTS.iter().position(|part| *part == name).unwrap();
+        flash.borrow().data[number * SIZE..][..SIZE].to_vec()
     }
 
     // Gives how many blocks it had to fetch too
@@ -203,6 +174,47 @@ mod tests {
         });
 
         (result, fetched)
+    }
+
+    // The flash with version 1 as both copies, and a first record as the install writes it
+    fn installed() -> RefCell<Pretend> {
+        let mut flash = Pretend::new(2 * PARTS.len());
+        let [linux, files] = software(1);
+        let [size, checksum] = [linux.len() as u32, flash::checksum(&linux)];
+
+        let record = [1, A, size, checksum, B, size, checksum, 1, 0, 0, 1, 0, 0, 1, 0];
+        let mut record: Vec<_> = record.iter().flat_map(|number: &u32| number.to_le_bytes()).collect();
+        record.extend(flash::checksum(&record).to_le_bytes());
+        for (number, data) in [record, linux.clone(), linux, files.clone(), files].into_iter().enumerate() {
+            flash.write(number * SIZE, &data).unwrap();
+        }
+
+        flash.into()
+    }
+
+    fn key(number: u8) -> Ed25519KeyPair {
+        Ed25519KeyPair::from_seed_unchecked(&[number; 32]).unwrap()
+    }
+
+    // A version's Linux and files. The first block of its Linux is the same in each
+    fn software(version: u8) -> [Vec<u8>; 2] {
+        [[vec![7; BLOCK], vec![version; 100]].concat(), vec![version; SIZE]]
+    }
+
+    fn update(file: &[u8]) -> Result<Update, &'static str> {
+        Update::new(file.first_chunk().unwrap(), key(1).public_key().as_ref())
+    }
+
+    #[test]
+    fn a_block_that_takes_nothing_ends_it() {
+        let flash = installed();
+        let old = first(&flash);
+        flash.borrow_mut().dead = 4 * BLOCK + 9..4 * BLOCK + 10;
+
+        let (result, _) = install(&flash, &file(MODEL, 2, &key(1)));
+        assert_eq!(result.unwrap_err().to_string(), "the flash didn't take a block");
+
+        assert_eq!(first(&flash), old);
     }
 
     #[test]
@@ -238,18 +250,6 @@ mod tests {
             assert_eq!(in_flash(&flash, "linux-b")[..linux.len()], linux, "{left}");
             assert_eq!(in_flash(&flash, "files-b"), files, "{left}");
         }
-    }
-
-    #[test]
-    fn a_block_that_takes_nothing_ends_it() {
-        let flash = installed();
-        let old = first(&flash);
-        flash.borrow_mut().dead = 4 * BLOCK + 9..4 * BLOCK + 10;
-
-        let (result, _) = install(&flash, &file(MODEL, 2, &key(1)));
-        assert_eq!(result.unwrap_err().to_string(), "the flash didn't take a block");
-
-        assert_eq!(first(&flash), old);
     }
 
     #[test]

@@ -142,14 +142,14 @@ pub fn wants_screen(wanted: &Value) -> bool {
 mod tests {
     use super::*;
 
-    fn wish(number: i64, what: i64) -> Value {
-        map([("resourceID", number.into()), ("transferPriority", 500.into()), ("transferType", what.into())])
-    }
-
     fn owners(modes: &Modes) -> Vec<i64> {
         let state = modes.state();
 
         state.get("resources").unwrap().list().iter().map(|one| one.get("entity").unwrap().number().unwrap()).collect()
+    }
+
+    fn wish(number: i64, what: i64) -> Value {
+        map([("resourceID", number.into()), ("transferPriority", 500.into()), ("transferType", what.into())])
     }
 
     #[test]

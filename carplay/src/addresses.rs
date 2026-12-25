@@ -281,6 +281,19 @@ mod tests {
     }
 
     #[test]
+    fn gives_an_old_one_back_unless_its_taken() {
+        let mut addresses = Addresses::default();
+        assert_eq!(said(&asked(&mut addresses, IPHONE, REQUEST, Some(9)).unwrap()), (YES, 9));
+
+        let refused = asked(&mut addresses, LAPTOP, REQUEST, Some(9)).unwrap();
+        assert_eq!(said(&refused), (NO, 0));
+        assert_eq!((refused.to, refused.device), (Ipv4Addr::BROADCAST, None));
+        assert_eq!(said(&asked(&mut addresses, LAPTOP, DISCOVER, Some(9)).unwrap()), (OFFER, 2));
+        // Also when it has got another one by now
+        assert_eq!(said(&asked(&mut addresses, LAPTOP, REQUEST, Some(77)).unwrap()), (YES, 77));
+    }
+
+    #[test]
     fn gives_each_device_its_own() {
         let mut addresses = Addresses::default();
 
@@ -296,19 +309,6 @@ mod tests {
         assert_eq!(said(&asked(&mut addresses, LAPTOP, DISCOVER, None).unwrap()), (OFFER, 3));
         let answer = asked(&mut addresses, IPHONE, REQUEST, Some(2)).unwrap();
         assert_eq!((said(&answer), answer.settled), ((YES, 2), true));
-    }
-
-    #[test]
-    fn gives_an_old_one_back_unless_its_taken() {
-        let mut addresses = Addresses::default();
-        assert_eq!(said(&asked(&mut addresses, IPHONE, REQUEST, Some(9)).unwrap()), (YES, 9));
-
-        let refused = asked(&mut addresses, LAPTOP, REQUEST, Some(9)).unwrap();
-        assert_eq!(said(&refused), (NO, 0));
-        assert_eq!((refused.to, refused.device), (Ipv4Addr::BROADCAST, None));
-        assert_eq!(said(&asked(&mut addresses, LAPTOP, DISCOVER, Some(9)).unwrap()), (OFFER, 2));
-        // Also when it has got another one by now
-        assert_eq!(said(&asked(&mut addresses, LAPTOP, REQUEST, Some(77)).unwrap()), (YES, 77));
     }
 
     #[test]

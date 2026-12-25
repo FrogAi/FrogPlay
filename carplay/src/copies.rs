@@ -93,34 +93,6 @@ impl<F: Flash> Copies<F> {
         self.write()
     }
 
-    /// What the spare copy holds from now on: a Linux with this checksum and size, and its version. A size of 0 is none
-    pub fn replace(&mut self, checksum: u32, size: u32, version: u32) -> io::Result<()> {
-        let spare = &mut self.both[1 - self.own];
-        *spare = Software { checksum, place: spare.place, size, version, ..Software::default() };
-
-        self.write()
-    }
-
-    /// The start was good, though nobody came. A copy that never ran CarPlay may only seem good
-    pub fn ready(&mut self) -> io::Result<()> {
-        if self.both[self.own].proven {
-            return self.ran();
-        }
-
-        Ok(())
-    }
-
-    pub fn ran(&mut self) -> io::Result<()> {
-        let own = &mut self.both[self.own];
-        if own.proven && own.failed == 0 {
-            return Ok(());
-        }
-
-        own.failed = 0;
-        own.proven = true;
-        self.write()
-    }
-
     /// How many starts in a row failed until now
     pub fn failed(&self) -> u32 {
         self.both[self.own].failed
@@ -138,6 +110,34 @@ impl<F: Flash> Copies<F> {
     /// The parts of the flash with the running copy's Linux and its files
     pub fn parts(&self) -> [&'static str; 2] {
         parts(self.both[self.own].place)
+    }
+
+    pub fn ran(&mut self) -> io::Result<()> {
+        let own = &mut self.both[self.own];
+        if own.proven && own.failed == 0 {
+            return Ok(());
+        }
+
+        own.failed = 0;
+        own.proven = true;
+        self.write()
+    }
+
+    /// The start was good, though nobody came. A copy that never ran CarPlay may only seem good
+    pub fn ready(&mut self) -> io::Result<()> {
+        if self.both[self.own].proven {
+            return self.ran();
+        }
+
+        Ok(())
+    }
+
+    /// What the spare copy holds from now on: a Linux with this checksum and size, and its version. A size of 0 is none
+    pub fn replace(&mut self, checksum: u32, size: u32, version: u32) -> io::Result<()> {
+        let spare = &mut self.both[1 - self.own];
+        *spare = Software { checksum, place: spare.place, size, version, ..Software::default() };
+
+        self.write()
     }
 
     pub fn spare_parts(&self) -> [&'static str; 2] {
@@ -281,11 +281,6 @@ mod tests {
             self.kinds[usize::from(place == B)]
         }
 
-        // What decides about all that comes later
-        fn state(&self) -> ([Kind; 2], [Software; 2]) {
-            (self.kinds, self.both())
-        }
-
         // Whether CarPlay ran, and whether it ended in USB recovery
         fn power_up(&mut self, somebody: bool, mut start: Start) -> (bool, bool) {
             for _ in 0..3 {
@@ -323,6 +318,11 @@ mod tests {
             }
 
             panic!("the loader never starts three times in one power-up");
+        }
+
+        // What decides about all that comes later
+        fn state(&self) -> ([Kind; 2], [Software; 2]) {
+            (self.kinds, self.both())
         }
 
         // While the copy at `running` runs, the other one is emptied, and then gets a newer version. One that's empty

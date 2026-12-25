@@ -65,6 +65,11 @@ enum News {
     Said(u64, String),
 }
 
+/// Changes the newest record, which an update may have written since
+fn change(start: u32, how: fn(&mut Copies<Part>) -> io::Result<()>) -> io::Result<()> {
+    how(&mut Copies::open(Part::open("records"), start)?)
+}
+
 /// How the last start ended, by what the loader found
 fn ending(found: u32) -> String {
     match found & 0xffff {
@@ -89,38 +94,20 @@ fn keep(waiting: &mut String, lines: &str) {
     }
 }
 
+/// Does something with the log of starts, unless that has failed before
+fn keep_log(log: &mut Option<Log<Part>>, what: impl FnOnce(&mut Log<Part>) -> io::Result<()>) {
+    if let Some(kept) = log && let Err(error) = what(kept) {
+        // Said a second time, this would come back here forever
+        *log = None;
+        println!("the log of starts ends: {error}");
+    }
+}
+
 /// While it's on, something would be lost without power
 fn light(on: bool) {
     for light in fs::read_dir("/sys/class/leds").unwrap() {
         fs::write(light.unwrap().path().join("brightness"), u8::from(on).to_string()).unwrap();
     }
-}
-
-/// Changes the newest record, which an update may have written since
-fn change(start: u32, how: fn(&mut Copies<Part>) -> io::Result<()>) -> io::Result<()> {
-    how(&mut Copies::open(Part::open("records"), start)?)
-}
-
-/// CarPlay goes on without the record
-fn noted(result: io::Result<()>) {
-    if let Err(error) = result {
-        println!("the record of both copies didn't change: {error}");
-    }
-}
-
-/// A line of Linux's log, as /dev/kmsg has it: `<level>,<number>,<microseconds>,<more>;<text>`, and nothing for one
-/// that isn't for the log of starts
-fn said(record: &str) -> Option<(u64, String)> {
-    let (head, text) = record.split_once(';')?;
-    let mut head = head.split(',');
-    let level: u32 = head.next()?.parse().ok()?;
-    let time: u64 = head.nth(1)?.parse().ok()?;
-    if level < PROGRAM && level & 7 > ERROR {
-        return None;
-    }
-
-    // Behind the first line Linux says which device it's about
-    Some((time / 1000, without_addresses(text.lines().next()?)))
 }
 
 fn listen(tell: Sender<News>) {
@@ -136,20 +123,18 @@ fn listen(tell: Sender<News>) {
     }
 }
 
-/// Does something with the log of starts, unless that has failed before
-fn keep_log(log: &mut Option<Log<Part>>, what: impl FnOnce(&mut Log<Part>) -> io::Result<()>) {
-    if let Some(kept) = log && let Err(error) = what(kept) {
-        // Said a second time, this would come back here forever
-        *log = None;
-        println!("the log of starts ends: {error}");
-    }
-}
-
 /// How busy the processor was until now, and what memory is left. Only the car visits need it, so it goes after them
 fn load() -> String {
     let [processor, memory] = ["/proc/stat", "/proc/meminfo"].map(|file| fs::read_to_string(file).unwrap());
     let left = memory.lines().find(|line| line.starts_with("MemAvailable")).unwrap();
     format!("{}, {left}", processor.lines().next().unwrap())
+}
+
+/// CarPlay goes on without the record
+fn noted(result: io::Result<()>) {
+    if let Err(error) = result {
+        println!("the record of both copies didn't change: {error}");
+    }
 }
 
 fn run_carplay(tell: Sender<News>, version: u32) {
@@ -161,6 +146,21 @@ fn run_carplay(tell: Sender<News>, version: u32) {
         unsafe { kill(-(carplay.id() as c_int), KILL) };
         tell.send(News::Ended(status)).unwrap();
     });
+}
+
+/// A line of Linux's log, as /dev/kmsg has it: `<level>,<number>,<microseconds>,<more>;<text>`, and nothing for one
+/// that isn't for the log of starts
+fn said(record: &str) -> Option<(u64, String)> {
+    let (head, text) = record.split_once(';')?;
+    let mut head = head.split(',');
+    let level: u32 = head.next()?.parse().ok()?;
+    let time: u64 = head.nth(1)?.parse().ok()?;
+    if level < PROGRAM && level & 7 > ERROR {
+        return None;
+    }
+
+    // Behind the first line Linux says which device it's about
+    Some((time / 1000, without_addresses(text.lines().next()?)))
 }
 
 /// Nobody can tell from the log of starts who was there

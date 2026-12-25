@@ -98,6 +98,15 @@ class InitTest(unittest.TestCase):
             "Bluetooth is there", "Bluetooth is there", "carplay is started again", "the dongle restarts"]))
         self.assertEqual(test_start.ending(start), (0, 0))
 
+    def test_one_from_memory_writes_nothing(self):
+        start = self.starts["from memory"]
+
+        self.assertIn("the loader didn't start this Linux", emulator.log(start))
+        self.assertEqual(start.there[emulator.FLASH], self.flashes["from memory"])
+        self.assertEqual(test_start.ending(start), test_start.IN_RECOVERY)
+        # Linux restarts by itself. The watchdog would take 16
+        self.assertLess(start.seconds, 16)
+
     def test_one_that_carplay_restarts(self):
         # What was said while CarPlay ran is in the flash by then
         start = self.starts["restarts"]
@@ -123,15 +132,6 @@ class InitTest(unittest.TestCase):
 
         self.assertRegex(emulator.log(start), "(?s)carplay is started again.*the dongle restarts")
         self.assertEqual(test_start.ending(start), (0, 0))
-
-    def test_one_from_memory_writes_nothing(self):
-        start = self.starts["from memory"]
-
-        self.assertIn("the loader didn't start this Linux", emulator.log(start))
-        self.assertEqual(start.there[emulator.FLASH], self.flashes["from memory"])
-        self.assertEqual(test_start.ending(start), test_start.IN_RECOVERY)
-        # Linux restarts by itself. The watchdog would take 16
-        self.assertLess(start.seconds, 16)
 
 
 def in_flash(files):

@@ -174,6 +174,20 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(dongle.cuts["nothing"], {loader})
         self.assertEqual(dongle.now, dongle.backup)
 
+    def test_a_loader_that_fails_once_isnt_updated(self):
+        software = self.software(1)
+        install.install(self.dongle.backup, software, "US")
+        before = self.in_part("loader")
+        self.dongle.stops_at = install.TIMES + 7
+
+        with self.assertRaisesRegex(ValueError, "failed at start 7"):
+            install.install(self.dongle.backup, self.software(2, loader=-3), "US")
+
+        self.assertEqual(self.in_part("loader"), before)
+        self.dongle.stops_at = None
+        install.install(self.dongle.backup, software, "US")
+        self.assertEqual(self.dongle.next_start(self.dongle.now), 1)
+
     def test_a_loader_that_fails_once_isnt_written(self):
         self.dongle.stops_at = 7
 
@@ -188,20 +202,6 @@ class InstallTest(unittest.TestCase):
         wanted[start:start + 5] = b"saved"
         install.undo(self.dongle.backup)
         self.assertEqual(self.dongle.now, wanted)
-
-    def test_a_loader_that_fails_once_isnt_updated(self):
-        software = self.software(1)
-        install.install(self.dongle.backup, software, "US")
-        before = self.in_part("loader")
-        self.dongle.stops_at = install.TIMES + 7
-
-        with self.assertRaisesRegex(ValueError, "failed at start 7"):
-            install.install(self.dongle.backup, self.software(2, loader=-3), "US")
-
-        self.assertEqual(self.in_part("loader"), before)
-        self.dongle.stops_at = None
-        install.install(self.dongle.backup, software, "US")
-        self.assertEqual(self.dongle.next_start(self.dongle.now), 1)
 
     def test_a_run_that_was_cut_short_goes_on(self):
         software = self.software(1)

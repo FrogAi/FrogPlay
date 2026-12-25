@@ -24,33 +24,6 @@ SLOTS = {
 }
 
 
-def run(*command):
-    subprocess.run(command, capture_output=True, check=True)
-
-
-def rehearse(case, base, firmware):
-    run("cp", "--archive", *(str(firmware / name) for name in ["customer", "qemu-arm-static", "root"]), str(base))
-
-    (base / "flash").mkdir()
-    for number, (name, file) in SLOTS.items():
-        shutil.copy(firmware / "factory" / file, base / "flash" / f"{number}-{name}")
-    update_file.write(base / "update.img", build.files())
-
-    run("chown", "-R", f"{NOBODY}:{NOBODY}", str(base))
-    with open(base / "log", "wb") as log:
-        return subprocess.run([
-            "setpriv", f"--reuid={NOBODY}", f"--regid={NOBODY}", "--clear-groups",
-            "unshare", "--fork", "--kill-child", "--map-root-user", "--mount", "--net", "--pid",
-            "bash", str(REPOSITORY / "tests/first_access/sandbox.sh"), str(base), case, str(REPOSITORY)],
-            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}, stderr=log, stdin=subprocess.DEVNULL, stdout=log).returncode
-
-
-def settings(slot):
-    # A checksum of 4 bytes and a flag of 1, then each setting, up to the first empty one
-    entries = slot[5:].split(b"\0\0")[0].split(b"\0")
-    return dict(entry.decode().split("=", 1) for entry in entries)
-
-
 @unittest.skipUnless("DONGLE_FIRMWARE" in os.environ, "DONGLE_FIRMWARE has to name the folder with Ottocast's files")
 class FirstAccessTest(unittest.TestCase):
     @classmethod
@@ -78,6 +51,9 @@ class FirstAccessTest(unittest.TestCase):
 
     def storage(self, case):
         return sorted(path.name for path in (self.bases[case] / "storage/files").iterdir())
+
+    def updater_log(self, case):
+        return (self.bases[case] / "storage/files/swupdate.log").read_text(errors="replace")
 
     def test_blocked_folder_still_puts_everything_back(self):
         log = self.log("blocked_folder")
@@ -117,9 +93,6 @@ class FirstAccessTest(unittest.TestCase):
     def test_storage_is_read_only_while_copied(self):
         self.assertIn(" ro,", (self.bases["normal"] / "storage/mount").read_text())
 
-    def updater_log(self, case):
-        return (self.bases[case] / "storage/files/swupdate.log").read_text(errors="replace")
-
     def test_unknown_updater_is_copied_and_left_waiting(self):
         waiting = settings(self.flash("unknown_updater", 1))
 
@@ -128,3 +101,30 @@ class FirstAccessTest(unittest.TestCase):
         self.assertIn("bt_conf.ini", self.storage("unknown_updater"))
         self.assertEqual(self.codes["unknown_updater"], 0)
         self.assertIn("Not going on", self.log("unknown_updater"))
+
+
+def rehearse(case, base, firmware):
+    run("cp", "--archive", *(str(firmware / name) for name in ["customer", "qemu-arm-static", "root"]), str(base))
+
+    (base / "flash").mkdir()
+    for number, (name, file) in SLOTS.items():
+        shutil.copy(firmware / "factory" / file, base / "flash" / f"{number}-{name}")
+    update_file.write(base / "update.img", build.files())
+
+    run("chown", "-R", f"{NOBODY}:{NOBODY}", str(base))
+    with open(base / "log", "wb") as log:
+        return subprocess.run([
+            "setpriv", f"--reuid={NOBODY}", f"--regid={NOBODY}", "--clear-groups",
+            "unshare", "--fork", "--kill-child", "--map-root-user", "--mount", "--net", "--pid",
+            "bash", str(REPOSITORY / "tests/first_access/sandbox.sh"), str(base), case, str(REPOSITORY)],
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}, stderr=log, stdin=subprocess.DEVNULL, stdout=log).returncode
+
+
+def run(*command):
+    subprocess.run(command, capture_output=True, check=True)
+
+
+def settings(slot):
+    # A checksum of 4 bytes and a flag of 1, then each setting, up to the first empty one
+    entries = slot[5:].split(b"\0\0")[0].split(b"\0")
+    return dict(entry.decode().split("=", 1) for entry in entries)

@@ -116,11 +116,6 @@ pub fn find(mut parts: &[u8], wanted: u16) -> Option<&[u8]> {
     None
 }
 
-// The network that leads to the car, once Linux has given itself an address there: its number, the address and its name
-fn car() -> Option<(u32, Ipv6Addr, String)> {
-    listed(&fs::read_to_string("/proc/net/if_inet6").unwrap())
-}
-
 pub fn message(kind: u16, how: u16, body: &[u8]) -> Vec<u8> {
     let mut message = ((HEAD + body.len()) as u32).to_ne_bytes().to_vec();
     message.extend(kind.to_ne_bytes());
@@ -160,6 +155,11 @@ pub fn switch_on(number: u32) -> Vec<u8> {
 /// the car's network has nobody else
 pub fn use_addresses_at_once() {
     fs::write("/proc/sys/net/ipv6/conf/default/accept_dad", "0").unwrap();
+}
+
+// The network that leads to the car, once Linux has given itself an address there: its number, the address and its name
+fn car() -> Option<(u32, Ipv6Addr, String)> {
+    listed(&fs::read_to_string("/proc/net/if_inet6").unwrap())
 }
 
 // Each line has an address, its network's number, how much of it is the network's, how far it reaches, its state, and

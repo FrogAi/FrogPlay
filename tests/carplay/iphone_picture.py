@@ -49,6 +49,10 @@ class IphonePictureTest(unittest.TestCase):
         cls.log = carplay.run(SECONDS, settings, car)
         cls.lines = [json.loads(line) for line in (cls.folder / "session.jsonl").read_text().splitlines()]
 
+    @unittest.skipUnless("press" in MOVES, "DONGLE_MOVES has no press on the car's icon")
+    def test_a_press_on_the_cars_icon_reaches_the_dongle(self):
+        self.assertIn("the iPhone says requestUI", self.log)
+
     def test_goes_on_without_bluetooth(self):
         # The iPhone still asks where the car is, and the car answers, long after its Bluetooth is gone
         _, _, after = self.log.partition("Bluetooth ends")
@@ -61,10 +65,6 @@ class IphonePictureTest(unittest.TestCase):
         self.assertIn("the iPhone is signed in for CarPlay", self.log)
         self.assertNotIn("paired for CarPlay", self.log)
         self.assertNotIn("/fp-setup", self.log)
-
-    @unittest.skipUnless("press" in MOVES, "DONGLE_MOVES has no press on the car's icon")
-    def test_a_press_on_the_cars_icon_reaches_the_dongle(self):
-        self.assertIn("the iPhone says requestUI", self.log)
 
     def test_pictures_come_for_ten_minutes(self):
         [begin] = [line["time"] for line in self.lines if line["what"] == "picture"]

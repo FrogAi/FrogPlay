@@ -175,16 +175,16 @@ fn is_plain(message: &Message) -> bool {
 mod tests {
     use super::*;
 
-    fn said(id: u16, parameters: &[Vec<u8>]) -> Message {
-        Message { id, parameters: parameters.concat() }
-    }
-
     fn answers(car: &mut Car, message: &Message) -> Vec<(u16, usize)> {
         let id = "00000000-0000-4000-8000-000000000001";
 
         car.answer(message, id).iter().map(|answer| {
             (u16::from_be_bytes([answer[4], answer[5]]), answer.len())
         }).collect()
+    }
+
+    fn said(id: u16, parameters: &[Vec<u8>]) -> Message {
+        Message { id, parameters: parameters.concat() }
     }
 
     #[test]

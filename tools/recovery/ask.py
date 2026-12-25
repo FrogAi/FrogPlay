@@ -18,15 +18,6 @@ IPHONE = ["05ac", "12a8"]
 RECOVER = (0x40, 0xEE)
 
 
-def request(file, direction, what, value=0, size=0):
-    data = ctypes.create_string_buffer(size)
-    # Python gives back how much came only when it can write to the request
-    got = fcntl.ioctl(file, ASK, bytearray(struct.pack(
-        "<BBHHHI4xQ", direction, what, value, 0, size, 1000, ctypes.addressof(data))))
-
-    return data.raw[:got]
-
-
 def iphones():
     # By their serial numbers, the files for their requests, once Linux has set them up
     found = {}
@@ -41,6 +32,15 @@ def iphones():
             found[serial] = Path(f"/dev/bus/usb/{int(bus):03}/{int(number):03}")
 
     return found
+
+
+def request(file, direction, what, value=0, size=0):
+    data = ctypes.create_string_buffer(size)
+    # Python gives back how much came only when it can write to the request
+    got = fcntl.ioctl(file, ASK, bytearray(struct.pack(
+        "<BBHHHI4xQ", direction, what, value, 0, size, 1000, ctypes.addressof(data))))
+
+    return data.raw[:got]
 
 
 if __name__ == "__main__":

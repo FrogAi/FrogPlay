@@ -217,6 +217,12 @@ mod tests {
     const RIGHT: Hand = Hand::Step([1, 0]);
     const UP: Hand = Hand::Step([0, -1]);
 
+    // What each of the hands leads to
+    fn do_all<const COUNT: usize>(
+        page: &mut Page, settings: &mut Settings, hands: [Hand; COUNT]) -> [Option<Order>; COUNT] {
+        hands.map(|hand| page.hear(hand, settings))
+    }
+
     fn page() -> Page {
         Page {
             has_changed: false, drawn: None, film: None, iphone: String::new(), stamps: Stamps::new(&[]),
@@ -225,12 +231,6 @@ mod tests {
 
     fn with_home() -> Settings {
         Settings { home: Some(vec![7; 40]), ..Settings::default() }
-    }
-
-    // What each of the hands leads to
-    fn do_all<const COUNT: usize>(
-        page: &mut Page, settings: &mut Settings, hands: [Hand; COUNT]) -> [Option<Order>; COUNT] {
-        hands.map(|hand| page.hear(hand, settings))
     }
 
     #[test]

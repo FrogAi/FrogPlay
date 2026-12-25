@@ -64,43 +64,6 @@ REPOSITORY = Path(__file__).parents[2]
 START = ".arm\nldr r2, =0x43000000\nmov r0, #0\nmvn r1, #0\nldr r3, =0x40008000\nbx r3\n"
 
 
-def load(driver, linux, folder):
-    (folder / "driver.ko").write_bytes(driver)
-    (folder / "machine.dts").write_text(MACHINE)
-    (folder / "no_options").write_bytes(b"\0")
-    (folder / "start.S").write_text(START)
-
-    for command in [
-        ["dtc", "-q", "-O", "dtb", "-o", "machine.dtb", "machine.dts"], ["arm-linux-gnueabihf-gcc", "-c", "start.S"],
-        ["arm-linux-gnueabihf-objcopy", "-O", "binary", "start.o", "start.bin"]]:
-        subprocess.run(command, check=True, cwd=folder)
-
-    files = {
-        linux: 0x40008000,
-        "machine.dtb": 0x43000000,
-        "start.bin": 0x43800000,
-        "driver.ko": 0x47000000,
-        "no_options": 0x47080000,
-    }
-    loaders = [f"-device loader,addr={address:#x},file={file},force-raw=on" for file, address in files.items()]
-    emulator = " ".join([
-        "qemu-system-arm -M orangepi-pc -S -display none -gdb stdio -m 1G -monitor none -serial null",
-        "-device loader,addr=0x43800000,cpu-num=0", *loaders])
-
-    # Linux calls its own function, and comes back to the same stop with the answer
-    steps = [
-        "set architecture arm", f"target remote | exec {emulator}", f"hbreak *{PANIC:#x}", "continue",
-        "set $r0 = 0xc7000000", f"set $r1 = {len(driver)}", "set $r2 = 0xc7080000", f"set $lr = {PANIC + 1:#x}",
-        f"set $pc = {INIT_MODULE:#x}", "continue", 'printf "answer %d\\n", $r0',
-        f"monitor xp /1wx {EMULATED_REGISTER:#x}", "kill"]
-    output = subprocess.run(
-        ["gdb-multiarch", "-batch", "-nx", *(f"--eval-command={step}" for step in steps)], capture_output=True,
-        cwd=folder, text=True)
-    text = output.stdout + output.stderr
-
-    return int(re.search(r"answer (-?\d+)", text)[1]), int(re.search(r"1f00108: (0x\w+)", text)[1], 16)
-
-
 @unittest.skipUnless("DONGLE_FIRMWARE" in os.environ, "DONGLE_FIRMWARE has to name the folder with Ottocast's files")
 class RecoveryMarkTest(unittest.TestCase):
     @classmethod
@@ -138,3 +101,40 @@ class RecoveryMarkTest(unittest.TestCase):
         driver = build.driver(f"-DRECOVERY_REGISTER={EMULATED_REGISTER:#x}").replace(b"4.9.118", b"4.9.119")
 
         self.assertEqual(self.load(driver), (-8, 0))
+
+
+def load(driver, linux, folder):
+    (folder / "driver.ko").write_bytes(driver)
+    (folder / "machine.dts").write_text(MACHINE)
+    (folder / "no_options").write_bytes(b"\0")
+    (folder / "start.S").write_text(START)
+
+    for command in [
+        ["dtc", "-q", "-O", "dtb", "-o", "machine.dtb", "machine.dts"], ["arm-linux-gnueabihf-gcc", "-c", "start.S"],
+        ["arm-linux-gnueabihf-objcopy", "-O", "binary", "start.o", "start.bin"]]:
+        subprocess.run(command, check=True, cwd=folder)
+
+    files = {
+        linux: 0x40008000,
+        "machine.dtb": 0x43000000,
+        "start.bin": 0x43800000,
+        "driver.ko": 0x47000000,
+        "no_options": 0x47080000,
+    }
+    loaders = [f"-device loader,addr={address:#x},file={file},force-raw=on" for file, address in files.items()]
+    emulator = " ".join([
+        "qemu-system-arm -M orangepi-pc -S -display none -gdb stdio -m 1G -monitor none -serial null",
+        "-device loader,addr=0x43800000,cpu-num=0", *loaders])
+
+    # Linux calls its own function, and comes back to the same stop with the answer
+    steps = [
+        "set architecture arm", f"target remote | exec {emulator}", f"hbreak *{PANIC:#x}", "continue",
+        "set $r0 = 0xc7000000", f"set $r1 = {len(driver)}", "set $r2 = 0xc7080000", f"set $lr = {PANIC + 1:#x}",
+        f"set $pc = {INIT_MODULE:#x}", "continue", 'printf "answer %d\\n", $r0',
+        f"monitor xp /1wx {EMULATED_REGISTER:#x}", "kill"]
+    output = subprocess.run(
+        ["gdb-multiarch", "-batch", "-nx", *(f"--eval-command={step}" for step in steps)], capture_output=True,
+        cwd=folder, text=True)
+    text = output.stdout + output.stderr
+
+    return int(re.search(r"answer (-?\d+)", text)[1]), int(re.search(r"1f00108: (0x\w+)", text)[1], 16)

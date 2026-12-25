@@ -242,19 +242,6 @@ impl Iphone {
     }
 }
 
-// A configuration with its interfaces
-fn description(number: u8) -> Vec<u8> {
-    let Some(place) = number.checked_sub(1) else {
-        return Vec::new();
-    };
-    let interfaces = CONFIGURATIONS[usize::from(place)].concat();
-    let count = parts(&interfaces).filter(|part| part[1] == INTERFACE && part[3] == 0).count() as u8;
-    let size = (9 + interfaces.len() as u16).to_le_bytes();
-
-    // With a battery of its own, and up to 500 mA from the car, in steps of 2
-    [&[9, 2, size[0], size[1], count, number, FIRST_CONFIGURATION + place, 0xc0, 250], &interfaces[..]].concat()
-}
-
 fn described(kind: u8, number: u8, serial: &str) -> Option<Vec<u8>> {
     match kind {
         1 => Some(DEVICE.to_vec()),
@@ -272,6 +259,19 @@ fn described(kind: u8, number: u8, serial: &str) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+// A configuration with its interfaces
+fn description(number: u8) -> Vec<u8> {
+    let Some(place) = number.checked_sub(1) else {
+        return Vec::new();
+    };
+    let interfaces = CONFIGURATIONS[usize::from(place)].concat();
+    let count = parts(&interfaces).filter(|part| part[1] == INTERFACE && part[3] == 0).count() as u8;
+    let size = (9 + interfaces.len() as u16).to_le_bytes();
+
+    // With a battery of its own, and up to 500 mA from the car, in steps of 2
+    [&[9, 2, size[0], size[1], count, number, FIRST_CONFIGURATION + place, 0xc0, 250], &interfaces[..]].concat()
 }
 
 // Those of each interface's first setting, as long as Linux takes them

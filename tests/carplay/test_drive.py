@@ -166,6 +166,11 @@ class DriveTest(Drive):
         # What the car's microphone hears from the stream's first moment on, but for what isn't a whole packet
         check_microphone(self, self.folder / "heard-0", 48000, 1.5 - (opened - begun) - 0.06)
 
+    def test_a_car_that_answers_nothing_more(self):
+        log = self.drive("0", "", "--at-once", "--first-sound", "never", speech="telephony 0.3")
+
+        self.assertIn("the car's turn ends: the car didn't answer in time", log)
+
     def test_a_car_too_slow_for_siri(self):
         make_speech(self.folder, 24000, 13)
 
@@ -177,11 +182,6 @@ class DriveTest(Drive):
         begun, opened = self.check_delay(end, 13)
         check_microphone(self, self.folder / "heard-0", 24000, 13 - (opened - begun) - 0.06)
         self.check_films((60, 60))
-
-    def test_a_car_that_answers_nothing_more(self):
-        log = self.drive("0", "", "--at-once", "--first-sound", "never", speech="telephony 0.3")
-
-        self.assertIn("the car's turn ends: the car didn't answer in time", log)
 
     def test_a_direction_over_a_song(self):
         make_song(self.folder / "song.aac", 4)
@@ -264,6 +264,12 @@ class DriveTest(Drive):
         begun, opened = self.gives_sound(modes.PHONE)[0], self.opens_sound()[-1]
         self.assertLess(opened - begun - packet * PACKED / 2 / RATE, 0.9)
 
+    def test_a_silent_car(self):
+        # Longer than it waits for something from us (airplay.py)
+        self.drive("0", "1.4 picture\n40 leave\n")
+
+        self.check_films((60, 60))
+
     def test_a_skip(self):
         make_song(self.folder / "song.aac", 6)
 
@@ -274,12 +280,6 @@ class DriveTest(Drive):
         # One stream has both, and it's heard within 0.65 s. The Lexus itself takes 35 ms until then
         self.assertEqual(len(self.ends("sound")), 1)
         self.assertLess(self.opens_sound()[0] + 0.032 + begin - self.gives_sound(modes.PHONE)[-1], 0.65 - 0.035)
-
-    def test_a_silent_car(self):
-        # Longer than it waits for something from us (airplay.py)
-        self.drive("0", "1.4 picture\n40 leave\n")
-
-        self.check_films((60, 60))
 
     def test_a_song(self):
         make_song(self.folder / "song.aac", 4)
@@ -428,16 +428,6 @@ class DriveTest(Drive):
 
         self.check_films((60, 60))
 
-    def test_the_iphone_leaves_without_a_goodbye(self):
-        self.drive("0 2 14.5", "17 leave\n", "--at-once", WIFI="12")
-
-        self.check_films((40, 60), (60, 60))
-        end, *_ = self.ends("picture")
-        # It left after 2 s and counts as gone 10 later. Without that, the car had its screen back after 15.8
-        self.assertLess(self.lines[end]["time"], 14)
-        said = next(line["body"] for line in self.lines[end:] if line["what"] == "POST /command")
-        self.assertEqual((said["type"], said["params"]["resources"][0]["entity"]), ("modesChanged", modes.CAR))
-
     def test_the_iphone_leaves_and_comes_back(self):
         make_song(self.folder / "song.aac", 4)
 
@@ -454,6 +444,16 @@ class DriveTest(Drive):
         # And the second time the iPhone hears again what the car wants to know
         for visit in range(2):
             self.assertLessEqual({0x4154, 0x5000}, self.iphone(visit)[2].keys())
+
+    def test_the_iphone_leaves_without_a_goodbye(self):
+        self.drive("0 2 14.5", "17 leave\n", "--at-once", WIFI="12")
+
+        self.check_films((40, 60), (60, 60))
+        end, *_ = self.ends("picture")
+        # It left after 2 s and counts as gone 10 later. Without that, the car had its screen back after 15.8
+        self.assertLess(self.lines[end]["time"], 14)
+        said = next(line["body"] for line in self.lines[end:] if line["what"] == "POST /command")
+        self.assertEqual((said["type"], said["params"]["resources"][0]["entity"]), ("modesChanged", modes.CAR))
 
     def test_what_else_the_car_says(self):
         # All of its buttons and the touchpad, Siri, and that it's night

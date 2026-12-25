@@ -383,32 +383,6 @@ pub mod tests {
             sign_in: dongle(iphone), streams: None }
     }
 
-    fn work(session: &mut Session) -> bool {
-        thread::sleep(Duration::from_millis(5));
-
-        session.work(|_| vec![8; 64], || Some(b"the car".into()))
-    }
-
-    fn come(session: &mut Session) -> TcpStream {
-        let stream = call(session.calls.local_addr().unwrap().port());
-        assert!(!work(session));
-
-        stream
-    }
-
-    fn call(port: u16) -> TcpStream {
-        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        // Several small ones in a row don't wait for each other
-        stream.set_nodelay(true).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-
-        stream
-    }
-
-    fn request(path: &str, body: &[u8]) -> Vec<u8> {
-        requests::ask("POST", path, 1, body)
-    }
-
     fn ask(session: &mut Session, device: &mut TcpStream, data: &[u8]) -> Vec<u8> {
         device.write_all(data).unwrap();
         assert!(!work(session));
@@ -423,8 +397,35 @@ pub mod tests {
         &answer[answer.windows(4).position(|end| end == b"\r\n\r\n").unwrap() + 4..]
     }
 
+    fn call(port: u16) -> TcpStream {
+        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        // Several small ones in a row don't wait for each other
+        stream.set_nodelay(true).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+
+        stream
+    }
+
+    fn come(session: &mut Session) -> TcpStream {
+        let stream = call(session.calls.local_addr().unwrap().port());
+        assert!(!work(session));
+
+        stream
+    }
+
+    fn is_closed(device: &mut TcpStream) -> bool {
+        // The news takes a moment on a busy PC (chosen)
+        device.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+
+        matches!(device.read(&mut [0]), Ok(0))
+    }
+
     fn port(value: &Value, name: &str) -> u16 {
         value.get(name).unwrap().number().unwrap() as u16
+    }
+
+    fn request(path: &str, body: &[u8]) -> Vec<u8> {
+        requests::ask("POST", path, 1, body)
     }
 
     fn sign_in(session: &mut Session, device: &mut TcpStream) -> [u8; KEY] {
@@ -436,11 +437,19 @@ pub mod tests {
         secret
     }
 
-    fn is_closed(device: &mut TcpStream) -> bool {
-        // The news takes a moment on a busy PC (chosen)
-        device.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    fn work(session: &mut Session) -> bool {
+        thread::sleep(Duration::from_millis(5));
 
-        matches!(device.read(&mut [0]), Ok(0))
+        session.work(|_| vec![8; 64], || Some(b"the car".into()))
+    }
+
+    #[test]
+    fn a_ninth_device_takes_the_place_of_the_first() {
+        let mut session = session();
+        let mut devices: Vec<_> = (0..=CALLERS).map(|_| come(&mut session)).collect();
+
+        let closed: Vec<_> = devices.iter_mut().map(is_closed).collect();
+        assert_eq!(closed, [vec![true], vec![false; CALLERS]].concat());
     }
 
     #[test]
@@ -546,15 +555,6 @@ pub mod tests {
         // Nobody's there anymore
         session.end();
         assert!(session.is_idle() && session.said().is_empty() && !session.tell(b"", true));
-    }
-
-    #[test]
-    fn a_ninth_device_takes_the_place_of_the_first() {
-        let mut session = session();
-        let mut devices: Vec<_> = (0..=CALLERS).map(|_| come(&mut session)).collect();
-
-        let closed: Vec<_> = devices.iter_mut().map(is_closed).collect();
-        assert_eq!(closed, [vec![true], vec![false; CALLERS]].concat());
     }
 
     #[test]

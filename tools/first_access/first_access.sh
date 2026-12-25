@@ -8,9 +8,35 @@ KNOWN_PROGRAMS="$KNOWN_PROGRAMS|cb03664ec3cbb0b99ee0fbfb30fb71bf|d05a81ebb8407d4
 PORT=8000
 WORK=/tmp/first_access
 
-unknown_programs() {
-    md5sum /sbin/swupdate_cmd.sh /sbin/update /tmp/update /usr/bin/swupdate /usr/sbin/fw_printenv |
-        grep -vE "^($KNOWN_PROGRAMS) "
+answer_pc() {
+    # Otherwise the second copy could come from memory and not from the flash
+    echo 1 > /proc/sys/vm/drop_caches
+
+    printf "Content-Type: application/octet-stream\r\n\r\n"
+
+    case "$QUERY_STRING" in
+        checksum=*)
+            md5sum < "/dev/mtdblock${QUERY_STRING#*=}"
+            ;;
+        flash=*)
+            cat "/dev/mtdblock${QUERY_STRING#*=}"
+            ;;
+        layout)
+            grep . /sys/class/mtd/mtd*[0-9]/name /sys/class/mtd/mtd*[0-9]/offset /sys/class/mtd/mtd*[0-9]/size
+            ;;
+        recovery_mark)
+            insmod "$WORK/recovery_mark.ko" 2>&1 && echo marked
+            ;;
+        restart)
+            (sleep 1; reboot -f) > /dev/null 2>&1 &
+            ;;
+        storage)
+            grep /mnt/UDISK /proc/mounts
+            ;;
+        unknown_programs)
+            unknown_programs
+            ;;
+    esac
 }
 
 put_settings_back() {
@@ -41,35 +67,9 @@ serve_pc() {
     done
 }
 
-answer_pc() {
-    # Otherwise the second copy could come from memory and not from the flash
-    echo 1 > /proc/sys/vm/drop_caches
-
-    printf "Content-Type: application/octet-stream\r\n\r\n"
-
-    case "$QUERY_STRING" in
-        checksum=*)
-            md5sum < "/dev/mtdblock${QUERY_STRING#*=}"
-            ;;
-        flash=*)
-            cat "/dev/mtdblock${QUERY_STRING#*=}"
-            ;;
-        layout)
-            grep . /sys/class/mtd/mtd*[0-9]/name /sys/class/mtd/mtd*[0-9]/offset /sys/class/mtd/mtd*[0-9]/size
-            ;;
-        recovery_mark)
-            insmod "$WORK/recovery_mark.ko" 2>&1 && echo marked
-            ;;
-        restart)
-            (sleep 1; reboot -f) > /dev/null 2>&1 &
-            ;;
-        storage)
-            grep /mnt/UDISK /proc/mounts
-            ;;
-        unknown_programs)
-            unknown_programs
-            ;;
-    esac
+unknown_programs() {
+    md5sum /sbin/swupdate_cmd.sh /sbin/update /tmp/update /usr/bin/swupdate /usr/sbin/fw_printenv |
+        grep -vE "^($KNOWN_PROGRAMS) "
 }
 
 case "$1" in

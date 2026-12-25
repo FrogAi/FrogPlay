@@ -49,13 +49,9 @@ class Link(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(os.read(self.phone, 100), ACKNOWLEDGES)
 
-    async def test_refuses(self):
-        for what, packet in [
-                ("an acknowledgement of nothing", iap2.packet(iap2.ACK, 10, 43)),
-                ("another session", iap2.packet(iap2.ACK, 11, 42, 3, b"1")),
-                ("a reset", iap2.packet(0x10, 10, 42))]:
-            with self.subTest(what), self.assertRaises(ValueError):
-                await self.hear(packet)
+    async def test_opens(self):
+        self.assertEqual(self.opening, CAR_OPENS)
+        self.assertEqual(await self.hear(WHO_ARE_YOU), (link.CONTROL, 0x1D00, b""))
 
     async def test_gives_up_after_two_resends(self):
         await self.hear(WHO_ARE_YOU)
@@ -85,6 +81,10 @@ class Link(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(packet), pieces * link.PIECE)
                 self.assertEqual(await self.hear(packet), (link.CONTROL, 0x5001, message[6:]))
 
-    async def test_opens(self):
-        self.assertEqual(self.opening, CAR_OPENS)
-        self.assertEqual(await self.hear(WHO_ARE_YOU), (link.CONTROL, 0x1D00, b""))
+    async def test_refuses(self):
+        for what, packet in [
+                ("an acknowledgement of nothing", iap2.packet(iap2.ACK, 10, 43)),
+                ("another session", iap2.packet(iap2.ACK, 11, 42, 3, b"1")),
+                ("a reset", iap2.packet(0x10, 10, 42))]:
+            with self.subTest(what), self.assertRaises(ValueError):
+                await self.hear(packet)

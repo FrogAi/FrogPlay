@@ -337,17 +337,17 @@ mod tests {
     }
 
     #[test]
-    fn it_reads_what_python_writes() {
-        assert_eq!(read(&hex(PYTHONS)), Some(sample()));
-    }
-
-    #[test]
     fn it_reads_what_it_writes() {
         assert_eq!(read(&write(&sample())), Some(sample()));
 
         for number in [0, 255, 256, 65535, 65536, u32::MAX.into(), 1 << 32, i64::MAX, i64::MIN, -1] {
             assert_eq!(read(&write(&number.into())), Some(number.into()));
         }
+    }
+
+    #[test]
+    fn it_reads_what_python_writes() {
+        assert_eq!(read(&hex(PYTHONS)), Some(sample()));
     }
 
     #[test]

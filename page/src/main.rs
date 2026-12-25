@@ -59,6 +59,39 @@ impl Artist<'_> {
     }
 }
 
+fn draw(art: &Tree, scale: f32) -> Pixmap {
+    let [width, height] = [art.size().width(), art.size().height()].map(|side| (side * scale).round() as u32);
+    let mut picture = Pixmap::new(width, height).unwrap();
+    resvg::render(art, Transform::from_scale(scale, scale), &mut picture.as_mut());
+
+    picture
+}
+
+// From the first place to the last. A space has none
+fn range(places: &[usize]) -> Range<usize> {
+    places.iter().min().zip(places.iter().max()).map_or(0..0, |(first, last)| *first..last + 1)
+}
+
+/// In 16 bits each: how far on the next one begins, in 64ths of a pixel, how far to the right of `begin` and below it
+/// this one does, and how wide and how high it is. Then each pixel's cover, line by line
+fn stamp(picture: &Pixmap, begin: i32, advance: f32) -> Vec<u8> {
+    let covers: Vec<_> = picture.pixels().iter().map(|pixel| pixel.alpha()).collect();
+    let width = picture.width() as usize;
+    let (columns, rows): (Vec<_>, Vec<_>) = covers.iter().enumerate().filter(|(_, cover)| **cover > 0)
+        .map(|(place, _)| (place % width, place / width)).unzip();
+    let [columns, rows] = [range(&columns), range(&rows)];
+
+    let numbers = [
+        (advance * 64.0).round() as i32, columns.start as i32 - begin, rows.start as i32 - begin, columns.len() as i32,
+        rows.len() as i32];
+    let mut stamp: Vec<_> = numbers.iter().flat_map(|number| (*number as i16).to_le_bytes()).collect();
+    for row in rows {
+        stamp.extend(&covers[row * width..][columns.clone()]);
+    }
+
+    stamp
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let [font, folder] = [1, 2].map(|number| env::args().nth(number).unwrap());
     let fonts = FontdbResolver::new(move || {
@@ -115,37 +148,4 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::write(folder.join("stamps"), stamps)?;
 
     Ok(())
-}
-
-fn draw(art: &Tree, scale: f32) -> Pixmap {
-    let [width, height] = [art.size().width(), art.size().height()].map(|side| (side * scale).round() as u32);
-    let mut picture = Pixmap::new(width, height).unwrap();
-    resvg::render(art, Transform::from_scale(scale, scale), &mut picture.as_mut());
-
-    picture
-}
-
-// From the first place to the last. A space has none
-fn range(places: &[usize]) -> Range<usize> {
-    places.iter().min().zip(places.iter().max()).map_or(0..0, |(first, last)| *first..last + 1)
-}
-
-/// In 16 bits each: how far on the next one begins, in 64ths of a pixel, how far to the right of `begin` and below it
-/// this one does, and how wide and how high it is. Then each pixel's cover, line by line
-fn stamp(picture: &Pixmap, begin: i32, advance: f32) -> Vec<u8> {
-    let covers: Vec<_> = picture.pixels().iter().map(|pixel| pixel.alpha()).collect();
-    let width = picture.width() as usize;
-    let (columns, rows): (Vec<_>, Vec<_>) = covers.iter().enumerate().filter(|(_, cover)| **cover > 0)
-        .map(|(place, _)| (place % width, place / width)).unzip();
-    let [columns, rows] = [range(&columns), range(&rows)];
-
-    let numbers = [
-        (advance * 64.0).round() as i32, columns.start as i32 - begin, rows.start as i32 - begin, columns.len() as i32,
-        rows.len() as i32];
-    let mut stamp: Vec<_> = numbers.iter().flat_map(|number| (*number as i16).to_le_bytes()).collect();
-    for row in rows {
-        stamp.extend(&covers[row * width..][columns.clone()]);
-    }
-
-    stamp
 }

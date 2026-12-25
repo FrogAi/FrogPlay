@@ -406,6 +406,12 @@ pub mod tests {
         ]
     }
 
+    fn receive(link: &mut Link, data: &[u8]) -> Vec<(u16, Vec<u8>)> {
+        let messages = link.receive(Instant::now(), data).unwrap();
+
+        messages.into_iter().map(|message| (message.id, message.parameters)).collect()
+    }
+
     // An iPhone's end: what it takes at most, its start, and its numbers go on from 0xf6
     fn started(window: u8, largest: u16) -> Link {
         let mut link = Link::new(Instant::now());
@@ -418,12 +424,6 @@ pub mod tests {
         link.outgoing();
 
         link
-    }
-
-    fn receive(link: &mut Link, data: &[u8]) -> Vec<(u16, Vec<u8>)> {
-        let messages = link.receive(Instant::now(), data).unwrap();
-
-        messages.into_iter().map(|message| (message.id, message.parameters)).collect()
     }
 
     #[test]

@@ -27,16 +27,6 @@ STEPS = [
     "the iPhone is signed in for CarPlay", "the iPhone asks"]
 
 
-def times(log):
-    # Linux puts the seconds since its start in front of each line that has them in the kept log
-    found = {}
-    for step in STEPS:
-        if line := re.search(rf"(?m)^\[ *([0-9.]+)\] .*{re.escape(step)}", log):
-            found[step] = float(line[1])
-
-    return found
-
-
 class IphoneJoinsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -68,3 +58,13 @@ class IphoneJoinsTest(unittest.TestCase):
                 break
 
         self.assertEqual(misses, [])
+
+
+def times(log):
+    # Linux puts the seconds since its start in front of each line that has them in the kept log
+    found = {}
+    for step in STEPS:
+        if line := re.search(rf"(?m)^\[ *([0-9.]+)\] .*{re.escape(step)}", log):
+            found[step] = float(line[1])
+
+    return found

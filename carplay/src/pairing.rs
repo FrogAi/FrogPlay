@@ -94,13 +94,13 @@ impl Pairing {
         self.iphone()
     }
 
-    pub fn is_ready(&self) -> bool {
-        self.ready
-    }
-
     /// The paired iPhone's address
     pub fn iphone(&self) -> Option<[u8; ADDRESS]> {
         self.iphone.and_then(|key| key.first_chunk().copied())
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.ready
     }
 
     /// Whether Linux listens for calls, which takes the radio away from the Wi-Fi each time
@@ -367,6 +367,36 @@ mod tests {
     }
 
     #[test]
+    fn nobody_can_call_after_a_restart_of_the_chip_either() {
+        let mut pairing = started(Some(IPHONE));
+        pairing.listen(false);
+        run(&mut pairing);
+
+        pairing.take(&event(CHIP_THERE, &[]));
+
+        let asked = run(&mut pairing);
+        assert!(asked.contains(&event(SET_CALLABLE, &[0])));
+        for refused in [ADD_DEVICE, SET_FOUND] {
+            assert!(!asked.iter().any(|message| message.starts_with(&refused.to_le_bytes())));
+        }
+    }
+
+    #[test]
+    fn nobody_can_call_while_it_doesnt_listen() {
+        let mut pairing = started(Some(IPHONE));
+        pairing.listen(true);
+        assert_eq!(run(&mut pairing), Vec::<Vec<u8>>::new());
+
+        pairing.listen(false);
+        assert_eq!(run(&mut pairing), [event(REMOVE_DEVICE, &[0; 7]), event(SET_CALLABLE, &[0])]);
+
+        pairing.listen(true);
+        let [again, callable] = run(&mut pairing).try_into().unwrap();
+        assert!(again.starts_with(&ADD_DEVICE.to_le_bytes()));
+        assert_eq!(callable, event(SET_CALLABLE, &[1]));
+    }
+
+    #[test]
     fn opens_once_the_iphone_has_forgotten_it() {
         let mut pairing = started(Some(IPHONE));
 
@@ -395,36 +425,6 @@ mod tests {
             pairing.take(&question);
 
             assert_eq!(pairing.next(), Some(event(answer, &IPHONE[..7])));
-        }
-    }
-
-    #[test]
-    fn nobody_can_call_while_it_doesnt_listen() {
-        let mut pairing = started(Some(IPHONE));
-        pairing.listen(true);
-        assert_eq!(run(&mut pairing), Vec::<Vec<u8>>::new());
-
-        pairing.listen(false);
-        assert_eq!(run(&mut pairing), [event(REMOVE_DEVICE, &[0; 7]), event(SET_CALLABLE, &[0])]);
-
-        pairing.listen(true);
-        let [again, callable] = run(&mut pairing).try_into().unwrap();
-        assert!(again.starts_with(&ADD_DEVICE.to_le_bytes()));
-        assert_eq!(callable, event(SET_CALLABLE, &[1]));
-    }
-
-    #[test]
-    fn nobody_can_call_after_a_restart_of_the_chip_either() {
-        let mut pairing = started(Some(IPHONE));
-        pairing.listen(false);
-        run(&mut pairing);
-
-        pairing.take(&event(CHIP_THERE, &[]));
-
-        let asked = run(&mut pairing);
-        assert!(asked.contains(&event(SET_CALLABLE, &[0])));
-        for refused in [ADD_DEVICE, SET_FOUND] {
-            assert!(!asked.iter().any(|message| message.starts_with(&refused.to_le_bytes())));
         }
     }
 
