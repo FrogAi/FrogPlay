@@ -34,6 +34,9 @@ class MemoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no place for the first programs"):
                 memory.prepared(linux_with(node), b"programs", "hang")
 
+    def test_dongle_that_left_isnt_in_recovery(self):
+        self.assertFalse(memory.is_recovery(self.source.with_name("idVendor")))
+
     def test_empty_first_programs_keep_their_arguments(self):
         memory.start(linux_with('chosen { bootargs = "quiet"; };'), b"", "hang")
 

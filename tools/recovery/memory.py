@@ -76,7 +76,11 @@ def in_recovery():
 
 def is_recovery(maker):
     # The tests' own USB device has the same numbers, but it's a fast one (480), and recovery isn't
-    return maker.read_text().strip() == VENDOR and maker.with_name("speed").read_text().strip() == "12"
+    try:
+        return maker.read_text().strip() == VENDOR and maker.with_name("speed").read_text().strip() == "12"
+    # The dongle can go while it's looked at
+    except OSError:
+        return False
 
 
 def prepared(linux, programs, arguments, place=PROGRAMS):
