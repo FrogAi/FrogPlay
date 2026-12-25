@@ -210,7 +210,7 @@ The dongle looks for one after a minute without a car (chosen), once after each 
 4. Block by block, what the spare copy has is compared with the hash of what it should have. Only a block that differs is fetched, checked, written and read back. So a cut update carries on where it was, with nothing kept about how far it got, and a version with the same Linux doesn't fetch that again.
 5. The last record marks the copy as whole, and the dongle restarts into it. That's no failed start.
 
-When a car asks, the update ends where it is and the hotspot comes back. An iPhone nearby changes nothing.
+When a car asks, the update ends where it is and the hotspot comes back. One that was just done then starts with the next start. An iPhone nearby changes nothing.
 
 **The file** is `update.bin`, which `tools/update.py` makes. In front it has the model, the version, Linux's size and checksum, how many blocks the files take, the SHA-256 of each block of 64 KB, and an Ed25519 signature of all that. Then come the blocks.
 

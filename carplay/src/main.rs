@@ -259,7 +259,8 @@ fn main() {
             // It lets go of the Wi-Fi first
             updater = None;
             settings.looked = updater::looked().or(settings.looked);
-            settings.wants_restart |= ended == Some(true);
+            // With a car there the new version waits for the next start
+            settings.wants_restart |= turn.is_none() && ended == Some(true);
             hotspot = Some(Hotspot::new(&country, &password, &id));
         }
         if turn.is_none() && settings.has_updates && let Some(home) = &settings.home
