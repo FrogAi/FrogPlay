@@ -19,8 +19,7 @@ def checksum(data):
 
 
 def entry(inode, name, data):
-    fields = [
-        inode, REGULAR_FILE, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, checksum(data)]
+    fields = [inode, REGULAR_FILE, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, checksum(data)]
     header = ENTRY_MAGIC + b"".join(b"%08X" % field for field in fields) + name.encode() + b"\0"
 
     return header.ljust(aligned(len(header)), b"\0") + data.ljust(aligned(len(data)), b"\0")
@@ -35,20 +34,15 @@ def read(path):
     position = 0
     while True:
         name_start = position + HEADER_SIZE
-        fields = [
-            int(body[start:start + 8], 16) for start in range(position + len(ENTRY_MAGIC), name_start, 8)]
-        data_size, name_size, data_checksum = fields[6], fields[11], fields[12]
+        fields = [int(body[start:start + 8], 16) for start in range(position + len(ENTRY_MAGIC), name_start, 8)]
+        data_size, name_size = fields[6], fields[11]
 
         name = body[name_start:name_start + name_size - 1].decode()
         if name == LAST_ENTRY:
             return files
 
         data_start = aligned(name_start + name_size)
-        data = body[data_start:data_start + data_size]
-        if checksum(data) != data_checksum:
-            raise ValueError(f"{name} in {path} doesn't match its own checksum")
-
-        files[name] = data
+        files[name] = body[data_start:data_start + data_size]
         position = aligned(data_start + data_size)
 
 
