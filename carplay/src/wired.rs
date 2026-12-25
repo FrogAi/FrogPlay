@@ -9,15 +9,18 @@ use std::time::{Duration, Instant};
 use crate::clock;
 use crate::display::Display;
 use crate::line::{self, Line};
-use crate::linux::Waits;
+use crate::linux::{self, Waits};
 use crate::modes::{self, Modes, SCREEN};
 use crate::names::{IPHONE, IPHONE_MODEL, IPHONE_SYSTEM, IPHONE_VERSION};
+use crate::page::{Order, Page};
 use crate::plist::{self, Value, map};
 use crate::random;
 use crate::requests::{self, PLIST, Request};
+use crate::settings::Settings;
 use crate::sign_in::{Asking, SESSION_KEY};
 use crate::speaker::{Speaker, Stream, Wish};
 use crate::streams::{MAIN, OVER};
+use crate::touchpad::Touchpad;
 use crate::wireless;
 
 // How often the car hears from us, as an iPhone does it. Three other cars hung up half a minute after the last request
@@ -29,6 +32,9 @@ const LIMIT: Duration = Duration::from_secs(15);
 // How long a stream of the car's for sound stays when the iPhone has nothing for it: the Lexus still plays the end of
 // what it got, and takes half a second for a new one (chosen). The main one goes with the sound itself
 const REST: Duration = Duration::from_secs(1);
+
+// How long the iPhone gets to give up its screen (chosen). A real one took 0.04 s
+const SCREEN_LIMIT: Duration = Duration::from_secs(1);
 
 // What the original software asked the Lexus for, in milliseconds
 const LATENCY: i64 = 25;
@@ -58,6 +64,8 @@ enum Task {
     Command(Vec<u8>),
     Feedback,
     Info,
+    // Who has the screen and the sound
+    Modes(Vec<u8>),
     OpenScreen(i64),
     // With the one that the microphone's sound comes to
     OpenSound(Stream, UdpSocket),
@@ -66,13 +74,36 @@ enum Task {
     Setup(Value),
 }
 
+// Our page, in place of what the iPhone shows
+struct Shown {
+    // What the iPhone said for the car's own screen, which our icon stands for
+    menu: Vec<u8>,
+    page: Page,
+    stage: Stage,
+}
+
+#[derive(PartialEq)]
+enum Stage {
+    // The iPhone has been asked for its screen, and has until then
+    Asked(Instant),
+    // The iPhone has it for a while, such as for Siri, and gives it back
+    Covered,
+    // The iPhone gets it back, and the page stays until it shows something
+    Left,
+    Open,
+}
+
 pub struct Session {
+    // Whether our page goes on in the next turn
+    goes_on: bool,
     // Whether the iPhone has the sound, as it said last
     has_sound: bool,
     // Whether a command of the car's still has to get its answer. Until then the ones behind it wait
     is_deciding: bool,
     // Whether the car has a stream for the screen, once all tasks are done
     is_shown: bool,
+    // Whether the iPhone has its screen for good, as it said last
+    keeps_screen: bool,
 
     // Of the latest request
     number: u32,
@@ -92,10 +123,12 @@ pub struct Session {
     key: [u8; SESSION_KEY],
     line: Line,
     modes: Modes,
+    page: Option<Shown>,
     // The car's streams for sound, the main one and the one that plays over it, and until when each stays without any
     rests: [Option<Instant>; 2],
     speakers: [Option<Speaker>; 2],
     tasks: VecDeque<Task>,
+    touchpad: Option<Touchpad>,
 }
 
 impl Session {
@@ -106,9 +139,11 @@ impl Session {
         clock.set_nonblocking(true)?;
 
         let mut session = Self {
+            goes_on: false,
             has_sound: false,
             is_deciding: false,
             is_shown: false,
+            keeps_screen: false,
 
             number: 0,
 
@@ -124,9 +159,11 @@ impl Session {
             key: [0; SESSION_KEY],
             line: line::call(car)?,
             modes: Modes::new(&Value::Nothing),
+            page: None,
             rests: [None, None],
             speakers: [None, None],
             tasks: VecDeque::new(),
+            touchpad: None,
         };
         if with_proof {
             session.key = random::bytes();
@@ -171,6 +208,12 @@ impl Session {
         if let Some(due) = self.feedback {
             waits.until(due);
         }
+        if self.goes_on {
+            waits.until(Instant::now());
+        }
+        if let Some(Shown { stage: Stage::Asked(limit), .. }) = &self.page {
+            waits.until(*limit);
+        }
         for due in self.rests.iter().flatten() {
             waits.until(*due);
         }
@@ -180,11 +223,16 @@ impl Session {
     }
 
     /// Does all that can be done without waiting: what `iphone` says goes to the car, and what the car says to it
-    pub fn work(&mut self, iphone: &mut wireless::Session) -> io::Result<()> {
+    pub fn work(&mut self, iphone: &mut wireless::Session, settings: &mut Settings) -> io::Result<()> {
         let now = Instant::now();
         clock::serve(&self.clock);
         for said in iphone.said() {
-            self.take(said);
+            self.take(said, iphone, settings);
+        }
+        if let Some(shown) = self.page.take_if(|shown| matches!(shown.stage, Stage::Asked(limit) if limit <= now)) {
+            println!("the iPhone keeps its screen");
+            iphone.tell(&modes::ask_for_screen(false), false);
+            self.tasks.push_back(Task::Command(shown.menu));
         }
 
         // A car that hangs up may have said why right before
@@ -214,11 +262,12 @@ impl Session {
                 speaker.work(iphone);
             }
         }
-        self.show(iphone)?;
         self.go_on();
-        while self.hear(iphone)? {
+        while self.hear(iphone, settings)? {
             self.go_on();
         }
+        self.show(iphone, settings)?;
+        self.go_on();
 
         self.line.write()?;
         if let Some(events) = &mut self.events {
@@ -237,7 +286,7 @@ impl Session {
             // Without these the session goes on. An iPhone can say things that a car doesn't know
             if matches!(
                 task, Task::CloseScreen | Task::CloseSound(_) | Task::Command(_) | Task::Feedback
-                    | Task::OpenSound(..)) {
+                    | Task::Modes(_) | Task::OpenSound(..)) {
                 return Ok(());
             }
             return Err(io::Error::other("the car refuses CarPlay"));
@@ -275,6 +324,7 @@ impl Session {
             Task::Info => {
                 let said = plist::read(answer)?;
                 self.modes = Modes::new(&said);
+                self.touchpad = Touchpad::of(&said);
                 self.tasks.push_back(Task::Record);
                 self.tell_modes();
                 // From here on the car needs no Bluetooth for our iPhone
@@ -312,7 +362,8 @@ impl Session {
                 }
                 self.tasks.push_back(Task::Info);
             }
-            Task::Answer(_) | Task::CloseScreen | Task::CloseSound(_) | Task::Command(_) | Task::Feedback => {}
+            Task::Answer(_) | Task::CloseScreen | Task::CloseSound(_) | Task::Command(_) | Task::Feedback
+                | Task::Modes(_) => {}
         }
 
         Some(Ok(()))
@@ -345,7 +396,7 @@ impl Session {
                     }
                     ("TEARDOWN /", PLIST, plist::write(&streams(map([("type", (*kind).into())]))))
                 }
-                Task::Command(command) => ("POST /command", PLIST, command.clone()),
+                Task::Command(command) | Task::Modes(command) => ("POST /command", PLIST, command.clone()),
                 Task::Feedback => ("POST /feedback", PLIST, vec![]),
                 Task::Info => ("GET /info", PLIST, plist::write(&map([]))),
                 Task::OpenScreen(number) => {
@@ -371,7 +422,7 @@ impl Session {
     }
 
     // Takes the next command of the car's, and says whether there was one
-    fn hear(&mut self, iphone: &mut wireless::Session) -> io::Result<bool> {
+    fn hear(&mut self, iphone: &mut wireless::Session, settings: &mut Settings) -> io::Result<bool> {
         let Some(events) = &mut self.events else {
             return Ok(false);
         };
@@ -385,46 +436,109 @@ impl Session {
 
         let command = plist::read(&asked.body).unwrap_or(Value::Nothing);
         let kind = command.get("type").and_then(Value::text).unwrap_or_default();
+        let mut is_for_page = false;
+        let mut order = None;
         match kind {
             "changeModes" => {
                 println!("the car says changeModes: {:?}", command.get("params"));
-                self.modes.change(command.get("params").unwrap_or(&Value::Nothing));
+                let wanted = command.get("params").unwrap_or(&Value::Nothing);
+                self.modes.change(wanted);
+                if modes::wants_screen(wanted) && self.page.is_some() {
+                    // With our own hold on it, the iPhone wouldn't get it back from the car
+                    self.leave_page(iphone);
+                    self.page = None;
+                    self.turn_screen(false);
+                }
                 self.is_deciding = true;
                 if !iphone.tell(&asked.body, true) {
                     self.decide();
                 }
                 return Ok(true);
             }
-            // There are many of these
-            "hidSendReport" => {}
+            // There are many of these. What's let go goes to the iPhone too, which may have heard of the press
+            "hidSendReport" => {
+                if let Some(touchpad) = &mut self.touchpad
+                    && let Some(control) = command.get("uuid").and_then(Value::text)
+                    && let Some(Value::Data(report)) = command.get("hidReport") {
+                    let hand = touchpad.hear(control, report);
+                    if let Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) = &mut self.page {
+                        is_for_page = touchpad.is(control) && report.first() != Some(&0);
+                        order = hand.and_then(|hand| page.hear(hand, settings));
+                    }
+                }
+            }
             "requestUI" => {
                 println!("the car says requestUI");
                 self.modes.let_go(SCREEN);
             }
+            // An iPhone that comes later gets it with the description
+            "setLimitedUI" | "setNightMode" => {
+                println!("the car says {kind}");
+                if let Some(Value::Map(said)) = &mut self.description
+                    && let Some(Value::Map(new)) = command.get("params") {
+                    said.extend(new.clone());
+                }
+                if let Some(Shown { page, .. }) = &mut self.page {
+                    page.set_night(says(&self.description, "nightMode"));
+                }
+            }
             _ => println!("the car says {kind}"),
         }
         events.send(&requests::write(OK, &[], &[]));
-        // It was told that this car limits nothing (description.rs), and that stays so
-        if kind != "setLimitedUI" {
+        if !is_for_page && (kind != "setLimitedUI" || !settings.has_full_access) {
             iphone.tell(&asked.body, false);
+        }
+        if let Some(order) = order {
+            self.obey(order, iphone, settings);
         }
 
         Ok(true)
     }
 
-    // An answer only waits until the commands in front of it are on their way, since the car may leave us without one
-    // of its own until then
+    // The iPhone gets its screen back
+    fn leave_page(&mut self, iphone: &mut wireless::Session) {
+        if let Some(shown) = &mut self.page && shown.stage != Stage::Left {
+            iphone.tell(&modes::ask_for_screen(false), false);
+            shown.stage = Stage::Left;
+        }
+    }
+
+    // An answer doesn't wait for the car's, since the car may leave us without one until it has ours
     fn next(&mut self) -> Option<Task> {
         if self.asked.is_none() {
             return self.tasks.pop_front();
         }
 
-        let first = self.tasks.iter().position(|task| matches!(task, Task::Answer(_) | Task::Command(_)))?;
-        if matches!(self.tasks[first], Task::Command(_)) {
-            return None;
-        }
+        self.tasks.remove(self.tasks.iter().position(|task| matches!(task, Task::Answer(_)))?)
+    }
 
-        self.tasks.remove(first)
+    // What comes of the page
+    fn obey(&mut self, order: Order, iphone: &mut wireless::Session, settings: &Settings) {
+        match order {
+            // The Lexus shows CarPlay with the same two
+            Order::Leave => {
+                self.leave_page(iphone);
+                iphone.tell(&plist::write(&map([("type", "requestUI".into())])), false);
+            }
+            Order::Limit => {
+                let is_limited = !settings.has_full_access && says(&self.description, "limitedUI");
+                let params = map([("limitedUI", is_limited.into())]);
+                iphone.tell(&plist::write(&map([("params", params), ("type", "setLimitedUI".into())])), false);
+            }
+            Order::Menu => {
+                self.leave_page(iphone);
+                if let Some(shown) = &self.page {
+                    self.tasks.push_back(Task::Command(shown.menu.clone()));
+                }
+            }
+            // As the iPhone says it
+            Order::Vibrate => {
+                if let Some(touchpad) = &self.touchpad {
+                    let name = touchpad.name.as_str().into();
+                    self.tell("performHapticFeedback", map([("hapticFeedbackType", 1.into()), ("uuid", name)]));
+                }
+            }
+        }
     }
 
     // Our first request, but for the proof. We offer nothing beyond the usual, and the Lexus never agreed to any of it
@@ -448,8 +562,9 @@ impl Session {
     }
 
     // The iPhone's pictures go on for as long as the car takes them. One that it doesn't take yet waits at the iPhone
-    fn show(&mut self, iphone: &mut wireless::Session) -> io::Result<()> {
+    fn show(&mut self, iphone: &mut wireless::Session, settings: &mut Settings) -> io::Result<()> {
         let is_closing = self.tasks.iter().any(|task| matches!(task, Task::CloseScreen));
+        self.goes_on = false;
         let Some(mut display) = self.display.take() else {
             return Ok(());
         };
@@ -464,7 +579,17 @@ impl Session {
         }
 
         display.work()?;
-        while display.is_free() && let Some(packet) = self.held.take().or_else(|| iphone.picture()) {
+        // Each step of our page takes a while, and the sound can't wait for all of them
+        while !self.goes_on && display.is_free() && let Some(packet) = self.held.take().or_else(|| {
+            let Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) = &mut self.page else {
+                return iphone.picture();
+            };
+
+            let packet = page.picture(settings);
+            self.goes_on = page.is_busy();
+            packet
+        }) {
+            settings.started.get_or_insert_with(linux::seconds);
             if !display.send(&packet) {
                 self.held = Some(packet);
                 self.turn_screen(true);
@@ -475,6 +600,10 @@ impl Session {
         self.display = Some(display);
 
         Ok(())
+    }
+
+    fn stage(&self) -> Option<&Stage> {
+        self.page.as_ref().map(|shown| &shown.stage)
     }
 
     // What a request about the screen's stream says
@@ -488,20 +617,48 @@ impl Session {
         streams(stream)
     }
 
-    fn take(&mut self, said: Said) {
+    fn take(&mut self, said: Said, iphone: &mut wireless::Session, settings: &Settings) {
         match said {
-            Said::Answer(body) => self.tasks.push_back(Task::Answer(body)),
+            Said::Answer(body) => {
+                // It gets to the car before what still waits, and of that only the newest holds then
+                let mut waiting = self.tasks.iter().filter(|task| matches!(task, Task::Modes(_))).count();
+                self.tasks.retain(|task| {
+                    let is_modes = matches!(task, Task::Modes(_));
+                    waiting -= usize::from(is_modes);
+                    !is_modes || waiting == 0
+                });
+                let answer = self.told(body);
+                self.tasks.push_back(Task::Answer(answer));
+            }
             Said::Command(body) => {
-                if let Some(has_sound) = plist::read(&body).and_then(|command| modes::has_sound(&command)) {
-                    self.has_sound = has_sound;
-                    if !has_sound && self.rests[place(MAIN)].is_some() {
-                        self.turn_sound(MAIN, None);
-                    }
+                let command = plist::read(&body).unwrap_or(Value::Nothing);
+                let is_icon = command.get("type").and_then(Value::text) == Some("requestUI");
+                if is_icon && self.touchpad.is_some() {
+                    println!("our icon was pressed");
+                    iphone.tell(&modes::ask_for_screen(true), false);
+                    let page = Page::new(iphone.name(), says(&self.description, "nightMode"), settings);
+                    self.page = Some(Shown { menu: body, page, stage: Stage::Asked(Instant::now() + SCREEN_LIMIT) });
+                    return;
                 }
-                self.tasks.push_back(Task::Command(body));
+                let Some([keeps_screen, has_sound]) = modes::has(&command) else {
+                    self.tasks.push_back(Task::Command(body));
+                    return;
+                };
+                self.has_sound = has_sound;
+                self.keeps_screen = keeps_screen;
+                // Then it doesn't come back to our page
+                if keeps_screen && self.stage() == Some(&Stage::Covered) {
+                    self.page = None;
+                }
+                if !has_sound && self.rests[place(MAIN)].is_some() {
+                    self.turn_sound(MAIN, None);
+                }
+                let modes = self.told(body);
+                self.tasks.push_back(Task::Modes(modes));
             }
             Said::Gone => {
                 self.held = None;
+                self.page = None;
                 self.turn_screen(false);
                 self.turn_sound(MAIN, None);
                 self.turn_sound(OVER, None);
@@ -512,9 +669,23 @@ impl Session {
                     self.tell_modes();
                 }
             }
+            // It comes twice, once the stream has ended and once the iPhone has closed it
+            Said::Screen(false) if matches!(self.stage(), Some(Stage::Left | Stage::Open)) => {}
             Said::Screen(is_on) => {
                 self.held = None;
-                self.turn_screen(is_on);
+                if is_on && (self.keeps_screen || self.stage() == Some(&Stage::Left)) {
+                    self.leave_page(iphone);
+                    self.page = None;
+                } else if let Some(shown) = &mut self.page {
+                    if is_on {
+                        shown.stage = Stage::Covered;
+                    } else {
+                        // Our page comes in the place of what the iPhone showed
+                        shown.page.start_over();
+                        shown.stage = Stage::Open;
+                    }
+                }
+                self.turn_screen(is_on || self.page.is_some());
             }
             Said::Sound(MAIN, None) if !self.has_sound => self.turn_sound(MAIN, None),
             Said::Sound(kind, None) => self.rests[place(kind)] = Some(Instant::now() + REST),
@@ -533,7 +704,17 @@ impl Session {
     }
 
     fn tell_modes(&mut self) {
-        self.tell("modesChanged", self.modes.state());
+        let modes = plist::write(&map([("params", self.modes.state()), ("type", "modesChanged".into())]));
+        self.tasks.push_back(Task::Modes(modes));
+    }
+
+    // What the car gets to hear of something that the iPhone says
+    fn told(&self, said: Vec<u8>) -> Vec<u8> {
+        if self.page.is_none() {
+            return said;
+        }
+
+        modes::hide_page(&said).unwrap_or(said)
     }
 
     fn turn_screen(&mut self, is_on: bool) {
@@ -568,6 +749,11 @@ impl Session {
 // Where the car's stream for sound of that kind is among the speakers
 fn place(kind: i64) -> usize {
     (kind - MAIN) as usize
+}
+
+// Whether the car has said so about itself, such as that it's night
+fn says(description: &Option<Value>, what: &str) -> bool {
+    description.as_ref().and_then(|said| said.get(what)) == Some(&true.into())
 }
 
 fn streams(stream: Value) -> Value {

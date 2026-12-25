@@ -3,6 +3,7 @@
 # networks of their own
 import array
 import io
+import itertools
 import json
 import os
 import plistlib
@@ -23,6 +24,7 @@ from tests.lexus import sound as microphone
 INFO = Path(phone.__file__).with_name("info.plist")
 ADDRESS = "fe80::ff:fe00:2"  # What Linux makes of the device's own
 LIMIT = 60  # Seconds. Chosen
+PAGE = None  # In the place of a film's length
 
 # A song's samples a second, with two channels, how many are in one packet to the dongle, how many of those come at
 # once, and how many samples are in one packet to the car
@@ -44,17 +46,28 @@ class Drive(unittest.TestCase):
         return begun, opened
 
     def check_films(self, *lengths):
-        # Each is as long as said, from the beginning, and came in time
+        # Each is as long as said, from the beginning, and came in time, but for those with our own page
         sent = pictures(self.folder / "film.h264")
         ends = [line for line in self.lines if line["what"] == "picture ended"]
 
         self.assertEqual(len(ends), len(lengths))
-        for number, (end, (least, most)) in enumerate(zip(ends, lengths), 1):
-            kept = pictures(self.folder / "kept" / f"picture-{number}.h264")
+        for number, (end, length) in enumerate(zip(ends, lengths), 1):
+            film = self.folder / "kept" / f"picture-{number}.h264"
+            kept = pictures(film)
+            if length == PAGE:
+                self.assertEqual(iphone_picture.damage(film), [])
+                self.assertEqual(len(kept), end["pictures"])
+                self.assertFalse(set(kept) & set(sent))
+                continue
+            least, most = length
             self.assertEqual(kept, sent[:len(kept)])
             self.assertEqual(len(kept), end["pictures"])
             self.assertTrue(least <= len(kept) <= most, len(kept))
             self.assertLess(abs(end["late"]), iphone_picture.LATE)
+
+    def check_screen_stays(self):
+        # Once the iPhone has the screen, the car never hears that it gave it up
+        self.assertEqual(self.screens(), [modes.CAR, modes.PHONE])
 
     def check_streams(self):
         # The car got each of its sounds without a gap, and never too early
@@ -77,6 +90,19 @@ class Drive(unittest.TestCase):
         return [line["time"] for line in self.lines
                 if line["what"] == "answer to SETUP /" and line["body"]["streams"][0]["type"] == 100]
 
+    def says(self, kind):
+        # Each of the iPhone's commands of a kind
+        return [line["body"] for line in self.lines
+                if line["what"] == "POST /command" and line["from"] == "phone" and line["body"]["type"] == kind]
+
+    def screens(self):
+        # Who has the screen, one after the other, by all that the iPhone says and answers
+        said = [(line["body"] or {}).get("params", {}) for line in self.lines
+                if line["what"] in ("POST /command", "RTSP/1.0 200 OK") and line["from"] == "phone"]
+
+        return [owner for owner, _ in itertools.groupby(
+            params["resources"][0]["entity"] for params in said if "resources" in params)]
+
 
 class DriveTest(Drive):
     @classmethod
@@ -88,13 +114,21 @@ class DriveTest(Drive):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         make_film(self.folder / "film.h264", 1, "320x120")
 
-    def drive(self, iphone, script, *options, song="", speech=""):
+    def drive(self, iphone, script, *options, song="", speech="", taps="", **more):
         (self.folder / "script").write_text(script)
 
         dongle = subprocess.Popen(
             ["unshare", "--net", "sh", "-c", 'ip link set lo up && exec "$0" "$@"', self.program, "--exact",
              "--ignored", "--nocapture", "drive::a_drive"],
-            env={**os.environ, "DRIVE": str(self.folder), "IPHONE": iphone, "SONG": song, "SPEECH": speech},
+            env={
+                **os.environ,
+                "DRIVE": str(self.folder),
+                "IPHONE": iphone,
+                "SONG": song,
+                "SPEECH": speech,
+                "TAPS": taps,
+                **more,
+            },
             stderr=subprocess.STDOUT, stdout=subprocess.PIPE, text=True)
         self.addCleanup(dongle.kill)
         while not (self.folder / "cable").exists():
@@ -135,7 +169,8 @@ class DriveTest(Drive):
     def test_a_car_too_slow_for_siri(self):
         make_speech(self.folder, 24000, 13)
 
-        self.drive("0", "1.4 picture\n14.5 leave\n", "--first-sound", "late", speech="speechRecognition 0.3")
+        # One request comes after the other, so there's no picture either until the car has answered
+        self.drive("0", "11.6 picture\n14.5 leave\n", "--first-sound", "late", speech="speechRecognition 0.3")
 
         # What's said by then is lost, and the rest is heard as if the car had been quick
         _, end = check_talk(self, self.folder / "kept" / "sound-1.wav", 1.1)
@@ -249,6 +284,98 @@ class DriveTest(Drive):
         self.assertLess(end["time"], self.lines[-1]["time"] - 0.3)
         self.assertGreater(end["packets"] * SAMPLES / 2 / RATE, 3.4)
 
+    def test_full_access(self):
+        # The iPhone hears of no limits, and the next one gets all else that's new
+        self.drive("0 2.2 2.6", "1.4 picture\n1.6 limit\n1.8 night\n3.6 leave\n", FULL_ACCESS="")
+        info, _, _ = self.iphone(1)
+        _, commands, _ = self.iphone()
+
+        self.assertNotIn("setLimitedUI", [command["type"] for command in commands])
+        self.assertEqual((info["limitedUI"], info["limitedUIElements"], info["nightMode"]), (False, [], True))
+
+    def test_our_page(self):
+        # One step to the right, night, and back to CarPlay
+        self.drive("0", (
+            "1.4 picture\n2.4 touch 60 100\n2.5 touch 130 110\n2.6 lift\n2.7 night\n2.9 back\n4.3 leave\n"), taps="1.9")
+        _, commands, _ = self.iphone()
+
+        self.check_films((10, 45), PAGE, (60, 60))
+        # Black, and then the page in two parts, the step, and the night in two parts
+        self.assertEqual(len(set(pictures(self.folder / "kept" / "picture-2.h264"))), 6)
+        self.check_screen_stays()
+        # Of all the reports the iPhone only hears what's let go
+        self.assertEqual(
+            [command["hidReport"][0] for command in commands if command["type"] == "hidSendReport"], [0, 0])
+        # The touchpad says that the page has moved, and then twice what the iPhone wants of it
+        vibrates = [said["params"]["uuid"] for said in self.says("performHapticFeedback")]
+        self.assertEqual((vibrates[0], len(vibrates)), ("touchpad", 3))
+
+    def test_our_page_after_siri(self):
+        # The iPhone borrows its screen for that, and has the touchpad for as long
+        self.drive("0", "1.4 picture\n2.8 press\n3.6 back\n5.2 leave\n", LOAN="2.4 3", taps="1.9")
+        _, commands, _ = self.iphone()
+
+        self.check_films((10, 45), PAGE, (20, 40), PAGE, (60, 60))
+        self.check_screen_stays()
+        self.assertEqual(
+            [command["hidReport"][0] for command in commands if command["type"] == "hidSendReport"], [1, 0, 0])
+
+    def test_our_page_after_siri_opened_something(self):
+        self.drive("0", "1.4 picture\n3 take screen\n4 leave\n", KEEPS_LOAN="", LOAN="2.2 2.6", taps="1.9")
+        _, commands, _ = self.iphone()
+
+        self.check_films((10, 45), PAGE, (20, 60))
+        # The car takes its screen at the start and at the end, and in between our icon wants it
+        self.assertEqual([command["type"] for command in commands].count("changeModes"), 3)
+
+    def test_our_page_in_a_call(self):
+        # For that the iPhone takes its screen for good, and our page is gone
+        self.drive("0", "1.4 picture\n3 night\n3.2 take screen\n4.2 leave\n", LOAN="2.4", taps="1.9")
+        _, commands, _ = self.iphone()
+
+        self.check_films((10, 45), PAGE, (15, 60))
+        # Our own hold on the screen ends before the car's night
+        self.assertEqual(
+            [command["type"] for command in commands][-3:], ["changeModes", "setNightMode", "changeModes"])
+
+    def test_our_page_leads_to_the_cars_own(self):
+        self.drive("0", "1.4 picture\n2.4 press\n3 picture\n4.2 leave\n", taps="1.9")
+
+        self.check_films((10, 45), PAGE, (60, 60))
+        # In the words that the iPhone has for it
+        self.assertEqual(self.says("requestUI"), [{"params": {}, "type": "requestUI"}])
+
+    def test_our_page_switches_full_access(self):
+        # The car limits what the iPhone may show, before that and while it's on. Two steps to the right are to it
+        self.drive("0", (
+            "1.4 picture\n1.6 limit\n2.4 touch 10 100\n2.5 touch 80 100\n2.6 touch 200 100\n2.7 lift\n2.8 press\n"
+            "3 limit\n3.2 press\n4 leave\n"), taps="1.9")
+        _, commands, _ = self.iphone()
+
+        limits = [command["params"]["limitedUI"] for command in commands if command["type"] == "setLimitedUI"]
+        self.assertEqual(limits, [True, False, True])
+
+    def test_our_page_when_the_car_takes_its_screen(self):
+        self.drive("0", "1.4 picture\n2.4 take screen\n2.8 picture\n4 leave\n", taps="1.9")
+
+        self.check_films((10, 45), PAGE, (60, 60))
+        self.assertEqual(self.screens(), [modes.CAR, modes.PHONE, modes.CAR, modes.PHONE])
+        self.assertEqual(self.says("requestUI"), [])
+
+    def test_our_page_when_the_iphone_keeps_its_screen(self):
+        self.drive("0", "1.4 picture\n4.2 leave\n", STUBBORN="", taps="1.9")
+
+        self.check_films((60, 60))
+        self.assertEqual(len(self.says("requestUI")), 1)
+
+    def test_our_page_when_the_iphone_leaves(self):
+        self.drive("0 2.4 2.8", "4.8 leave\n", "--at-once", taps="1")
+
+        self.check_films((10, 60), PAGE, (10, 60), PAGE)
+        # The next one hears nothing about the first one's page, but is asked for its screen itself
+        _, commands, _ = self.iphone(1)
+        self.assertEqual([command["type"] for command in commands].count("changeModes"), 1)
+
     def test_siri_five_times(self):
         make_speech(self.folder, 24000, 0.7)
 
@@ -318,11 +445,8 @@ class DriveTest(Drive):
             [command for command in commands if command["type"] != "iAPSendMessage"], default=bytes.hex))
         answers = {line["what"]: line for line in self.lines if line["from"] == "phone"}
 
-        # Each goes to the iPhone as it is, but for the limits, and it never hears of any
-        self.assertEqual(
-            [command["type"] for command in said if command not in heard], ["setLimitedUI"])
-        self.assertEqual(heard, [command for command in said if command["type"] != "setLimitedUI"])
-        self.assertEqual((info["limitedUI"], info["limitedUIElements"]), (False, []))
+        # Each goes to the iPhone as it is
+        self.assertEqual(heard, said)
 
         # Each touch and each button vibrates, and the iPhone knows that the touchpad can
         self.assertEqual(info["vehicleInformation"], plistlib.loads(INFO.read_bytes())["vehicleInformation"])

@@ -11,6 +11,7 @@ cargo-fuzz = true
 [dependencies]
 aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
 crypto-bigint = { version = "0.7.12", default-features = false }
+httpdate = "1.0.4"
 libfuzzer-sys = "0.4.13"
 opusic-sys = { version = "0.7.9", features = ["fixed-point", "no-simd"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }

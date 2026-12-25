@@ -55,8 +55,10 @@ class Session:
 
         self.car = car
         self.caller = asyncio.get_running_loop().create_future()
+        self.asks = asyncio.Lock()
         self.changes = asyncio.Lock()
         self.clock = None
+        self.does = None
         self.hands = None
         self.modes = modes.Modes(car.info, car.report)
         self.numbers = itertools.count(1)
@@ -85,6 +87,9 @@ class Session:
                     self.car.report(f"No phone sends the command {body['type']}")
                 elif body["type"] == "modesChanged":
                     self.modes.hear(body["params"])
+                # That the car then shows its own screen is a guess, from what the icon is for
+                elif body["type"] == "requestUI":
+                    self.start(self.jobs, self.does.act("take", "screen"))
 
                 await asyncio.sleep(self.recorded + COMMANDS_AFTER - loop.time())
                 # Chosen, the hardest case for a phone: in the logs its answer to changeModes never waits for ours
@@ -104,8 +109,8 @@ class Session:
 
                 await asyncio.sleep(CALLS_BEFORE)
                 self.recorded = loop.time()
-                does = hands.Hands(self.changes, self.command, self.car.info, self.leave, self.modes)
-                self.hands = self.start(self.jobs, does.run(self.recorded, self.car.at_once, self.car.script))
+                self.does = hands.Hands(self.changes, self.command, self.car.info, self.leave, self.modes)
+                self.hands = self.start(self.jobs, self.does.run(self.recorded, self.car.at_once, self.car.script))
             case "SETUP", _:
                 if "streams" in body:
                     return {"streams": [await self.open(stream) for stream in body["streams"]]}
@@ -150,13 +155,15 @@ class Session:
             **more,
         }
 
-        self.car.kept.note("car", "POST /command", body=body)
-        web.write(writer, "POST /command RTSP/1.0", {
-            "Content-Type": web.PROPERTIES,
-            "CSeq": next(self.numbers),
-        }, web.properties(body))
+        # What its own screen wants can come while a button is still down
+        async with self.asks:
+            self.car.kept.note("car", "POST /command", body=body)
+            web.write(writer, "POST /command RTSP/1.0", {
+                "Content-Type": web.PROPERTIES,
+                "CSeq": next(self.numbers),
+            }, web.properties(body))
 
-        first, _, answer = await web.read(reader)
+            first, _, answer = await web.read(reader)
         self.car.kept.note("phone", first, body=answer)
         if first.split()[1] != "200":
             raise ValueError(f"The phone answered {kind} with {first}")

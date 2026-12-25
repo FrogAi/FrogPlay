@@ -105,6 +105,11 @@ impl Session {
         mem::take(&mut self.messages)
     }
 
+    /// The iPhone's name, as its owner has it
+    pub fn name(&self) -> String {
+        self.streams.as_ref().map(|streams| streams.name.clone()).unwrap_or_default()
+    }
+
     /// Whether the iPhone wants Bluetooth
     pub fn needs_bluetooth(&self) -> bool {
         !self.without_bluetooth

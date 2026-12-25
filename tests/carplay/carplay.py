@@ -36,14 +36,13 @@ def drives(*options):
 
 def prepared(seconds, kept, *more):
     # What tests/linux/start_carplay.rs needs, with its storage
-    linux = Path(os.environ["DONGLE_SWAP_LINUX"])
-    radio = Path(os.environ["DONGLE_RADIO"])
+    linux, page, radio = [Path(os.environ[name]) for name in ["DONGLE_SWAP_LINUX", "DONGLE_PAGE", "DONGLE_RADIO"]]
 
     arguments = " ".join([
         emulator.pretend_flash("pretend", STORAGE, SIZE), f"mem={STORAGE - MEMORY >> 10}K@{MEMORY:#x}", str(seconds),
         *more])
     # What an installed dongle has packed in its flash
-    software = pack.software(linux, radio, build.for_dongle(CRATE, "carplay"))
+    software = pack.software(linux, page, radio, build.for_dongle(CRATE, "carplay"))
     files = {f"/files/{name}": file for name, file in software.items()}
 
     return linux, files, arguments, records.write_settings(kept).ljust(SIZE, b"\xff")

@@ -53,12 +53,13 @@ impl<F: Flash> Storage<F> {
     }
 
     pub fn get(&self, name: &str) -> Option<&[u8]> {
-        self.kept.get(name).map(|(_, data)| data.as_slice())
+        self.kept.get(name).map(|(_, data)| data.as_slice()).filter(|data| !data.is_empty())
     }
 
-    /// The program goes on with the new data also when it couldn't be written
+    /// Without any `data`, nothing has the name anymore. The program goes on with the new data also when it couldn't be
+    /// written
     pub fn set(&mut self, name: &str, data: &[u8]) {
-        if self.get(name) == Some(data) {
+        if self.get(name).unwrap_or_default() == data {
             return;
         }
 
@@ -222,6 +223,16 @@ mod tests {
         let storage = opened(&storage.flash);
         assert_eq!(storage.get("count"), Some(4999u32.to_le_bytes().as_slice()));
         assert_eq!(storage.get("country"), Some(b"US".as_slice()));
+    }
+
+    #[test]
+    fn nothing_is_there_once_its_forgotten() {
+        let mut storage = opened(&Pretend::new(2));
+        storage.set("iphone", b"a key");
+        storage.set("iphone", &[]);
+        assert_eq!(storage.get("iphone"), None);
+
+        assert_eq!(opened(&storage.flash).get("iphone"), None);
     }
 
     #[test]

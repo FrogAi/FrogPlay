@@ -54,6 +54,7 @@ version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
  "crypto-bigint",
+ "httpdate",
  "libfuzzer-sys",
  "opusic-sys",
  "rustls",
@@ -153,6 +154,12 @@ dependencies = [
  "libc",
  "r-efi",
 ]
+
+[[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
 
 [[package]]
 name = "jobserver"

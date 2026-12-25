@@ -1,7 +1,11 @@
 //! Takes the place of `carplay` in the packed files of test_init.py, since the emulator has no radio. It loads the
 //! drivers and opens Bluetooth, says what `init` waits for, looks at what that does, ends, and ends at once when it's
 //! started again. With a file named `stuck` beside it, it never gets ready, and with `stuck-later` not the second time.
+//! With `restarts` it wants a restart while CarPlay runs.
 
+#[allow(dead_code)]
+#[path = "../../carplay/src/clock_chip.rs"]
+mod clock_chip;
 #[path = "../../carplay/src/drivers.rs"]
 mod drivers;
 #[allow(dead_code)]
@@ -61,7 +65,9 @@ fn main() {
         return;
     }
     fs::write("/started", "").unwrap();
-    println!("carplay is started with {:?}", env::args().skip(1).collect::<Vec<_>>());
+    println!(
+        "carplay is started with {:?}, for version {}", env::args().skip(1).collect::<Vec<_>>(),
+        env::var("VERSION").unwrap());
 
     if fs::exists("/files/stuck").unwrap() {
         wait();
@@ -70,6 +76,10 @@ fn main() {
     println!("{}", states::READY);
     println!("{}", states::RUNS);
     println!("{SAID}");
+    if fs::exists("/files/restarts").unwrap() {
+        clock_chip::ClockChip::open().plan_restart();
+        return;
+    }
     // The car's screen is opened a second time
     println!("{}", states::RUNS);
     look("while CarPlay runs");

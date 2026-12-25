@@ -3,7 +3,7 @@
 //! include/net/bluetooth and include/uapi.
 
 use std::ffi::{c_int, c_short, c_ulong};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -341,6 +341,11 @@ pub fn received(socket: &UdpSocket) -> Option<(Vec<u8>, SocketAddr)> {
             None
         }
     }
+}
+
+/// How long it has been running
+pub fn seconds() -> u64 {
+    fs::read_to_string("/proc/uptime").unwrap().split_once('.').unwrap().0.parse().unwrap()
 }
 
 /// One that doesn't go out is asked for again, or wasn't needed

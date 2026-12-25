@@ -6,7 +6,8 @@
 //! Bluetooth and `carplay` for CarPlay, and what the dongle makes up at its first start: `id` and `key`, which our
 //! CarPlay pairs with, the hotspot's `password`, and `serial`, the number that the car knows our iPhone by. Without
 //! `iphone` one may pair. With `home`, the home Wi-Fi's key and name, it looks there for an update while no car is
-//! there. The second argument, where there is one, names a file with the accessory protocol of a program that stands in
+//! there. What our page shows and changes is in there too (settings.rs). `init` gives our version as `VERSION`. The
+//! second argument, where there is one, names a file with the accessory protocol of a program that stands in
 //! for the car, in place of the cable. With the one argument `update` it's the program that updater.rs starts.
 
 mod accessory;
@@ -28,6 +29,7 @@ mod drive;
 mod drivers;
 mod fetch;
 mod flash;
+mod h264;
 mod home;
 mod hotspot;
 mod iap2;
@@ -39,6 +41,7 @@ mod modes;
 mod names;
 mod networks;
 mod opus;
+mod page;
 mod pairing;
 mod password;
 mod phone;
@@ -49,12 +52,14 @@ mod requests;
 mod screen;
 mod secrecy;
 mod services;
+mod settings;
 mod sign_in;
 mod sound;
 mod speaker;
 mod states;
 mod storage;
 mod streams;
+mod touchpad;
 mod turn;
 mod update;
 mod updater;
@@ -63,19 +68,22 @@ mod wired;
 mod wireless;
 
 use std::env;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
+use std::process;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use apple_chip::Chip;
 use bluetooth::Bluetooth;
+use clock_chip::ClockChip;
 use dongle::Port;
 use flash::Part;
 use hotspot::Hotspot;
 use linux::Waits;
 use phone::Next;
+use settings::{BLUETOOTH, CARPLAY, Settings};
 use sign_in::{Iphone, SignIn};
 use storage::Storage;
 use turn::Turn;
@@ -84,6 +92,8 @@ use wireless::Session;
 
 // How long no car has to be there before it looks for an update (chosen)
 const ALONE: Duration = Duration::from_secs(60);
+// The icon's sizes, which are the Lexus's own
+const ICONS: [i64; 3] = [120, 180, 256];
 // The watchdog waits for 16 seconds at most (chosen)
 const FEED: Duration = Duration::from_secs(5);
 
@@ -91,6 +101,7 @@ fn main() {
     if env::args().nth(1).as_deref() == Some("update") {
         if let Err(error) = updater::run() {
             println!("no update: {error}");
+            process::exit(1);
         }
         return;
     }
@@ -105,7 +116,8 @@ fn main() {
         let setting = storage.get(name).unwrap_or_else(|| panic!("the storage has no {name}"));
         String::from_utf8(setting.into()).unwrap()
     });
-    let home = storage.get("home").map(<[u8]>::to_vec);
+    let version = env::var("VERSION").ok().and_then(|version| version.parse().ok());
+    let mut settings = Settings::new(&storage, "/files/page/stamps".into(), version);
     let stand_in = env::args().nth(2);
     networks::use_addresses_at_once();
     // First of all, since a car asks at once. A stand-in may have the same port, so there's no iPhone on it then
@@ -115,12 +127,13 @@ fn main() {
     let drivers = thread::spawn(|| drivers::load("/files/modules"));
     let mut chip = Chip::open();
     let certificate = chip.certificate();
+    let icons = ICONS.map(|size| (size, fs::read(format!("/files/page/icon-{size}.png")).unwrap()));
     let old = chip.is_old();
     let mut hotspot = Some(Hotspot::new(&country, &password, &id));
-    let sign_in = SignIn::new(&id, storage.get("key").unwrap(), storage.get("carplay").and_then(Iphone::new));
+    let sign_in = SignIn::new(&id, storage.get("key").unwrap(), storage.get(CARPLAY).and_then(Iphone::new));
     let mut session = Session::new(sign_in, certificate.clone());
     drivers.join().unwrap();
-    let mut bluetooth = Bluetooth::new(storage.get("iphone").map(|key| key.try_into().unwrap()));
+    let mut bluetooth = Bluetooth::new(storage.get(BLUETOOTH).map(|key| key.try_into().unwrap()));
     let mut turn = stand_in.map(|name| {
         let file = File::options().read(true).write(true).custom_flags(linux::NONBLOCK).open(name).unwrap();
         Turn::new(file, &id, false)
@@ -148,7 +161,8 @@ fn main() {
             let [a, b, c, d, e, f] = bluetooth.address();
             let address = [f, e, d, c, b, a].map(|byte| format!("{byte:02X}")).join(":");
 
-            Some(plist::write(&description::tell(car, claims, device?, &address, &id)))
+            Some(plist::write(&description::tell(
+                car, claims, device?, &address, &id, &icons, settings.has_full_access)))
         };
         if session.work(|data| chip.sign(&sign_in::hashed(data, old)), describe) {
             bluetooth.end();
@@ -159,7 +173,7 @@ fn main() {
             // One that came without a car is none that this car has heard of
             session.end();
         }
-        if let Some(current) = &mut turn && let Err(error) = current.work(&mut session) {
+        if let Some(current) = &mut turn && let Err(error) = current.work(&mut session, &mut settings) {
             println!("{}: {error}", states::TURN_ENDS);
             with_proof = current.next_with_proof();
             turn = None;
@@ -179,6 +193,9 @@ fn main() {
         let mut messages: Vec<_> = bluetooth.work().into_iter().map(|message| (false, message)).collect();
         messages.extend(session.messages().into_iter().map(|message| (true, message)));
         for (inside, message) in messages {
+            if let Some(time) = phone::time(&message) {
+                settings.now = Some((time, Instant::now()));
+            }
             if inside {
                 println!("inside CarPlay the iPhone sends message {:#06x}", message.id);
             }
@@ -227,24 +244,34 @@ fn main() {
         }
 
         if let Some(key) = bluetooth.paired() {
-            storage.set("iphone", &key);
+            storage.set(BLUETOOTH, &key);
         }
         if let Some(kept) = session.paired() {
-            storage.set("carplay", &kept);
+            storage.set(CARPLAY, &kept);
         }
         if !ready && bluetooth.is_ready() && device.is_some() {
             println!("{}", states::READY);
             ready = true;
         }
-        if updater.as_mut().is_some_and(|updater| turn.is_some() || updater.is_over()) {
+        let ended = updater.as_mut().and_then(Updater::ended);
+        if updater.is_some() && (turn.is_some() || ended.is_some()) {
             // It lets go of the Wi-Fi first
             updater = None;
+            settings.looked = updater::looked().or(settings.looked);
+            settings.wants_restart |= ended == Some(true);
             hotspot = Some(Hotspot::new(&country, &password, &id));
         }
-        if turn.is_none() && let Some(home) = &home && look.is_some_and(|look| look <= Instant::now()) {
+        if turn.is_none() && settings.has_updates && let Some(home) = &settings.home
+            && look.is_some_and(|look| look <= Instant::now()) {
             look = None;
             hotspot = None;
             updater = Some(Updater::new(&country, home));
+        }
+        settings.keep(&mut storage);
+        if settings.wants_restart {
+            // `init` does it, once it has written down what this session said
+            ClockChip::open().plan_restart();
+            return;
         }
         if feed <= Instant::now() {
             watchdog.write_all(&[0]).unwrap();

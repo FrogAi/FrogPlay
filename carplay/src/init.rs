@@ -143,8 +143,9 @@ fn load() -> String {
     format!("{}, {left}", processor.lines().next().unwrap())
 }
 
-fn run_carplay(tell: Sender<News>) {
-    let mut carplay = Command::new("/files/carplay").arg("settings").process_group(0).spawn().unwrap();
+fn run_carplay(tell: Sender<News>, version: u32) {
+    let mut carplay = Command::new("/files/carplay").arg("settings").env("VERSION", version.to_string())
+        .process_group(0).spawn().unwrap();
     thread::spawn(move || {
         let status = carplay.wait().unwrap();
         // The hotspot's program is still there. It has nothing left to kill when that one ended first
@@ -197,7 +198,7 @@ fn main() {
     set_up::mount_from(&device, c"/files", c"squashfs", READ_ONLY);
 
     let (tell, told) = mpsc::channel();
-    run_carplay(tell.clone());
+    run_carplay(tell.clone(), version);
 
     let mut log = Log::open(Part::open("log")).inspect_err(|error| println!("there's no log of starts: {error}")).ok();
     let number = log.as_ref().map_or(0, |log| log.start);
@@ -240,13 +241,14 @@ fn main() {
             Err(_) => clock_chip::restart(),
             Ok(News::Ended(status)) => {
                 println!("carplay ended with {status}");
-                if ended {
+                if ended || chip.get(START) & !PLACE == PLANNED {
+                    write_down(&mut log, &mut waiting);
                     clock_chip::restart();
                 }
                 busy = false;
                 ended = true;
                 ready = false;
-                run_carplay(tell.clone());
+                run_carplay(tell.clone(), version);
                 until = Some(Instant::now() + LIMIT);
             }
             Ok(News::Said(time, text)) => {

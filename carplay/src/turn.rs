@@ -12,6 +12,7 @@ use crate::invite::Invite;
 use crate::linux::{self, Waits};
 use crate::networks::CarNetwork;
 use crate::plist::Value;
+use crate::settings::Settings;
 use crate::wired::Session;
 use crate::wireless;
 
@@ -83,7 +84,7 @@ impl Turn {
     }
 
     /// Does all that can be done without waiting. After an error the turn is over
-    pub fn work(&mut self, iphone: &mut wireless::Session) -> io::Result<()> {
+    pub fn work(&mut self, iphone: &mut wireless::Session, settings: &mut Settings) -> io::Result<()> {
         while let Some(data) = linux::read(&mut self.cable)? {
             for message in self.accessory.receive(Instant::now(), &data).map_err(io::Error::other)? {
                 for answer in self.car.answer(&message, &self.id) {
@@ -116,7 +117,7 @@ impl Turn {
             }
 
             let session = self.session.as_mut().unwrap();
-            if let Err(error) = session.work(iphone) {
+            if let Err(error) = session.work(iphone, settings) {
                 // One that's never seen us as its iPhone may want the other way in, once
                 if session.is_open() || self.with_proof {
                     return Err(error);

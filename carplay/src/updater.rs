@@ -1,12 +1,12 @@
 //! Looks for an update over the home Wi-Fi while no car is there. That's two more programs, which can end at any
 //! moment, since that's no worse than a loss of power: `wpa_supplicant`, which joins the Wi-Fi, and `carplay update`,
-//! which does the rest and restarts the dongle once a new version is in.
+//! which does the rest.
 
 use std::fs;
 use std::io::{self, Write};
 use std::process::{Child, Command, Stdio};
 
-use crate::clock_chip::{self, ClockChip, START};
+use crate::clock_chip::{ClockChip, START};
 use crate::copies::Copies;
 use crate::fetch::WebFile;
 use crate::flash::{BLOCK, Part};
@@ -16,6 +16,8 @@ use crate::{home, linux};
 
 // The address of the newest version, and below it the key that it's signed with
 const PUBLISHER: &str = "/files/publisher";
+// Where `carplay update` leaves for `carplay` what `looked` gives
+const LOOKED: &str = "/looked";
 
 pub struct Updater {
     carplay: Child,
@@ -38,8 +40,9 @@ impl Updater {
         Self { carplay: Command::new("/files/carplay").arg("update").spawn().unwrap(), wpa_supplicant }
     }
 
-    pub fn is_over(&mut self) -> bool {
-        self.carplay.try_wait().unwrap().is_some()
+    /// Whether a new version is in, once it's over. That one runs from the next start on
+    pub fn ended(&mut self) -> Option<bool> {
+        Some(self.carplay.try_wait().unwrap()?.success())
     }
 }
 
@@ -51,14 +54,20 @@ impl Drop for Updater {
     }
 }
 
+/// The newest version that there was, and when the dongle looked, in seconds since 1970, once it has
+pub fn looked() -> Option<[u32; 2]> {
+    let looked: [[u8; 4]; 2] = fs::read(LOOKED).ok()?.as_chunks().0.try_into().ok()?;
+
+    Some(looked.map(u32::from_le_bytes))
+}
+
 /// All that `carplay update` does
 pub fn run() -> io::Result<()> {
     let publisher = fs::read_to_string(PUBLISHER)?;
     let (address, key) = publisher.trim_end().split_once('\n').unwrap();
     let key: Vec<_> = (0..key.len()).step_by(2).map(|place| u8::from_str_radix(&key[place..place + 2], 16).unwrap())
         .collect();
-    let chip = ClockChip::open();
-    let start = chip.get(START);
+    let start = ClockChip::open().get(START);
 
     let copies = Copies::open(Part::open("records"), start)?;
     let Some(highest) = copies.highest() else {
@@ -69,11 +78,16 @@ pub fn run() -> io::Result<()> {
     home::enter()?;
     let mut file = WebFile::new(address);
     let head = file.read(0, HEAD)?;
-    let update = Update::new(head.first_chunk().unwrap(), &key, highest).map_err(io::Error::other)?;
+    let update = Update::new(head.first_chunk().unwrap(), &key).map_err(io::Error::other)?;
+    if let Some(time) = file.time {
+        fs::write(LOOKED, [update.version, time].map(u32::to_le_bytes).concat())?;
+    }
+    if update.version <= highest {
+        return Err(io::Error::other("there's no newer version"));
+    }
     println!("version {} comes", update.version);
     update.install(start, Part::open, |place| file.read(place, BLOCK))?;
     println!("version {} is in", update.version);
 
-    chip.plan_restart();
-    clock_chip::restart()
+    Ok(())
 }

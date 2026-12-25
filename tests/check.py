@@ -70,10 +70,12 @@ def check(folder, groups):
     first_program = build.for_dongle(Path("carplay").resolve(), "init")
     linux = build_linux(folder / "linux", first_program)
     swap_linux = build_linux(folder / "swap", first_program, "tests/linux/swap.options")
-    subprocess.run(["radio/build.sh", folder], check=True)
+    for script in ["page/build.sh", "radio/build.sh"]:
+        subprocess.run([script, folder], check=True)
 
+    page = folder / "page"
     radio = folder / "radio"
-    packed = pack.pack(pack.software(linux, radio, build.for_dongle(Path("carplay").resolve(), "carplay")))
+    packed = pack.pack(pack.software(linux, page, radio, build.for_dongle(Path("carplay").resolve(), "carplay")))
     for part, size in [("files-a", len(packed)), ("linux-a", linux.stat().st_size)]:
         _, room = flash.LAYOUT[part]
         print(f"{part} is {size:,} bytes, and its place in the flash holds {room:,}")
@@ -82,6 +84,7 @@ def check(folder, groups):
 
     os.environ |= {
         "DONGLE_LINUX": str(linux),
+        "DONGLE_PAGE": str(page),
         "DONGLE_RADIO": str(radio),
         "DONGLE_SWAP_LINUX": str(swap_linux),
     }

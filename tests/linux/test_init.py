@@ -21,6 +21,7 @@ B, _ = flash.LAYOUT["linux-b"]
 # The lower half of the word START
 FIRST_TRY = 1
 GOOD = 3
+PLANNED = 4  # No failed start is counted for the restart behind it
 
 # Where each one's Linux lies, its size and checksum, its version, its failed starts in a row, and whether CarPlay ever
 # ran on it
@@ -41,13 +42,14 @@ class InitTest(unittest.TestCase):
             carplay = Path(folder) / "carplay"
             emulator.compile_program("pretend_carplay.rs", carplay)
 
-            files = pack.software(file, Path(os.environ["DONGLE_RADIO"]), carplay)
+            files = pack.software(file, *[Path(os.environ[name]) for name in ["DONGLE_PAGE", "DONGLE_RADIO"]], carplay)
             good = in_flash(files)
             cls.flashes = {
                 "from memory": good,
                 "good": good,
                 "never ready": in_flash(files | {"stuck": carplay}),
                 "never ready again": in_flash(files | {"stuck-later": carplay}),
+                "restarts": in_flash(files | {"restarts": carplay}),
             }
 
         # What the loader leaves in START and FOUND, and the last start in COUNTED. The other copy hung in its first try
@@ -57,6 +59,7 @@ class InitTest(unittest.TestCase):
             # Before it could count that
             "never ready": (A | FIRST_TRY, B | FIRST_TRY, 0),
             "never ready again": (A | FIRST_TRY, 0, 0),
+            "restarts": (A | FIRST_TRY, 0, 0),
         }
         with ThreadPoolExecutor() as pool:
             running = {name: pool.submit(emulator.start, linux, there={
@@ -84,7 +87,7 @@ class InitTest(unittest.TestCase):
             "1 0 version 2 from files-a, after 1 failed starts in a row. The loader began at 385 ms. Before it, a "
             "crash, with 1 in START. The last words:\n"), log)
         self.assertRegex(log, r"""(?s)^1 \d+ Bluetooth is there
-.*1 \d+ carplay is started with \["settings"\]
+.*1 \d+ carplay is started with \["settings"\], for version 2
 .*1 \d+ while CarPlay runs: the log has both lines: \[true, false\], and the lights are 1+
 .*1 \d+ after it: the log has both lines: \[true, true\], and the lights are 0+
 .*1 \d+ carplay ended with exit status: 0\n""".replace("^1", "\n1"))
@@ -94,6 +97,15 @@ class InitTest(unittest.TestCase):
         # recovery. What was said last is only sure to be in Linux's kept log, where the next start finds it
         self.assertRegex(emulator.log(start), "(?s)" + ".*".join([
             "Bluetooth is there", "Bluetooth is there", "carplay is started again", "the dongle restarts"]))
+        self.assertEqual(test_start.ending(start), (0, 0))
+
+    def test_one_that_carplay_restarts(self):
+        # What was said while CarPlay ran is in the flash by then
+        start = self.starts["restarts"]
+
+        self.assertIn("the phone with <address> is here", records.log(self.in_part("restarts", "log")))
+        self.assertNotIn("carplay is started again", emulator.log(start))
+        self.assertEqual(start.registers[WORDS], A | PLANNED)
         self.assertEqual(test_start.ending(start), (0, 0))
 
     def test_one_that_never_gets_ready(self):

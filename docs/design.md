@@ -45,6 +45,7 @@ How the software on the dongle is put together. A line says so where something i
 | `drivers.rs` | Loads the drivers |
 | `fetch.rs` | Reads a file from a web server, from any place in it on |
 | `flash.rs` | Reads, writes and erases parts of the flash |
+| `h264.rs` | Packs a picture of ours for the car's screen |
 | `home.rs` | Gets onto the home Wi-Fi, and from there to the internet |
 | `hotspot.rs` | Opens the hotspot, and answers there who asks for an address or for our CarPlay |
 | `iap2.rs` | Apple's accessory messages, which both halves speak, from either end |
@@ -55,11 +56,11 @@ How the software on the dongle is put together. A line says so where something i
 | `log.rs` | The log of starts |
 | `main.rs` | The main loop, and the order of a start |
 | `microphone.rs` | What the car's microphone hears, as the iPhone wants it |
-| `modes.rs` | Who has the screen and the sound while no iPhone is there to say it |
+| `modes.rs` | Who has the screen and the sound while no iPhone is there to say it, and how our page gets the iPhone's screen |
 | `names.rs` | What's said and asked on a network about who has CarPlay where |
 | `networks.rs` | Finds the car's network, and has Linux use it |
 | `opus.rs` | Unpacks Opus, and packs what the microphone hears |
-| `page.rs` | The settings page and its icon |
+| `page.rs` | The settings page: what's on it, and what the touchpad does there. `page/look.rs` is how it looks, and `page/canvas.rs` what that's drawn with |
 | `pairing.rs` | Bluetooth's settings, and who may pair and connect |
 | `password.rs` | The password step of the iPhone's first pairing |
 | `phone.rs` | What the iPhone is told in the accessory protocol: who we are, the hotspot, and where our CarPlay is |
@@ -71,12 +72,14 @@ How the software on the dongle is put together. A line says so where something i
 | `secrecy.rs` | The keys that come from a shared secret, and the encrypted pieces of a connection |
 | `services.rs` | Tells an iPhone what the dongle offers over Bluetooth, and finds the same on the iPhone |
 | `set_up.rs` | What every first program needs from Linux |
+| `settings.rs` | What the settings page shows and changes |
 | `sign_in.rs` | Signs the iPhone in on its CarPlay connection: the pairing, the short check, and the chip's proof. Asks the car for its chip's proof |
 | `sound.rs` | A sound of the iPhone's: holds it packed, asks for what's missing of music, and unpacks it when its turn comes |
 | `speaker.rs` | One of the car's streams for sound: which format it gets, packet by packet by our own clock, and what its microphone sends back |
 | `states.rs` | The three lines that `init` waits for |
 | `storage.rs` | The settings and the pairing, which outlive a loss of power |
 | `streams.rs` | What a session has beside the connection where the iPhone asks: one where we do, the clock, the streams |
+| `touchpad.rs` | What the car's touchpad and its buttons mean for our page |
 | `turn.rs` | One turn of the car as our USB device, from the swap to its end |
 | `update.rs` | Checks an update, and writes it into the spare copy |
 | `updater.rs` | The two programs that look for an update, and what `carplay update` does |
@@ -114,7 +117,7 @@ Nothing here waits for a fixed time. Each step starts when what it needs is ther
 - **The iPhone on the cable is in our program,** through what Linux calls a raw gadget: Linux passes on every question of the car, and the program answers it. Linux's usual ways can't show what an iPhone does. One refuses its sound part, which is in the configuration that the Lexus picks, one takes a single configuration, and Linux's own sound and keyboard parts look different from an iPhone's. Linux's documentation calls raw gadget a tool for tests, since a program can describe a broken device with it. Ours only ever describes this one. It has a thread of its own, so the car gets its answers while everything else still starts.
 - **The network to the car comes up by itself,** beside the accessory protocol, and neither waits for the other.
 - **No car, no call.** On a charger the iPhone is left alone and the dongle can fetch an update. The Lexus asks us to swap 1.0 to 1.5 s after its first question (measured in the car). A call at that question would come sooner. Whether that's worth it is for the work on the starting time.
-- **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` says so, and `init` writes 3 to START and takes the recovery mark away. When that takes more than 20 seconds (chosen, ten times what it takes), `init` restarts the dongle. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. A 4 in START is for a restart that was planned: the one into USB recovery that the PC asks for, and the one after an update.
+- **The start is ready** once the car can see the dongle, the hotspot is open and Bluetooth answers. `carplay` says so, and `init` writes 3 to START and takes the recovery mark away. When that takes more than 20 seconds (chosen, ten times what it takes), `init` restarts the dongle. A hang before that gives the other copy its turn, and a second one in a row ends in USB recovery until the dongle is unplugged. A hang after it counts as a failed start. A 4 in START is for a restart that was planned: the one into USB recovery that the PC asks for, the one after an update, and the ones from the settings page. For the last three `carplay` ends, and `init` writes down what's still in memory for the log of starts and restarts the dongle.
 - **The car's description is read at every start,** and the iPhone's session waits for it. The Lexus gives its screen and its controls new IDs each time (measured in the car), so an iPhone that went ahead with the last ones would have to start over.
 - **The car is held after its session is set up, before its screen opens.** The log keeps how long the car stays there, and whether it gives up.
 - **The hotspot stays up when the iPhone is slow.** Ottocast's software takes it down after 12 s and starts over, which lost about 21 s each time (measured in the car).
@@ -126,7 +129,7 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 | Until the hotspot is open | Seconds | From |
 | :- | -: | :- |
-| Ottocast's two startup stages | 0.35 | guess |
+| Ottocast's two startup stages | 0.34 | measured in ten starts |
 | The small loader reads Linux | 0.4 | measured, 1.9 MB with its checksum. The flash alone would take half of that at 80 Mbit/s |
 | Linux unpacks itself | 0.6 to 0.9 | estimated |
 | Linux until the first program | 0.3 | measured |
@@ -149,17 +152,30 @@ Counted from the restart. Both totals get their real numbers when the steps are 
 
 **A talk,** which is a call or Siri, is such a sound of the iPhone's with the car's microphone beside it. The car is asked for both ways at once, at the iPhone's own rate where it has that for both, and the best that it has where not. What the microphone hears comes unpacked at the car's own rate, and goes on to the iPhone as Opus, 20 ms a packet, as soon as there's enough for one. Opus takes any rate of the car's, so nothing is converted. It uses its part for music, at 64 kbit/s and the least effort. Of a voice at 24 kHz, that kept more than all of Opus's own choices for speech: the strength of its frequencies was off by 0.7 dB in place of 1.3, on the PC with two computer voices. It takes 3% of the processor in place of 21. It ends when the iPhone closes its stream, or gets a newer sound that isn't a talk. No more than the newest 0.22 s of a talk wait here, since it would otherwise stay behind by as long as the car took to open its stream, or as we were halted. That's 0.15 s, and the 73 ms that the car gets ahead of time. Whoever calls is heard 0.24 s later, as measured on the PC, and the Lexus says that it takes 0.08 s itself. While a car takes 11 s to open its stream, what's said is lost, but neither the rest nor the session.
 
-**Buttons, touchpad and vibration** pass through as they come, and so does whether it's night. The iPhone is told that the touchpad can vibrate, and its commands for that go to the car.
+**Buttons, touchpad and vibration** pass through as they come, but for a finger on our settings page, and so does whether it's night. The iPhone is told that the touchpad can vibrate, and its commands for that go to the car.
 
 **The car's position** goes to the iPhone, and **the song, artist and album** go to the car, as by wire. Both are messages of the accessory protocol, which go on byte for byte: the car's wish to hear about calls and the song, and its position, one way, and what the iPhone has to say to that the other. Each end only hears of those that the other one lists. The car says what it wants once, usually before an iPhone is there, so its wishes are kept for each one that comes. An album's cover doesn't go on, since the display behind the wheel shows none by wire either.
 
-**The car's limits don't pass.** The iPhone is told that the car limits nothing, and the car's word that it does from now on ends here. Its speed and gear could only come in lines beside its position. The iPhone hears of the line with the position alone, so it never asks for the others. Whether a real iPhone is fine with that is for the test with one to show. A switch on the settings page turns this off, and it's off for a new owner.
+**The car's limits** for while it drives go to the iPhone too, unless the owner has switched on full access on the settings page. Then the iPhone is told that the car limits nothing, and the car's word that it does from now on ends here. Either way the iPhone never hears the car's speed and gear: they could only come in lines beside its position, and of those it hears of the position's alone, so it never asks for the others.
+
+## The settings page
+
+It's on the car's screen, inside CarPlay, and nowhere else. Our icon, named Dongle, is where the iPhone shows the car's own, and a press on it opens the page. A car without the Lexus's touchpad keeps its own icon, since nothing else moves the page yet.
+
+- **For the iPhone** the car takes the screen, as it would for its own menu, and gives it back at the end. **For the car** our page is the iPhone's picture, and it never hears of the change. The page has a stream of its own at the car, from about a quarter of a second after the press (measured at the desk with an iPhone).
+- **The iPhone can still have the screen** while the page is open. When it only borrows it, as for Siri, the page comes back after that. When it keeps it, as for a call, the page is gone.
+- **What it can do:** show the car's own menu, since our icon has that one's place, forget the iPhone, let the iPhone hear nothing of the car's limits, switch updates off and on, forget the home Wi-Fi, and restart the dongle. It shows which version runs, whether that's the newest one the dongle has seen, when it looked last, and how long the start took. A home Wi-Fi can't be typed in there. That goes over the PC.
+- **Off for a new owner** are full access, and updates for as long as there's no home Wi-Fi.
+- **Pictures** go to the car only when something on the page changes. They're H.264 without most of its packing: a block of 16 by 16 pixels stays as it was, repeats the edge of the one beside it or above it, which both take a few bits, or is stored as it is. The first picture is black, and a page comes in parts of 115 KB at most, about as much as the largest that an iPhone sent in four hours. It takes no library for packing video. The loop that also carries the sound does it, one step in each turn: drawing the page is one, and each part of it another.
+- **Letters and symbols** are drawn ahead on the PC by `page/`, each as how much it covers of every pixel. So the dongle needs no font, and the page picks the colors. A name keeps the letters of Western and Central Europe, and any other letter is left out.
+
+**Its look** was picked from mockups on 2026-12-24: at a glance the iPhone, the dongle and the car, with how each one is, and below them one row of round buttons. The sizes, the round corners and the colors by night are measured from an iPhone's own CarPlay on a screen of this size. The colors by day are a guess from the iPhone's other pages. All of them are in `page/look.rs`. The letters are Inter's, since Apple's own may not be passed on. Nothing slides or blurs, as each picture in between would change most of the page.
 
 ## Until the iPhone is there
 
 Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone's picture arrives.
 
-- **Pairing is open** when no iPhone is paired. It never opens because the paired iPhone is away. The PC can have the dongle forget its iPhone over USB recovery (`tools/recovery/forget.py`), and then the next one may pair.
+- **Pairing is open** when no iPhone is paired. It never opens because the paired iPhone is away. The settings page can have the dongle forget its iPhone, and so can the PC over USB recovery (`tools/recovery/forget.py`). Then the next one may pair.
 - **Only the paired iPhone is called.** Ottocast's software calls whatever connected last, and once that was a laptop.
 - **Other devices may join the hotspot,** as one did in each start in the car. The iPhone is the one that has the keys from pairing.
 
@@ -186,7 +202,7 @@ Every wait for the car, the iPhone, a driver or a program has a limit, but for o
 
 ## An update
 
-The dongle looks for one after a minute without a car (chosen), once after each start and after each car, if it knows the home Wi-Fi. Without that it never does, and the hotspot stays open. Which moments those are in real life gets settled once the car has shown how long its port stays powered.
+The dongle looks for one after a minute without a car (chosen), once after each start and after each car, if it knows the home Wi-Fi and updates aren't switched off. Otherwise it never does, and the hotspot stays open. Which moments those are in real life gets settled once the car has shown how long its port stays powered.
 
 1. `carplay` closes the hotspot and joins the home Wi-Fi. That takes half a minute at most (chosen), or the hotspot comes back.
 2. It reads the first 4,096 bytes of the newest version. Only one goes on that's signed with the publisher's key, for this model, and above both copies' versions and the highest one ever tried. None goes on while the spare copy is the only one that CarPlay ran on.
@@ -235,7 +251,7 @@ The next start goes to the newer copy that's under its limit: 5 failed starts, o
 
 A new version that gets five starts without a car goes behind the old one, and only the version after it is fetched. That stays, since to our software a broken USB port looks the same as no car.
 
-**The storage** holds the settings, the pairing, the hotspot's name and key, and the home Wi-Fi's. It has no file system. Everything in it is a record like the loader's: a name, a rising number, a size, the data and a checksum, one behind the other. The newest good one with a name counts. A cut while writing leaves a bad record at the end, and the one before still counts. Two blocks take turns: when one is full, the other is erased and gets all that counts, and the first stays whole until then. What only has to be random, such as the hotspot's key, `carplay` makes itself at its first start, so none of it goes through the PC. A version that needs a setting in a new form saves it under a new name and leaves the old one alone, so going back works.
+**The storage** holds the settings, the pairing, the hotspot's name and key, and the home Wi-Fi's. It has no file system. Everything in it is a record like the loader's: a name, a rising number, a size, the data and a checksum, one behind the other. The newest good one with a name counts, and one without any data says that its name is forgotten. A cut while writing leaves a bad record at the end, and the one before still counts. Two blocks take turns: when one is full, the other is erased and gets all that counts, and the first stays whole until then. What only has to be random, such as the hotspot's key, `carplay` makes itself at its first start, so none of it goes through the PC. A version that needs a setting in a new form saves it under a new name and leaves the old one alone, so going back works.
 
 **The install** writes all of it over USB recovery (`tools/recovery/install.py`). First Ottocast's U-Boot starts the loader 20 times from memory, with a copy that lies where only Ottocast's update mode looks. Then the loader goes in, then everything else, and the record last. At the first install, a loss of power before the loader leaves Ottocast's software, and one after it leads back to USB recovery. On a dongle that has our software already, both lead there. Only the half second while the loader is written has nothing to fall back on, and the one in which going back to Ottocast's software writes the start of that.
 
@@ -260,12 +276,12 @@ A piece that goes over its limit fails the tests, so nobody finds out in the car
 
 | What | KB at most | Now |
 | :- | -: | :- |
-| Linux with `init`, on its own 2,176 | 2,176 | 2,101, measured |
-| Drivers, firmware, country rules, `hostapd` | 1,700 | 1,448, measured, packed |
+| Linux with `init`, on its own 2,176 | 2,176 | 2,102, measured |
+| Drivers, firmware, country rules, `hostapd` | 1,700 | 1,444, measured, packed |
 | `wpa_supplicant` | 500 | 452, measured, packed |
-| `carplay` | 1,600 | 1,400, measured, packed as the flash has it. Not in it: the settings page. The secure download takes more than was estimated, so 200 of the limit are from the drivers, which don't need them |
-| Font and pictures of the settings page | 300 | estimated |
-| **All but Linux, on 4,352** | **4,100** | 3,288, measured, packed into one file. Not in it: the settings page |
+| `carplay` | 1,600 | 1,424, measured, packed as the flash has it. The secure download takes more than was estimated, so 200 of the limit are from the drivers, which don't need them |
+| Letters and pictures of the settings page | 300 | 72, measured, packed |
+| **All but Linux, on 4,352** | **4,100** | 3,384, measured, packed into one file |
 
 ### Memory
 
@@ -304,7 +320,8 @@ All of it together took 52 and 61 in two runs of eleven minutes at the desk, wit
 | From Linux's start to the open hotspot, the middle one of ten starts | 2.0 s | 1.7 s, measured |
 | The same, against the last version | 0.1 s slower | the least that ten starts can show |
 | The log's share of a start | 0.1 s | not built |
-| The settings page's share | 0.1 s | not built |
+| The settings page's share | 0.1 s | not measured |
+| One step of the settings page, in which the loop does nothing else | 73 ms, the sound that the car has ahead | 44 ms, measured |
 | The updater's share | 0.1 s | not measured |
 | A picture, from its last byte in to its last byte out | 17 ms | one picture at 60 a second |
 | Any picture late, or Wi-Fi silent | 0.5 s | 0.36 s of silence at most in an hour at 25 Mbit/s, measured |

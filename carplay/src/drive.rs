@@ -21,13 +21,14 @@ use crate::clock::{self, TO_1970};
 use crate::description;
 use crate::line::Line;
 use crate::linux::{self, Waits};
-use crate::modes::{Modes, SCREEN};
+use crate::modes::{self, Modes, SCREEN};
 use crate::networks;
 use crate::phone::{self, Next};
 use crate::plist::{self, Value, map};
 use crate::requests::{self, PLIST, Request};
 use crate::screen::{HEADER, PICTURE, SETTINGS};
 use crate::secrecy::{self, Cipher, KEY, Pieces};
+use crate::settings::Settings;
 use crate::sign_in::tests::check;
 use crate::streams::{MAIN, MUSIC};
 use crate::turn::Turn;
@@ -55,18 +56,30 @@ type Packets = Vec<(u8, Vec<u8>)>;
 // What it has to show and to play, and from when to when it plays
 #[derive(Clone)]
 struct Media {
+    // Whether it keeps the screen when the dongle asks for it
+    is_stubborn: bool,
+    // Whether it keeps the screen once it has borrowed it
+    keeps_loan: bool,
+
     film: Packets,
     // Where what it hears goes
     folder: PathBuf,
+    // From when to when it borrows the screen, as for Siri, or from when on it takes it, as for a call
+    loan: Vec<Duration>,
     // What its speech is for, and when it begins each time
     purpose: String,
     song: Vec<Vec<u8>>,
     speeches: VecDeque<Duration>,
     spoken: Vec<Vec<u8>>,
+    // When someone presses our icon on its screen
+    taps: VecDeque<Duration>,
     times: VecDeque<[Duration; 2]>,
 }
 
 struct Iphone {
+    // Whether the screen that it has is only borrowed
+    is_borrowing: bool,
+
     asked: u32,
 
     clock: UdpSocket,
@@ -123,8 +136,8 @@ impl Iphone {
 
         let start = Instant::now();
         let mut iphone = Self {
-            asked: 5, clock, events, feedback: start, film: None, heard: vec![], info, inside, line, media, modes,
-            secret, song: None, speech: None, start, talk: None };
+            is_borrowing: false, asked: 5, clock, events, feedback: start, film: None, heard: vec![], info, inside,
+            line, media, modes, secret, song: None, speech: None, start, talk: None };
         if iphone.modes.claims.iter().any(|claim| claim.get("resourceID") == Some(&SCREEN.into())) {
             iphone.tell_modes();
         } else {
@@ -140,11 +153,34 @@ impl Iphone {
         ask(&mut self.line, self.asked - 1, what, said)
     }
 
+    // Whatever it has to do now with a borrowed screen
+    fn borrow(&mut self) {
+        let now = self.start.elapsed();
+        if self.is_borrowing && self.media.loan[1] <= now {
+            self.is_borrowing = false;
+            self.media.loan.clear();
+            if self.media.keeps_loan {
+                self.tell_modes();
+            } else {
+                self.give(SCREEN, CAR);
+                self.film = None;
+                self.end(PICTURES);
+            }
+        } else if !self.is_borrowing && self.media.loan.first().is_some_and(|begin| *begin <= now) {
+            self.is_borrowing = self.media.loan.len() > 1;
+            if !self.is_borrowing {
+                self.media.loan.clear();
+            }
+            self.take_screen();
+        }
+    }
+
     // What the car wants
     fn hear(&mut self, asked: &Request) {
         let command = plist::read(&asked.body).unwrap();
         let mut answer = Value::Nothing;
         match command.get("type").unwrap().text().unwrap() {
+            "changeModes" if self.media.is_stubborn && asked.body == modes::ask_for_screen(true) => {}
             "changeModes" => {
                 self.modes.change(command.get("params").unwrap());
                 self.tell_modes();
@@ -262,6 +298,9 @@ impl Iphone {
             && let Some(Value::List(talks)) = state.get_mut("appStates") && let Value::Map(talk) = &mut talks[talk] {
             talk.insert("entity".into(), 1.into());
         }
+        if self.is_borrowing && let Some(Value::List(resources)) = state.get_mut("resources") {
+            *resources[0].get_mut("permanentEntity").unwrap() = 2.into();
+        }
 
         state
     }
@@ -311,6 +350,10 @@ impl Iphone {
         if let Some(film) = &mut self.film {
             film.show(&self.media.film);
         }
+        if self.film.is_some() && self.media.taps.pop_front_if(|tap| *tap <= self.start.elapsed()).is_some() {
+            self.ask("POST /command", &map([("params", map([])), ("type", "requestUI".into())]));
+        }
+        self.borrow();
         self.play();
         self.speak();
 
@@ -402,7 +445,10 @@ fn times(all: &str) -> Vec<Duration> {
 // finds the cable there too, unless CABLE names a file for that, and what each visit's iPhone heard is kept there.
 // IPHONE says how many seconds after the car has told about itself the iPhone comes, leaves, comes back, and so on, and
 // SONG how many after that it plays, stops, plays on, and so on. SPEECH has what the speech is for, and how many
-// seconds after it came the iPhone speaks each time
+// seconds after it came the iPhone speaks each time. TAPS says how many after that our icon is pressed, and with
+// STUBBORN the iPhone keeps its screen then. LOAN says from when to when it borrows the screen, or from when on it
+// takes it, and with KEEPS_LOAN it keeps a borrowed one for good. With FULL_ACCESS that's switched on, and DONGLE_PAGE
+// is the folder with what page/ has drawn
 #[test]
 #[ignore = "tests/carplay/test_drive.py runs it"]
 fn a_drive() {
@@ -416,15 +462,25 @@ fn a_drive() {
         spoken.push(packet);
     }
     let media = Media {
+        is_stubborn: env::var("STUBBORN").is_ok(),
+        keeps_loan: env::var("KEEPS_LOAN").is_ok(),
+
         film: packets(&fs::read(folder.join("film.h264")).unwrap()),
         folder: folder.clone(),
+        loan: times(&env::var("LOAN").unwrap_or_default()),
         purpose: purpose.into(),
         song: song::packets(&fs::read(folder.join("song.aac")).unwrap_or_default()),
         speeches: times(speeches).into(),
         spoken,
+        taps: times(&env::var("TAPS").unwrap_or_default()).into(),
         times: times(&env::var("SONG").unwrap()).chunks(2).map(|part| [part[0], part[1]]).collect(),
     };
     let times = times(&env::var("IPHONE").unwrap());
+    let mut settings = Settings {
+        has_full_access: env::var("FULL_ACCESS").is_ok(),
+        stamps: PathBuf::from(env::var("DONGLE_PAGE").unwrap_or_default()).join("stamps"),
+        ..Settings::default()
+    };
 
     let mut session = session();
     let port = session.calls.local_addr().unwrap().port();
@@ -443,9 +499,10 @@ fn a_drive() {
     loop {
         session.work(|_| vec![8; 64], || {
             let (car, claims) = turn.car()?;
-            Some(plist::write(&description::tell(car, claims, DEVICE, DEVICE, ID)))
+            Some(plist::write(&description::tell(
+                car, claims, DEVICE, DEVICE, ID, &[(120, b"icon".into())], settings.has_full_access)))
         });
-        if let Err(error) = turn.work(&mut session) {
+        if let Err(error) = turn.work(&mut session, &mut settings) {
             println!("the car's turn ends: {error}");
             println!("the next one begins with the chip's proof: {}", turn.next_with_proof());
             break;

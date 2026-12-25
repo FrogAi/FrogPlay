@@ -23,5 +23,6 @@ if __name__ == "__main__":
     if sys.argv[1:] != ["forget"]:
         new["home"] = home(input("The Wi-Fi's name: "), getpass.getpass("Its password, which doesn't show: "))
 
-    settings.change({"home"}, new)
+    # Whoever tells it a Wi-Fi wants updates, also when they were switched off
+    settings.change({"home", "updates"}, new)
     print("Done. The dongle can be unplugged")

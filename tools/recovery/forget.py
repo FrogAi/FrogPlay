@@ -3,7 +3,7 @@
 #   python3 -B -m tools.recovery.forget
 from tools.recovery import settings
 
-# From carplay/src/main.rs: its keys for Bluetooth and for CarPlay
+# From carplay/src/settings.rs: its keys for Bluetooth and for CarPlay
 IPHONE = {"carplay", "iphone"}
 
 

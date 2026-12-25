@@ -45,5 +45,6 @@ fn main() {
 
     println!("carplay update ended with {}", Command::new("/files/carplay").arg("update").status().unwrap());
     println!("{}", fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
+    println!("it looked: {:?}", fs::read("/looked").unwrap_or_default());
     clock_chip::restart();
 }

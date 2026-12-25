@@ -90,7 +90,10 @@ fuzz_target!(|data: &[u8]| {
         addresses.answer(request);
     }
     addresses::given([first; 4], data);
-    let _ = fetch::moved(&mut &*data);
+    if let Ok(head) = fetch::head(&mut &*data) {
+        let _ = fetch::moved(&head);
+        fetch::time(&head);
+    }
     names::asked(data, &names::dongle());
     names::car_port(data);
 

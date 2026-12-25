@@ -37,8 +37,9 @@ def pack(files):
         return packed.read_bytes()
 
 
-def software(linux, radio, carplay):
-    # Of one copy. linux/build.sh and radio/build.sh put the drivers and the firmware beside what they build
+def software(linux, page, radio, carplay):
+    # Of one copy. linux/build.sh and radio/build.sh put the drivers and the firmware beside what they build, and
+    # page/build.sh its version beside its own
     firmware = radio / "firmware"
 
     return {
@@ -46,6 +47,7 @@ def software(linux, radio, carplay):
         **{f"firmware/{file.relative_to(firmware)}": file for file in firmware.rglob("*") if file.is_file()},
         "hostapd": radio / "hostapd",
         **{f"modules/{file.name}": file for file in (linux.parent / "modules").iterdir()},
+        **{f"page/{file.name}": file for file in page.iterdir() if file.name != "version"},
         "publisher": PUBLISHER,
         "wpa_supplicant": radio / "wpa_supplicant",
     }
@@ -56,7 +58,7 @@ if __name__ == "__main__":
     linux = built / "linux/linux.bin"
     carplay = built / "cargo" / build.DONGLE / "release/carplay"
     packed = {
-        "files.bin": pack(software(linux, built / "radio", carplay)),
+        "files.bin": pack(software(linux, built / "page", built / "radio", carplay)),
         "linux.bin": linux.read_bytes(),
         "loader.bin": loader.image(loader.build()),
     }

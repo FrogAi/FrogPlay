@@ -20,12 +20,13 @@ const SIGNATURE: u16 = 0xaa03;
 const SIGNATURE_REFUSED: u16 = 0xaa04;
 const START: u16 = 0x4301;
 const START_POSSIBLE: u16 = 0x4300;
+const TIME: u16 = 0x4e0b;
 
 // All that wireless CarPlay needs, as mhi2 has it: we send the hotspot's details, with CarPlay's start and alone
 const SENT: [u16; 2] = [START, HOTSPOT];
 // And the iPhone sends whether CarPlay can start, its name, language, time and ID, whether it does CarPlay without a
 // cable, its addresses, and its question for the hotspot's details
-const TAKEN: [u16; 8] = [START_POSSIBLE, 0x4e09, 0x4e0a, 0x4e0b, 0x4e0c, 0x4e0d, 0x4e0e, HOTSPOT_WANTED];
+const TAKEN: [u16; 8] = [START_POSSIBLE, 0x4e09, 0x4e0a, TIME, 0x4e0c, 0x4e0d, 0x4e0e, HOTSPOT_WANTED];
 
 // WPA2, as in radio/hostapd.conf
 const ENCRYPTION: [u8; 1] = [2];
@@ -91,6 +92,17 @@ pub fn start(password: &str, device: &str, id: &str) -> Vec<u8> {
         START, &[parameter(1, &hotspot.concat()), parameter(2, &port), text(3, device), text(4, id), text(5, VERSION)])
 }
 
+/// The iPhone's time, if that's what the `message` says: the seconds since 1970, and how many more it is there
+pub fn time(message: &Message) -> Option<[i64; 2]> {
+    if message.id != TIME {
+        return None;
+    }
+
+    let seconds = u64::from_be_bytes(message.parameter(0)?.try_into().ok()?);
+    let ahead = i16::from_be_bytes(message.parameter(1)?.try_into().ok()?);
+    Some([seconds as i64, i64::from(ahead) * 60])
+}
+
 fn identification(mut address: [u8; ADDRESS], offer: &Offer) -> Vec<Vec<u8>> {
     // Linux has it backwards
     address.reverse();
@@ -131,6 +143,8 @@ mod tests {
     use super::*;
 
     const BACKWARDS: [u8; ADDRESS] = [6, 5, 4, 3, 2, 1];
+    // On 2026-12-24, in Greenwich
+    const NOON: u64 = 1_798_113_600;
 
     fn asked(id: u16, parameters: Vec<u8>) -> Next {
         let offer = Offer { sent: vec![0x5000], taken: vec![0x5001], places: Some(vec![5]) };
@@ -166,6 +180,16 @@ mod tests {
         assert_eq!(said.parameter(6), Some([0x43, 1, 0x57, 3, 0x50, 0].as_slice()));
         assert!(said.parameter(7).unwrap().ends_with(&[0x57, 2, 0x50, 1]));
         assert_eq!(said.parameter(22), Some([5].as_slice()));
+    }
+
+    #[test]
+    fn knows_the_iphones_time() {
+        // Five hours behind Greenwich
+        let parameters =
+            [parameter(0, &NOON.to_be_bytes()), parameter(1, &(-300i16).to_be_bytes()), parameter(2, &[0])].concat();
+
+        assert_eq!(time(&Message { id: TIME, parameters }), Some([NOON as i64, -18000]));
+        assert_eq!(time(&Message { id: TIME, parameters: vec![] }), None);
     }
 
     #[test]

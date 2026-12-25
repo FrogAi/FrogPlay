@@ -48,6 +48,8 @@ pub struct Streams {
     most: i64,
 
     iphone: IpAddr,
+    /// The iPhone's own
+    pub name: String,
 
     accessory: Option<Accessory>,
     clock: Clock,
@@ -84,6 +86,7 @@ impl Streams {
             most: i64::MIN,
 
             iphone,
+            name: asked.get("name").and_then(Value::text).unwrap_or_default().into(),
 
             accessory: None,
             clock: Clock::new(iphone, asked.get("timingPort")?.number()?.try_into().ok()?),

@@ -7,6 +7,7 @@ import ssl
 import struct
 import tempfile
 import threading
+import time
 import unittest
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,8 +24,6 @@ from tools.launcher import build
 from tools.recovery import flash, records
 
 KEY = ed25519.Ed25519PrivateKey.from_private_bytes(bytes(32))
-# START's lower half after a restart that no failed start is counted for
-PLANNED = 4
 
 
 class Newest(BaseHTTPRequestHandler):
@@ -105,6 +104,7 @@ class UpdateTest(unittest.TestCase):
         log, word, asked = self.look(3, update.HEAD + 5 * records.BLOCK // 2)
         self.assertIn("version 3 comes", log)
         self.assertRegex(log, "no update: .*")
+        self.assertIn("carplay update ended with exit status: 1", log)
         self.assertIn("nameserver 10.0.2.3", log)
         self.assertEqual((word, asked), (test_init.A | test_init.GOOD, [0]), log)
         [first, other] = records.copies(self.in_part("records", 2 * records.BLOCK))
@@ -112,7 +112,11 @@ class UpdateTest(unittest.TestCase):
 
         log, word, asked = self.look(3)
         self.assertIn("version 3 is in", log)
-        self.assertEqual((word, asked), (test_init.A | PLANNED, [0, update.HEAD + 2 * records.BLOCK]), log)
+        # With that, carplay restarts the dongle. Before, it keeps which version there was and when, for our page
+        self.assertIn("carplay update ended with exit status: 0", log)
+        looked = re.search(r"it looked: \[3, 0, 0, 0, (\d+), (\d+), (\d+), (\d+)\]", log)
+        self.assertLess(abs(int.from_bytes(map(int, looked.groups()), "little") - time.time()), 60)
+        self.assertEqual((word, asked), (test_init.A | test_init.GOOD, [0, update.HEAD + 2 * records.BLOCK]), log)
         self.assertEqual(self.in_part("linux-b", len(self.linux)), self.linux)
         self.assertEqual(self.in_part("files-b", len(self.files)), self.files)
         [first, other] = records.copies(self.in_part("records", 2 * records.BLOCK))

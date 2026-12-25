@@ -28,9 +28,8 @@ pub struct Update {
 }
 
 impl Update {
-    /// By the file's head, if it's signed by whoever has the other half of `key`, for this model, and above the version
-    /// `highest`
-    pub fn new(head: &[u8; HEAD], key: &[u8], highest: u32) -> Result<Self, &'static str> {
+    /// By the file's head, if it's signed by whoever has the other half of `key`, and for this model
+    pub fn new(head: &[u8; HEAD], key: &[u8]) -> Result<Self, &'static str> {
         let (said, signature) = head.split_last_chunk::<SIGNATURE>().unwrap();
         if UnparsedPublicKey::new(&ED25519, key).verify(said, signature).is_err() {
             return Err("the update isn't signed with our key");
@@ -44,10 +43,6 @@ impl Update {
         let [version, size, checksum, files] = [0, 1, 2, 3].map(|place| {
             u32::from_le_bytes(*numbers[place * NUMBER..].first_chunk().unwrap())
         });
-        if version <= highest {
-            return Err("there's no newer version");
-        }
-
         let (linux, rest) = hashes.as_chunks().0.split_at((size as usize).div_ceil(BLOCK));
 
         Ok(Self { version, checksum, size, hashes: [linux.to_vec(), rest[..files as usize].to_vec()] })
@@ -194,15 +189,15 @@ mod tests {
         file
     }
 
-    fn update(file: &[u8], highest: u32) -> Result<Update, &'static str> {
-        Update::new(file.first_chunk().unwrap(), key(1).public_key().as_ref(), highest)
+    fn update(file: &[u8]) -> Result<Update, &'static str> {
+        Update::new(file.first_chunk().unwrap(), key(1).public_key().as_ref())
     }
 
     // Gives how many blocks it had to fetch too
     fn install(flash: &RefCell<Pretend>, file: &[u8]) -> (io::Result<()>, usize) {
         let mut fetched = 0;
         let open = |name: &str| Part { number: PARTS.iter().position(|part| *part == name).unwrap(), whole: flash };
-        let result = update(file, 1).unwrap().install(A | 3, open, |place| {
+        let result = update(file).unwrap().install(A | 3, open, |place| {
             fetched += 1;
             Ok(file[place..place + BLOCK].to_vec())
         });
@@ -272,19 +267,16 @@ mod tests {
     }
 
     #[test]
-    fn only_ours_and_only_newer_ones() {
+    fn only_ours() {
         let good = file(MODEL, 2, &key(1));
-        assert_eq!(update(&good, 1).unwrap().version, 2);
+        assert_eq!(update(&good).unwrap().version, 2);
 
-        for highest in [2, 3] {
-            assert_eq!(update(&good, highest), Err("there's no newer version"));
-        }
-        assert_eq!(update(&file(b"Ottocast U2-X\0\0\0", 2, &key(1)), 1), Err("the update is for another model"));
-        assert_eq!(update(&file(MODEL, 2, &key(2)), 1), Err("the update isn't signed with our key"));
+        assert_eq!(update(&file(b"Ottocast U2-X\0\0\0", 2, &key(1))), Err("the update is for another model"));
+        assert_eq!(update(&file(MODEL, 2, &key(2))), Err("the update isn't signed with our key"));
         for place in 0..HEAD {
             let mut changed = good.clone();
             changed[place] ^= 1;
-            assert_eq!(update(&changed, 1), Err("the update isn't signed with our key"), "{place}");
+            assert_eq!(update(&changed), Err("the update isn't signed with our key"), "{place}");
         }
     }
 }

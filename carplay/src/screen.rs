@@ -15,6 +15,8 @@ pub const HEADER: usize = 128;
 /// Where it says the kind, behind the length of the rest
 pub const KIND: usize = 4;
 const TIME: usize = 8;
+/// Where an iPhone's settings have how wide and how high the picture is
+pub const SIZES: [usize; 3] = [16, 40, 56];
 /// The kinds that count. The others only say that the iPhone is still there
 pub const PICTURE: u8 = 0;
 pub const SETTINGS: u8 = 1;

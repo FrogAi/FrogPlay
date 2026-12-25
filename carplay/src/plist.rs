@@ -82,6 +82,13 @@ impl Value {
         }
     }
 
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
+        match self {
+            Self::Map(map) => map.get_mut(name),
+            _ => None,
+        }
+    }
+
     pub fn list(&self) -> &[Value] {
         match self {
             Self::List(list) => list,

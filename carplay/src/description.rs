@@ -1,9 +1,10 @@
-//! What the iPhone is told about the car (`/info`): all that the car says about itself, with our own IDs, sound formats
-//! and none of its limits.
+//! What the iPhone is told about the car (`/info`): all that the car says about itself, with our own IDs, icon and
+//! sound formats.
 
 use crate::names::{FEATURES, VERSION};
 use crate::plist::{Value, map};
 use crate::streams::{MAIN, MUSIC, OVER};
+use crate::touchpad::Touchpad;
 
 // Formats, one bit for each: unpacked ones that every iPhone of long ago has too, Opus with 16, 24 and 48 kHz, and
 // AAC-LC with 48. The numbers are LIVI's, and CatPlay's and xcertplay's lists of the bits agree
@@ -18,8 +19,11 @@ const UNPACKED_MUSIC: i64 = 0x8000;
 const NEVER_AGREED: [&str; 3] = ["hevcInfo", "mainBufferedInfo", "vehicleStateProtocolInfo"];
 
 /// `car` is its own answer to the same question, and `claims` is what it has a hold on by now. `device` is our Wi-Fi's
-/// address and `bluetooth` our Bluetooth's, both in letters, and `id` is the one that we pair with
-pub fn tell(car: &Value, claims: &[Value], device: &str, bluetooth: &str, id: &str) -> Value {
+/// address and `bluetooth` our Bluetooth's, both in letters, and `id` is the one that we pair with. `icons` are the
+/// ones for our page, by how wide and high they are. With full access the iPhone hears of none of the car's limits
+pub fn tell(
+    car: &Value, claims: &[Value], device: &str, bluetooth: &str, id: &str, icons: &[(i64, Vec<u8>)],
+    has_full_access: bool) -> Value {
     let Value::Map(mut said) = car.clone() else {
         panic!("the car's description isn't one");
     };
@@ -30,9 +34,6 @@ pub fn tell(car: &Value, claims: &[Value], device: &str, bluetooth: &str, id: &s
         ("bluetoothIDs", vec![bluetooth.into()].into()),
         ("deviceID", device.into()),
         ("features", FEATURES.into()),
-        // Only the car could want them, so ours leaves them out
-        ("limitedUI", false.into()),
-        ("limitedUIElements", vec![].into()),
         ("macAddress", device.into()),
         ("modes", modes(claims)),
         ("pi", id.into()),
@@ -43,6 +44,19 @@ pub fn tell(car: &Value, claims: &[Value], device: &str, bluetooth: &str, id: &s
     ]);
     if let Value::Map(ours) = ours {
         said.extend(ours);
+    }
+
+    if has_full_access {
+        said.insert("limitedUI".into(), false.into());
+        said.insert("limitedUIElements".into(), vec![].into());
+    }
+
+    // It's in the place of the car's own, so a car where nobody could move the page keeps that
+    if Touchpad::of(car).is_some() {
+        said.retain(|name, _| !name.starts_with("oemIcon"));
+        if let Value::Map(icon) = icon(icons) {
+            said.extend(icon);
+        }
     }
 
     said.retain(|name, _| !NEVER_AGREED.contains(&name.as_str()));
@@ -81,6 +95,17 @@ fn formats() -> Value {
     }).into())
 }
 
+// As the Lexus says its own. The iPhone rounds the corners
+fn icon(icons: &[(i64, Vec<u8>)]) -> Value {
+    let icons: Vec<_> = icons.iter().map(|(size, picture)| {
+        map([
+            ("heightPixels", (*size).into()), ("imageData", Value::Data(picture.clone())), ("prerendered", true.into()),
+            ("widthPixels", (*size).into())])
+    }).collect();
+
+    map([("oemIconLabel", "Dongle".into()), ("oemIconVisible", 1.into()), ("oemIcons", icons.into())])
+}
+
 // None, until what the car adds is measured
 fn latencies() -> Value {
     Value::List([MAIN, OVER, MUSIC].map(|kind| {
@@ -112,7 +137,17 @@ mod tests {
     use super::*;
 
     fn told(car: &Value) -> Value {
-        tell(car, &["held".into()], "02:00:00:00:00:01", "02:00:00:00:00:02", "id")
+        tell(car, &["held".into()], "02:00:00:00:00:01", "02:00:00:00:00:02", "id", &[(120, vec![7])], true)
+    }
+
+    #[test]
+    fn a_car_whose_page_can_move_shows_our_icon() {
+        let control = |name: &str| map([("name", name.into()), ("uuid", name.into())]);
+        let controls = vec![control("SingleTouch Touchpad"), control("Touchpad Button")];
+        let said = told(&map([("hidDevices", controls.into()), ("oemIcon", 1.into()), ("oemIconLabel", "car".into())]));
+
+        assert_eq!((said.get("oemIcon"), said.get("oemIconLabel")), (None, Some(&"Dongle".into())));
+        assert_eq!(said.get("oemIcons").unwrap().list()[0].get("imageData"), Some(&Value::Data(vec![7])));
     }
 
     #[test]

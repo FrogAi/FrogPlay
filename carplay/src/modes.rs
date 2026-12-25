@@ -1,7 +1,7 @@
 //! Who has the screen and the sound. The iPhone decides that, and only while none is there it's decided here: the car
 //! gets all it wants. The numbers are from CatPlay, LIVI and docs/lexus.md.
 
-use crate::plist::{Value, map};
+use crate::plist::{self, Value, map};
 
 const NOBODY: i64 = 0;
 const PHONE: i64 = 1;
@@ -86,12 +86,56 @@ impl Modes {
     }
 }
 
-/// Whether an iPhone has the sound, if that's what its `command` says
-pub fn has_sound(command: &Value) -> Option<bool> {
-    let resources = command.get("params")?.get("resources")?.list();
-    let sound = resources.iter().find(|resource| resource.get("resourceID") == Some(&(SCREEN + 1).into()))?;
+/// Asks an iPhone for its screen, which our page needs, or gives it back. A call may come up all the same, and whatever
+/// else the iPhone's user wants of it
+pub fn ask_for_screen(is_wanted: bool) -> Vec<u8> {
+    let wish;
+    if is_wanted {
+        wish = map([
+            ("borrowConstraint", 100.into()), ("resourceID", SCREEN.into()), ("takeConstraint", 500.into()),
+            ("transferPriority", 500.into()), ("transferType", TAKE.into())]);
+    } else {
+        wish = map([("resourceID", SCREEN.into()), ("transferType", GIVE.into())]);
+    }
 
-    (command.get("type")?.text()? == "modesChanged").then(|| sound.get("entity") == Some(&PHONE.into()))
+    plist::write(&map([("params", map([("resources", vec![wish].into())])), ("type", "changeModes".into())]))
+}
+
+/// Whether an iPhone has the screen for good and whether it has the sound now, if that's what its `command` says
+pub fn has(command: &Value) -> Option<[bool; 2]> {
+    if command.get("type")?.text()? != "modesChanged" {
+        return None;
+    }
+
+    let resources = command.get("params")?.get("resources")?.list();
+    let has = |number: i64, how| {
+        let resource = resources.iter().find(|resource| resource.get("resourceID") == Some(&number.into()))?;
+        Some(resource.get(how) == Some(&PHONE.into()))
+    };
+
+    Some([has(SCREEN, "permanentEntity")?, has(SCREEN + 1, "entity")?])
+}
+
+/// The iPhone's `message`, with the word that it still has the screen: for the car our page is the iPhone's too
+pub fn hide_page(message: &[u8]) -> Option<Vec<u8>> {
+    let mut message = plist::read(message)?;
+    if let Value::List(resources) = message.get_mut("params")?.get_mut("resources")? {
+        for resource in resources.iter_mut().filter(|resource| resource.get("resourceID") == Some(&SCREEN.into())) {
+            for name in ["entity", "permanentEntity"] {
+                *resource.get_mut(name)? = PHONE.into();
+            }
+        }
+    }
+
+    Some(plist::write(&message))
+}
+
+/// Whether the car wants the screen, by what it says in a `changeModes`
+pub fn wants_screen(wanted: &Value) -> bool {
+    wanted.get("resources").map(Value::list).unwrap_or_default().iter().any(|wish| {
+        wish.get("resourceID") == Some(&SCREEN.into())
+            && [BORROW, TAKE].iter().any(|what| wish.get("transferType") == Some(&(*what).into()))
+    })
 }
 
 #[cfg(test)]
@@ -109,14 +153,23 @@ mod tests {
     }
 
     #[test]
-    fn an_iphone_says_whether_it_has_the_sound() {
+    fn an_iphone_says_what_it_has() {
         let said = |modes: &Modes| map([("params", modes.state()), ("type", "modesChanged".into())]);
         let mut modes = Modes::new(&Value::Nothing);
-        assert_eq!(has_sound(&said(&modes)), Some(false));
+        assert_eq!(has(&said(&modes)), Some([false, false]));
 
         modes.change(&map([("resources", vec![wish(2, GIVE)].into())]));
-        assert_eq!(has_sound(&said(&modes)), Some(true));
-        assert_eq!(has_sound(&map([("type", "disableBluetooth".into())])), None);
+        assert_eq!(has(&said(&modes)), Some([false, true]));
+        modes.change(&map([("resources", vec![wish(1, GIVE)].into())]));
+        assert_eq!(has(&said(&modes)), Some([true, true]));
+        assert_eq!(has(&map([("type", "disableBluetooth".into())])), None);
+
+        // For Siri it only borrows both
+        let borrowed = [1, 2].map(|number: i64| {
+            map([("entity", PHONE.into()), ("permanentEntity", CAR.into()), ("resourceID", number.into())])
+        });
+        let params = map([("resources", borrowed.to_vec().into())]);
+        assert_eq!(has(&map([("params", params), ("type", "modesChanged".into())])), Some([false, true]));
     }
 
     #[test]

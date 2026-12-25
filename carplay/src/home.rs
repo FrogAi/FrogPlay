@@ -63,6 +63,11 @@ fn live(given: &Given) -> io::Result<()> {
     fs::write("/etc/resolv.conf", given.names.iter().map(|name| format!("nameserver {name}\n")).collect::<String>())
 }
 
+/// The Wi-Fi's, out of what the storage has
+pub fn name(home: &[u8]) -> String {
+    String::from_utf8_lossy(&home[KEY..]).into()
+}
+
 /// For `wpa_supplicant`, out of what the storage has: the Wi-Fi's key, and its name behind it
 pub fn settings(country: &str, home: &[u8]) -> String {
     let [key, name] = <[&[u8]; 2]>::from(home.split_at(KEY)).map(|part| {

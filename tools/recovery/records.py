@@ -49,7 +49,8 @@ def settings(part):
                 newest[name] = number, block[place + HEAD.size:end]
             place = end + CHECKSUM.size
 
-    return {name.rstrip(b"\0").decode(): value for name, (_, value) in newest.items()}
+    # One without a value was forgotten
+    return {name.rstrip(b"\0").decode(): value for name, (_, value) in newest.items() if value}
 
 
 def signed(record):
