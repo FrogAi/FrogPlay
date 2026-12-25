@@ -234,6 +234,8 @@ impl Pairing {
         match answer {
             0 if command == READ_INFORMATION => {
                 self.address = *data.first_chunk().unwrap();
+                // Linux has it backwards
+                self.address.reverse();
                 self.start();
             }
             // A start begins with it, where it goes off, and ends with it

@@ -14,7 +14,3 @@ class HomeTest(unittest.TestCase):
         for name, password in [("IEEE", "seven c"), ("IEEE", "p" * 64), ("", "password"), ("é" * 17, "password")]:
             with self.subTest(name=name, password=password), self.assertRaisesRegex(ValueError, "A Wi-Fi's name has"):
                 home.home(name, password)
-
-
-if __name__ == "__main__":
-    unittest.main()

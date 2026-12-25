@@ -3,8 +3,6 @@
 import os
 import unittest
 
-from pathlib import Path
-
 from tests.carplay import carplay
 from tests.linux import emulator
 from tools.recovery import records
@@ -29,7 +27,3 @@ class StorageTest(unittest.TestCase):
         made = {name: len(value) for name, value in kept.items() - THERE.items()}
         self.assertEqual(made, MADE, emulator.log(start))
         self.assertLessEqual(THERE.items(), kept.items())
-
-
-if __name__ == "__main__":
-    unittest.main()

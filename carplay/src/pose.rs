@@ -8,7 +8,8 @@ use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::{io, iter};
 
-use crate::linux::ioctl;
+use crate::linux;
+use crate::usb::{ENDPOINT, INTERFACE};
 
 // The raw gadget's calls and news, by Linux's include/uapi/linux/usb/raw_gadget.h
 const CLOSE: c_int = 0x4004_5506;
@@ -43,10 +44,6 @@ pub const RECOVER: [u8; 2] = [0x40, 0xee];
 
 // CarPlay with a swap of roles
 const CAN: [u8; 4] = [1, 0, 0, 0];
-
-// The kinds of descriptions, by USB 2.0, table 9-5
-const ENDPOINT: u8 = 5;
-const INTERFACE: u8 = 4;
 
 const DEVICE: [u8; 18] = [18, 1, 0, 2, 0, 0, 0, 64, 0xac, 0x05, 0xa8, 0x12, 0x01, 0x09, 1, 2, 3, 4];
 const CONFIGURATIONS: [&[&[u8]]; 4] = [&[PHOTOS], &[SOUND, REPORTS], &[PHOTOS, SYNC], &[PHOTOS, SYNC, NETWORK]];
@@ -134,8 +131,8 @@ impl Iphone {
         place[NAME..NAME + port.len()].copy_from_slice(port.as_bytes());
         place[2 * NAME] = HIGH_SPEED;
         // Linux only reads it
-        linux(unsafe { ioctl(file.as_raw_fd(), TAKE, &place) });
-        linux(unsafe { ioctl(file.as_raw_fd(), RUN, 0) });
+        linux::check(unsafe { linux::ioctl(file.as_raw_fd(), TAKE, &place) });
+        linux::check(unsafe { linux::ioctl(file.as_raw_fd(), RUN, 0) });
 
         Self { configuration: 0, unknown: [0; 4], open: Vec::new(), serial: serial.into(), port: file }
     }
@@ -145,7 +142,7 @@ impl Iphone {
         loop {
             let mut news = News { kind: 0, size: 8, request: [0; 8] };
             // Linux writes no more of the request than `size` says
-            linux(unsafe { ioctl(self.port.as_raw_fd(), NEXT, &mut news) });
+            linux::check(unsafe { linux::ioctl(self.port.as_raw_fd(), NEXT, &mut news) });
             match news.kind {
                 DISCONNECTED | RESET => self.start_over(),
                 REQUEST => {
@@ -166,7 +163,7 @@ impl Iphone {
         self.configuration = number;
 
         for endpoint in endpoints(&description(number)) {
-            let opened = unsafe { ioctl(self.port.as_raw_fd(), OPEN, &endpoint) };
+            let opened = unsafe { linux::ioctl(self.port.as_raw_fd(), OPEN, &endpoint) };
             if opened < 0 {
                 println!("the cable has no endpoint {:#04x}: {}", endpoint[2], io::Error::last_os_error());
             } else {
@@ -196,13 +193,13 @@ impl Iphone {
         packet.extend((answer.len() as u32).to_ne_bytes());
         packet.extend(answer);
         // Linux knows the packet's size from the packet
-        unsafe { ioctl(self.port.as_raw_fd(), call, packet.as_mut_ptr()) >= 0 }
+        unsafe { linux::ioctl(self.port.as_raw_fd(), call, packet.as_mut_ptr()) >= 0 }
     }
 
     fn start_over(&mut self) {
         self.configuration = 0;
         for endpoint in self.open.drain(..) {
-            linux(unsafe { ioctl(self.port.as_raw_fd(), CLOSE, endpoint) });
+            linux::check(unsafe { linux::ioctl(self.port.as_raw_fd(), CLOSE, endpoint) });
         }
     }
 
@@ -238,7 +235,7 @@ impl Iphone {
         // this one is refused
         let sent = answer.is_some_and(|answer| self.send(answer, size.into()));
         if !sent {
-            unsafe { ioctl(self.port.as_raw_fd(), REFUSE, 0) };
+            unsafe { linux::ioctl(self.port.as_raw_fd(), REFUSE, 0) };
         }
 
         sent
@@ -291,10 +288,6 @@ fn endpoints(configuration: &[u8]) -> Vec<[u8; 9]> {
             endpoint
         })
     }).collect()
-}
-
-fn linux(result: c_int) {
-    assert!(result >= 0, "{}", io::Error::last_os_error());
 }
 
 // Each begins with its size and its kind

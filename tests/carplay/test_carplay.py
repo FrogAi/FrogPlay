@@ -17,7 +17,3 @@ class CarplayTest(unittest.TestCase):
 
         for folder in [carplay.CRATE, Path.home()]:
             self.assertNotIn(str(folder).encode(), program)
-
-
-if __name__ == "__main__":
-    unittest.main()

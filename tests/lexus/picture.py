@@ -1,10 +1,7 @@
-# The picture: from its packets to a film, and to a window when that's asked for
+# The picture: from its packets to a film
 
-import asyncio
-import contextlib
 import hashlib
 import struct
-import subprocess
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -26,7 +23,7 @@ WHOLE = 5  # The kind of H.264 unit that a picture without older ones is made of
 
 
 class Film:
-    def __init__(self, decryptor, clock, outputs, info, report):
+    def __init__(self, decryptor, clock, info, report):
         self.alive = 0
         self.frames = 0
         self.has_settings = False
@@ -35,7 +32,6 @@ class Film:
 
         self.clock = clock
         self.decryptor = decryptor
-        self.outputs = outputs
         self.report = report
 
         self.late = None  # The most that a picture came behind its time, in seconds
@@ -51,7 +47,7 @@ class Film:
         elif not self.frames:
             self.report("The phone opened the picture and showed nothing")
 
-    async def keep(self, reader):
+    async def keep(self, reader, output):
         while piece := await reader.read(2**16):
             self.buffer += piece
 
@@ -60,7 +56,8 @@ class Film:
                 if len(self.buffer) < HEADER.size + length:
                     break
 
-                self.show(*header, bytes(self.buffer[HEADER.size:HEADER.size + length]))
+                units = self.show(*header, bytes(self.buffer[HEADER.size:HEADER.size + length]))
+                output.write(b"".join(START + unit for unit in units))
                 del self.buffer[:HEADER.size + length]
 
     def show(self, kind, flags, shown_at, width, height, body):
@@ -68,7 +65,7 @@ class Film:
             self.alive += 1
             if kind != self.signs:
                 self.report(f"The picture's sign of life is of kind {kind}, and /info asks for {self.signs}")
-            return
+            return []
 
         if kind == SETTINGS:
             if self.has_settings:
@@ -92,8 +89,7 @@ class Film:
         else:
             raise ValueError(f"No packet of the picture is of kind {kind}")
 
-        for output in self.outputs:
-            output.write(b"".join(START + unit for unit in units))
+        return units
 
 
 def cipher(key, connection):
@@ -107,18 +103,6 @@ def cipher(key, connection):
 
 # The first one loads OpenSSL, which takes up to 0.6 s on a busy PC. A car has that ready
 cipher(b"", 0)
-
-
-@contextlib.asynccontextmanager
-async def open_window():
-    # Without the shortest look ahead it starts 3 s late. At 60 pictures a second, the car's most, it never falls behind
-    window = await asyncio.create_subprocess_exec(
-        "ffplay", "-analyzeduration", "1", "-autoexit", "-f", "h264", "-flags", "low_delay", "-framerate", "60",
-        "-loglevel", "error", "-", stdin=subprocess.PIPE)
-    try:
-        yield window.stdin
-    finally:
-        await window.communicate()
 
 
 def split_settings(body):

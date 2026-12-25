@@ -47,7 +47,3 @@ class DriversTest(unittest.TestCase):
         self.assertEqual(
             Counter(re.findall(r"^pin \d+ \(P([A-Z])", self.log, re.MULTILINE)),
             {"C": 5, "D": 22, "E": 18, "F": 7, "G": 8, "H": 15, "I": 5})
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -2,7 +2,6 @@ import os
 import random
 import struct
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -54,13 +53,7 @@ class MemoryTest(unittest.TestCase):
         self.assertIn(b"quiet hang", memory.read(memory.LINUX, 0x1000))
 
     def test_first_programs_are_found_by_linux(self):
-        memory.write(*memory.SETUP_WORKED)
-        (self.source.parent / "linux.bin").write_bytes(
-            linux_with('chosen { bootargs = "watchdog.stop_on_reboot=0"; };'))
-        (self.source.parent / "programs.cpio").write_bytes(b"programs")
-
-        subprocess.run([sys.executable, "-m", "tools.recovery.memory", self.source, self.source.parent / "linux.bin",
-                        self.source.parent / "programs.cpio", "hang"], check=True)
+        memory.start(linux_with('chosen { bootargs = "watchdog.stop_on_reboot=0"; };'), b"programs", "hang")
 
         description = subprocess.run(
             ["dtc", "-I", "dtb", "-O", "dts", "-q"], capture_output=True, check=True,
@@ -93,15 +86,6 @@ class MemoryTest(unittest.TestCase):
 
         self.assertEqual(memory.in_order(memory.read(memory.LOG, 16)), b"old\n")
 
-    def test_log_is_all_that_is_printed(self):
-        memory.write(*memory.SETUP_WORKED)
-        memory.write(memory.LOG, kept(0, b"log\n"))
-
-        printed = subprocess.run(
-            [sys.executable, "-m", "tools.recovery.memory", self.source], capture_output=True, check=True).stdout
-
-        self.assertEqual(printed, b"log\n")
-
     def test_log_that_isnt_full_leaves_out_the_rest_of_the_memory(self):
         self.assertEqual(memory.in_order(kept(6, b"first\n") + b"leftover"), b"first\n")
 
@@ -118,7 +102,3 @@ class MemoryTest(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "didn't start up"):
             memory.set_up(self.source)
-
-
-if __name__ == "__main__":
-    unittest.main()

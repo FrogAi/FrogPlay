@@ -17,6 +17,8 @@ const PRODUCT: &str = "0xefe8";
 /// Our end of the serial port
 pub const PORT: &str = "/dev/ttyGS0";
 
+// It took about ten seconds until now, so with room (chosen)
+const LIMIT: Duration = Duration::from_secs(60);
 // Linux's O_NONBLOCK
 const NONBLOCK: c_int = 0x800;
 
@@ -26,9 +28,9 @@ unsafe extern "C" {
     fn tcsetattr(file: c_int, when: c_int, settings: *const c_void) -> c_int;
 }
 
-/// Opens the port, and gives it back once the PC is there, within the `limit`. It does `meanwhile` all the time. The
-/// port has to stay open, since its settings go with it
-pub fn wait_for_pc(limit: Duration, mut meanwhile: impl FnMut()) -> File {
+/// Opens the port, and gives it back once the PC is there. It does `meanwhile` all the time. The port has to stay open,
+/// since its settings go with it
+pub fn wait_for_pc(mut meanwhile: impl FnMut()) -> File {
     set_up::mount_at(c"/sys/kernel/config", c"configfs");
     let place = gadget::make_gadget(MAKER, &[("acm.0", None), ("ncm.0", None)]);
     fs::write(place.with_file_name("idProduct"), PRODUCT).unwrap();
@@ -38,7 +40,7 @@ pub fn wait_for_pc(limit: Duration, mut meanwhile: impl FnMut()) -> File {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap());
     fs::write(place, usb.find(|name| name.starts_with("musb")).unwrap()).unwrap();
 
-    let is_there = gadget::wait_until(limit, || {
+    let is_there = gadget::wait_until(LIMIT, || {
         meanwhile();
         match port.read(&mut [0; 64]) {
             Ok(1..) => return true,

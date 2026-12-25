@@ -1,3 +1,5 @@
+# Takes Ottocast's update and its factory image apart. From the project's folder:
+#   python3 -B -m tools.firmware.unpack <update> <factory image> <new folder>
 import struct
 import sys
 

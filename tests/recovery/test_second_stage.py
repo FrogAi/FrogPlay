@@ -111,7 +111,3 @@ def settings(text):
     text = text.ljust(0x20000 - 4, b"\0")
 
     return struct.pack("<I", zlib.crc32(text)) + text
-
-
-if __name__ == "__main__":
-    unittest.main()

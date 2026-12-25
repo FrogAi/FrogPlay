@@ -1,3 +1,8 @@
+# Copies the whole memory of a dongle with Ottocast's software twice, compares the two, and has it start into USB
+# recovery. The PC has to be on the dongle's own Wi-Fi, where its address is 192.168.1.101. From the project's folder:
+#   python3 -B -m tools.first_access.copy_memory <address> <file of tools.first_access.build> <folder>
+# Behind that, hand the dongle on to WSL only once the PC has been back on its usual Wi-Fi for ten seconds. WSL's
+# network starts anew when that changes, up to 8.1 s later (measured), and that cuts what comes to it over USB
 import hashlib
 import sys
 import time

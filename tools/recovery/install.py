@@ -24,8 +24,6 @@ START = 0x07000100
 WATCHDOG = 0x030090A0
 FINE = 3
 
-BLOCK = 0x10000
-SIZE = 0x1000000
 # Ottocast's settings page changes what comes before this in `private`, and the rest is the dongle's own for good
 IDENTITY = 240
 # What all this was tried with: the flash chip, by the name that xfel gives it, and the slot with both startup stages.
@@ -39,11 +37,11 @@ TIMES = 20
 def change(now, wanted, parts):
     # In their order, block by block, so that a run that was cut short goes on where it was
     for start, end in parts:
-        for place in range(start, end, BLOCK):
-            block = wanted[place:place + BLOCK]
-            if now[place:place + BLOCK] != block:
+        for place in range(start, end, records.BLOCK):
+            block = wanted[place:place + records.BLOCK]
+            if now[place:place + records.BLOCK] != block:
                 flash.write(place, bytes(block))
-                now[place:place + BLOCK] = block
+                now[place:place + records.BLOCK] = block
 
 
 def check(backup):
@@ -51,7 +49,7 @@ def check(backup):
     if flash.chip() != FLASH:
         raise ValueError("This dongle's flash chip isn't the one that our software was tried with")
 
-    now = bytearray(flash.read(0, SIZE))
+    now = bytearray(flash.read(0, flash.SIZE))
 
     start, end = place("uboot")
     if hashlib.sha256(now[start:end]).hexdigest() != STARTUP_STAGES:
@@ -79,7 +77,7 @@ def check(backup):
 
 
 def compare(wanted):
-    if flash.read(0, SIZE) != wanted:
+    if flash.read(0, flash.SIZE) != wanted:
         raise ValueError("The flash doesn't hold what was written. Leave the dongle plugged in, and run this again")
 
 
@@ -114,7 +112,7 @@ def install(backup, software, country):
     # From the moment that the loader is in, a cut ends in USB recovery, since the record of the copies comes last. The
     # one that can't be saved is a cut in the half second before that, or after an error in there and before this has
     # been run again
-    change(now, replaced(wanted, {"records": b""}), [(start, end), place("records"), (end, SIZE)])
+    change(now, replaced(wanted, {"records": b""}), [(start, end), place("records"), (end, flash.SIZE)])
     change(now, wanted, [place("records")])
     compare(wanted)
 
@@ -196,7 +194,7 @@ def undo(backup):
     else:
         # Without a record our loader goes to USB recovery, so Ottocast's own start comes last
         private, behind = place("private")
-        parts = [place("records"), (end, private), (behind, SIZE), (start, end)]
+        parts = [place("records"), (end, private), (behind, flash.SIZE), (start, end)]
 
     for first, last in parts:
         wanted[first:last] = backup[first:last]

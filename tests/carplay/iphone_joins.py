@@ -68,7 +68,3 @@ class IphoneJoinsTest(unittest.TestCase):
                 break
 
         self.assertEqual(misses, [])
-
-
-if __name__ == "__main__":
-    unittest.main()

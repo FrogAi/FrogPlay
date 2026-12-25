@@ -10,8 +10,7 @@ import subprocess
 from pathlib import Path
 
 from tests.linux import dongle, emulator
-from tools import pack
-from tools import build
+from tools import build, pack
 from tools.recovery import flash, records
 
 CRATE = Path(__file__).parents[2] / "carplay"

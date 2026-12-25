@@ -9,10 +9,9 @@ from tools.recovery import flash
 
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
-    start, size = flash.SLOTS["UDISK"]
 
     folder.mkdir()
     for copy in ["first", "second"]:
-        (folder / f"{copy}.bin").write_bytes(flash.read(0, start + size))
+        (folder / f"{copy}.bin").write_bytes(flash.read(0, flash.SIZE))
     flash.load_backup(folder)
     print("Both copies are whole and the same")

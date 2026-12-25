@@ -138,7 +138,3 @@ class RecoveryMarkTest(unittest.TestCase):
         driver = build.driver(f"-DRECOVERY_REGISTER={EMULATED_REGISTER:#x}").replace(b"4.9.118", b"4.9.119")
 
         self.assertEqual(self.load(driver), (-8, 0))
-
-
-if __name__ == "__main__":
-    unittest.main()

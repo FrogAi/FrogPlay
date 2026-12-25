@@ -28,8 +28,6 @@ use watchdog::{feed, hang, open_watchdog};
 
 // Linux's number for it
 const KILL: c_int = 9;
-// The PC gets this long until it has the port. It took about ten seconds until now, so with room (chosen)
-const PC: Duration = Duration::from_secs(60);
 
 // Rust's library can't reach a whole group, so this is from the C library that it builds in
 unsafe extern "C" {
@@ -51,7 +49,7 @@ fn main() {
         ClockChip::open().set(clock_chip::RECOVERY, 0);
     }
     let _port = role.as_deref().filter(|role| *role == "car").map(|_| {
-        let port = usb_line::wait_for_pc(PC, || feed(&mut watchdog));
+        let port = usb_line::wait_for_pc(|| feed(&mut watchdog));
         println!("the PC plays the car");
         carplay.arg(usb_line::PORT);
         port

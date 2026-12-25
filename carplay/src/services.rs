@@ -247,6 +247,7 @@ fn uuids(value: &[u8]) -> Vec<u128> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::secrecy::tests::hex;
 
     const EVERYTHING: &str = "35050a0000ffff";
     // What an iPhone looks for, as a pattern of one service
@@ -257,13 +258,9 @@ mod tests {
         "35570900000a000100000900013511", "1c00000000decafadedecadeafdecacaff", "090004350c3503190100", "350519000308",
         "03", "0900053503191002", "09000935083506191101090100", "090100250e576972656c657373206941507632");
 
-    fn bytes(hex: &str) -> Vec<u8> {
-        (0..hex.len()).step_by(2).map(|place| u8::from_str_radix(&hex[place..][..2], 16).unwrap()).collect()
-    }
-
     // A question or an answer, with its header in front of what's in it
     fn full(kind: u8, body: &str) -> Vec<u8> {
-        message(kind, [0, 9], &bytes(body))
+        message(kind, [0, 9], &hex(body))
     }
 
     #[test]
@@ -279,7 +276,7 @@ mod tests {
             going_on = answer[7 + size..].iter().map(|byte| format!("{byte:02x}")).collect();
         }
 
-        assert_eq!(joined, bytes(RECORD));
+        assert_eq!(joined, hex(RECORD));
     }
 
     #[test]

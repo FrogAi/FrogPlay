@@ -74,7 +74,3 @@ def public_key(certificate):
 
     return subprocess.run(["openssl", "x509", "-noout", "-pubkey"], check=True, input=text,
                           stdout=subprocess.PIPE).stdout
-
-
-if __name__ == "__main__":
-    unittest.main()

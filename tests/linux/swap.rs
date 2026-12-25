@@ -256,7 +256,7 @@ fn main() {
 
         // Its own end has to be there too
         let own = says(&Path::new("/sys/class/net").join(HOTSPOT), "ifindex").parse().unwrap();
-        linux::open_at(Kind::Networks, &networks::NEWS).write_all(&networks::switch_on(own)).unwrap();
+        linux::open_at(Kind::Networks, &networks::ADDRESS_NEWS).write_all(&networks::switch_on(own)).unwrap();
         let start = Instant::now();
         // One that's there already counts too. In the drives of tests/carplay/test_drive.py it comes later
         assert!(wait_until(LIMIT, || Path::new("/sys/class/net/usb0").exists()), "Linux never saw the network");

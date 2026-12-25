@@ -10,6 +10,8 @@ import tty
 
 from pathlib import Path
 
+from tests.linux import dongle
+
 NETWORKS = Path("/sys/class/net")
 PORT = Path("/dev/ttyACM0")
 # Seconds until both are there, which took about ten until now, and then until the dongle answers (chosen)
@@ -22,10 +24,10 @@ def drive(info, folder, script):
     # which it makes, and `script` is what tests/lexus/hands.py describes
     for driver in ["cdc_acm", "cdc_ncm"]:
         subprocess.run(["modprobe", driver], check=True)
-    wait_for(PORT.exists)
+    dongle.wait_for(PORT.exists, LIMIT)
     # Handing the dongle on to WSL hangs its port up once
     time.sleep(1)
-    network = wait_for(lambda: next(NETWORKS.glob("*/cdc_ncm"), None)).parent.name
+    network = dongle.wait_for(lambda: next(NETWORKS.glob("*/cdc_ncm"), None), LIMIT).parent.name
 
     # Otherwise the address can't be used at first
     Path(f"/proc/sys/net/ipv6/conf/{network}/accept_dad").write_text("0")
@@ -47,13 +49,3 @@ def drive(info, folder, script):
                 stderr=subprocess.PIPE, text=True)
     finally:
         os.close(port)
-
-
-def wait_for(find):
-    end = time.monotonic() + LIMIT
-    while not (found := find()):
-        if time.monotonic() > end:
-            raise TimeoutError(f"The dongle wasn't there after {LIMIT} s")
-        time.sleep(0.2)
-
-    return found

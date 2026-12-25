@@ -78,7 +78,3 @@ class SwapTest(unittest.TestCase):
             ("c0.53", "[01,"), ("40.40", "[]"), *[("c0.45", "Broken")] * 2,
             *[("c0.53", "[01,"), ("40.51", "[]")] * 2])
         self.assertEqual(self.car_comes.count("the car asks for c0.45 0000, which isn't there"), 1)
-
-
-if __name__ == "__main__":
-    unittest.main()

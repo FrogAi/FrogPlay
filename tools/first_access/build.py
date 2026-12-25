@@ -1,3 +1,5 @@
+# Makes the file that gets us into a dongle with Ottocast's software. From the project's folder:
+#   python3 -B -m tools.first_access.build <new file>
 import subprocess
 import sys
 import tempfile

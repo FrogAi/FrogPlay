@@ -91,7 +91,7 @@ use turn::Turn;
 use updater::Updater;
 use wireless::Session;
 
-// How long no car has to be there before it looks for an update (chosen)
+// How long no car has asked for CarPlay before it looks for an update (chosen)
 const ALONE: Duration = Duration::from_secs(60);
 // The icon's sizes, which are the Lexus's own
 const ICONS: [i64; 3] = [120, 180, 256];
@@ -158,9 +158,7 @@ fn main() {
         let device = hotspot.as_ref().and_then(Hotspot::device);
         let describe = || {
             let (car, claims) = turn.as_ref()?.car()?;
-            // Linux has it backwards
-            let [a, b, c, d, e, f] = bluetooth.address();
-            let address = [f, e, d, c, b, a].map(|byte| format!("{byte:02X}")).join(":");
+            let address = bluetooth.address().map(|byte| format!("{byte:02X}")).join(":");
 
             Some(plist::write(&description::tell(
                 car, claims, device?, &address, &id, &icons, settings.has_full_access)))
@@ -230,7 +228,8 @@ fn main() {
         if !bluetooth.is_connected() {
             wanted.clear();
         } else if let Some(device) = device {
-            // The iPhone hears about this car first of all, so it only comes once the car has said it
+            // The iPhone hears about this car first of all, so it only comes once the car has said it. Without a car it
+            // stays on the Wi-Fi that it has
             let is_known = turn.as_ref().is_some_and(|turn| turn.car().is_some());
             for next in wanted.extract_if(.., |next| is_known || turn.is_some() && *next == Next::Hotspot) {
                 if next == Next::Hotspot {

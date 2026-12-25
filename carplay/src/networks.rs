@@ -25,7 +25,7 @@ pub const NEW_OR_CHANGED: u16 = 0x501;
 /// The kind of address there is on the hotspot
 pub const IPV4: u8 = 2;
 /// Where networks and IPv6 addresses that come and go are told
-pub const NEWS: [u8; 12] = [16, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0];
+pub const ADDRESS_NEWS: [u8; 12] = [16, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0];
 
 // The bytes before what a message says
 const HEAD: usize = 16;
@@ -41,7 +41,7 @@ pub struct CarNetwork {
 
 impl CarNetwork {
     pub fn new() -> Self {
-        let mut news = linux::open_at(Kind::Networks, &NEWS);
+        let mut news = linux::open_at(Kind::Networks, &ADDRESS_NEWS);
         // It may be there by now
         news.write_all(&all()).unwrap();
 

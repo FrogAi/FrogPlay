@@ -8,9 +8,7 @@ import plistlib
 import tempfile
 import unittest
 
-from unittest import mock
-
-from tests.lexus import accessory, airplay, car, phone, recording
+from tests.lexus import airplay, car, phone, recording
 
 FOLDER = os.environ.get("LEXUS_RECORDING")
 
@@ -32,7 +30,7 @@ class Recording(unittest.TestCase):
     def setUpClass(cls):
         cls.addClassCleanup(phone.own_network())
 
-    def follow(self, start, at_once, script, left_out=None):
+    def follow(self, start, at_once, script):
         async def visit(guest):
             await guest.listen_for_connect()
             await guest.plugged_in.wait()
@@ -41,7 +39,6 @@ class Recording(unittest.TestCase):
         info = plistlib.loads(pathlib.Path(FOLDER, "info.plist").read_bytes())
         packets, steps = recording.read(pathlib.Path(FOLDER, f"start-{start}.txt"))
         info["displays"][0]["uuid"] = "11"  # As it reads in the log, where it's hidden
-        steps = [step for step in steps if step != left_out]
 
         with tempfile.TemporaryDirectory() as folder:
             asyncio.run(phone.meet(folder, lambda end, kept: car.Car(
@@ -51,13 +48,6 @@ class Recording(unittest.TestCase):
         asked = [f"{step[1]} {step[2]}" for step in steps if step[0] == "ask"] + ["TEARDOWN /1"]
         lines = [json.loads(line) for line in kept.splitlines()]
         self.assertEqual([line["what"] for line in lines if line["what"] in asked and line["from"] == "phone"], asked)
-
-    # The made-up iPhone stops where the car departs from the log, so the car's own error is that it was left too soon
-    def follow_astray(self, departure):
-        with self.assertRaisesRegex(ValueError, "ended before") as raised:
-            self.follow(1, False, [("1.3", "picture")])
-
-        self.assertRegex(str(raised.exception.__context__), departure)
 
     async def follow_packets(self, guest, packets):
         for side, what, length in packets:
@@ -115,28 +105,6 @@ class Recording(unittest.TestCase):
 
         self.assertTrue(guest.commands.empty())
         await guest.ask("TEARDOWN", "/1")
-
-    def test_field_left_out(self):
-        async def forget(session, stream):
-            answer = await whole(session, stream)
-            del answer["type"]
-            return answer
-
-        whole = airplay.Session.open
-
-        with mock.patch.object(airplay.Session, "open", forget):
-            self.follow_astray("'type'")
-
-    def test_message_left_out(self):
-        with mock.patch.object(accessory.Accessory, "ask_for_power"):
-            self.follow_astray("AE00")
-
-    def test_modes_changed_left_out(self):
-        # The one that gives the phone the screen, which start 1 has twice in front of its picture
-        left_out = "ask", "POST", "/command", phone.modes_changed(1, 1, 2, 2, 0, 0, 0)
-
-        with self.assertRaisesRegex(ValueError, "the car still had the screen"):
-            self.follow(1, False, [("1.3", "picture")], left_out)
 
     def test_start_1(self):
         self.follow(1, False, [("1.3", "picture")])

@@ -72,7 +72,8 @@ class DongleCarplayTest(unittest.TestCase):
             seconds, {"country": b"US", "serial": serial}, "recovery")
 
         def beside():
-            with dongle_swap.wait_for(lambda: ask.iphones().get(serial.decode())).open("rb+", buffering=0) as device:
+            file = dongle.wait_for(lambda: ask.iphones().get(serial.decode()), dongle_swap.LIMIT)
+            with file.open("rb+", buffering=0) as device:
                 ask.request(device, *ask.RECOVER)
 
         for number in range(RECOVERIES):
@@ -96,7 +97,3 @@ class DongleCarplayTest(unittest.TestCase):
             float(re.search(rf"\[ *([0-9.]+)\] {line}", log)[1])
             for line in ["calling the iPhone", "calls that the iPhone didn't hear: 2"])
         self.assertAlmostEqual(second - first, 2 * CALL + 0.5, delta=0.5)
-
-
-if __name__ == "__main__":
-    unittest.main()

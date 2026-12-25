@@ -118,7 +118,3 @@ def script():
 
     # Behind the car's own wish for its screen, 1.27 s after the start (tests/lexus/hands.py)
     return "\n".join(["1.6 picture", *lines, f"{seconds:.3f} leave"])
-
-
-if __name__ == "__main__":
-    unittest.main()

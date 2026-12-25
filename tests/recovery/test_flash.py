@@ -29,13 +29,6 @@ class FlashTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-    def test_a_copy_cut_short_is_refused(self):
-        start, size = flash.SLOTS["customer"]
-        with self.assertRaisesRegex(ValueError, "whole slot"):
-            flash.put_back(self.backup, "customer", self.backup[start:start + size - 1])
-
-        self.assertEqual(self.path.read_bytes(), self.backup)
-
     def test_a_failed_read_back_says_to_write_again(self):
         for failure in ["CUT_READ", "NO_FLASH"]:
             with mock.patch.dict(os.environ, {failure: ""}), \
@@ -63,13 +56,7 @@ class FlashTest(unittest.TestCase):
 
     def test_a_write_that_stops_partway_says_to_write_again(self):
         with mock.patch.dict(os.environ, {"CUT": ""}), self.assertRaisesRegex(ValueError, "finish.*write it again"):
-            flash.write_slot(self.backup, "customer", b"new")
-
-    def test_another_dongles_backup_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "another dongle"):
-            flash.write_slot(bytes(SIZE), "customer", b"new")
-
-        self.assertEqual(self.path.read_bytes(), self.backup)
+            flash.write(0xE30000, b"new")
 
     def test_backup_that_isnt_whole_is_refused(self):
         for copy in ["first", "second"]:
@@ -105,27 +92,6 @@ class FlashTest(unittest.TestCase):
     def test_its_chip(self):
         self.assertEqual(flash.chip(), "a chip")
 
-    def test_only_the_slot_changes(self):
-        flash.write_slot(self.backup, "customer", b"new")
-
-        start, size = flash.SLOTS["customer"]
-        slot = b"new" + b"\xff" * (size - 3)
-        self.assertEqual(self.path.read_bytes(), self.backup[:start] + slot + self.backup[start + size:])
-
-    def test_put_back_writes_a_whole_copy(self):
-        start, size = flash.SLOTS["customer"]
-        copy = bytes(size)
-        flash.put_back(self.backup, "customer", copy)
-
-        self.assertEqual(self.path.read_bytes(), self.backup[:start] + copy + self.backup[start + size:])
-
-    def test_protected_slots_are_refused(self):
-        for name in ["env", "uboot"]:
-            with self.assertRaisesRegex(ValueError, "never written"):
-                flash.write_slot(self.backup, name, b"new")
-
-        self.assertEqual(self.path.read_bytes(), self.backup)
-
     def test_slots_fill_the_flash(self):
         end = 0
         for start, size in flash.SLOTS.values():
@@ -134,22 +100,13 @@ class FlashTest(unittest.TestCase):
 
         self.assertEqual(end, SIZE)
 
-    def test_startup_stages_are_refused(self):
-        with self.assertRaisesRegex(ValueError, "never written"):
-            flash.write(0x50000, b"new")
-
-        self.assertEqual(self.path.read_bytes(), self.backup)
-
-    def test_too_much_data_is_refused(self):
-        with self.assertRaisesRegex(ValueError, "holds 65536 bytes"):
-            flash.write_slot(self.backup, "private", bytes(65537))
+    def test_u_boot_and_its_settings_are_refused(self):
+        for start in [0x50000, 0x90000]:
+            with self.assertRaisesRegex(ValueError, "never written"):
+                flash.write(start, b"new")
 
         self.assertEqual(self.path.read_bytes(), self.backup)
 
     def test_worn_out_flash_is_noticed(self):
         with mock.patch.dict(os.environ, {"WORN_OUT": ""}), self.assertRaisesRegex(ValueError, "doesn't hold"):
             flash.write(0xE30000, b"new")
-
-
-if __name__ == "__main__":
-    unittest.main()

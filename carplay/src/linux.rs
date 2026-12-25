@@ -163,7 +163,8 @@ pub fn called(file: &File) -> Option<io::Result<()>> {
     })
 }
 
-fn check(result: c_int) -> c_int {
+/// The `result` of a call that has to work
+pub fn check(result: c_int) -> c_int {
     assert!(result >= 0, "{}", io::Error::last_os_error());
     result
 }

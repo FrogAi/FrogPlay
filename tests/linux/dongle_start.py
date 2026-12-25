@@ -48,7 +48,3 @@ class DongleStartTest(unittest.TestCase):
 
     def test_radio_answers(self):
         self.assertRegex(self.log, r"(?m)^mmc0: new .*SDIO card")
-
-
-if __name__ == "__main__":
-    unittest.main()

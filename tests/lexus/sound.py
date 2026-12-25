@@ -28,7 +28,7 @@ HEADER = struct.Struct(">BBHII")
 # 50 (2:2492)
 BUFFER = 0.4125
 MICROPHONE_PACKET = 0.008  # 2:2648
-SPEED = 1 + 50e-6  # Off on purpose. Fast and not slow is chosen, so an unheeded one runs dry
+SPEED = 1 + 50e-6  # Off on purpose, and fast and not slow, so an unheeded one runs dry (chosen)
 TONE = 440  # What the microphone hears. Chosen
 
 

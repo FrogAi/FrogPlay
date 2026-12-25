@@ -128,7 +128,3 @@ class FirstAccessTest(unittest.TestCase):
         self.assertIn("bt_conf.ini", self.storage("unknown_updater"))
         self.assertEqual(self.codes["unknown_updater"], 0)
         self.assertIn("Not going on", self.log("unknown_updater"))
-
-
-if __name__ == "__main__":
-    unittest.main()

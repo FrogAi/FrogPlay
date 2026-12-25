@@ -16,7 +16,7 @@ class Dongle:
     # Its flash and its clock chip. Before each write it notes what the next start would do if that one were cut, once
     # with the block erased and once half written
     def __init__(self, test):
-        backup = bytearray(random.Random(1).randbytes(install.SIZE))
+        backup = bytearray(random.Random(1).randbytes(flash.SIZE))
         start, end = install.place("loader")
         backup[start:end] = build.image(backup[start + build.HEADER.size:end])
         self.backup = bytes(backup)
@@ -80,7 +80,7 @@ class Dongle:
             raise AssertionError("A start that hangs couldn't be saved")
 
         installed = self.now[slice(*install.place("loader"))] in self.loaders
-        self.loaders.append(loader.ljust(install.BLOCK, b"\xff"))
+        self.loaders.append(loader.ljust(records.BLOCK, b"\xff"))
         start, end = install.place("records")
         first, size, checksum, *_ = records.copies(self.now[start:end])[0]
         self.starts += 1
@@ -280,7 +280,3 @@ class InstallTest(unittest.TestCase):
                 install.install(self.dongle.backup, software, "US")
 
         self.assertEqual(self.dongle.now, self.dongle.backup)
-
-
-if __name__ == "__main__":
-    unittest.main()

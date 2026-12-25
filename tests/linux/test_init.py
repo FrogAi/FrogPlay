@@ -9,12 +9,11 @@ from pathlib import Path
 
 from tests.linux import emulator, test_start
 from tools import pack
-from tools.recovery import flash, memory, records
+from tools.recovery import flash, install, memory, records
 
 # The clock chip's words, as carplay/src/init.rs has them
-WORDS = 0x07000100
-TICKS = WORDS + 12
-COUNTED = WORDS + 20
+TICKS = install.START + 12
+COUNTED = install.START + 20
 
 A, _ = flash.LAYOUT["linux-a"]
 B, _ = flash.LAYOUT["linux-b"]
@@ -63,7 +62,7 @@ class InitTest(unittest.TestCase):
         }
         with ThreadPoolExecutor() as pool:
             running = {name: pool.submit(emulator.start, linux, there={
-                WORDS: struct.pack("<2I", *words[name][:2]),
+                install.START: struct.pack("<2I", *words[name][:2]),
                 COUNTED: struct.pack("<I", words[name][2]),
                 TICKS: struct.pack("<I", 385 * 24000),
                 emulator.FLASH: cls.flashes[name],
@@ -82,7 +81,7 @@ class InitTest(unittest.TestCase):
 
         # Its count is back at 0, and CarPlay ran. The other one's is as it was, since it counted its last start itself
         self.assertEqual(records.copies(self.in_part("good", "records")), [(*NEW[:4], 0, 1), OLD])
-        self.assertEqual([start.registers[place] for place in [WORDS, COUNTED]], [A | GOOD, 0])
+        self.assertEqual([start.registers[place] for place in [install.START, COUNTED]], [A | GOOD, 0])
         self.assertTrue(log.startswith(
             "1 0 version 2 from files-a, after 1 failed starts in a row. The loader began at 385 ms. Before it, a "
             "crash, with 1 in START. The last words:\n"), log)
@@ -105,7 +104,7 @@ class InitTest(unittest.TestCase):
 
         self.assertIn("the phone with <address> is here", records.log(self.in_part("restarts", "log")))
         self.assertNotIn("carplay is started again", emulator.log(start))
-        self.assertEqual(start.registers[WORDS], A | PLANNED)
+        self.assertEqual(start.registers[install.START], A | PLANNED)
         self.assertEqual(test_start.ending(start), (0, 0))
 
     def test_one_that_never_gets_ready(self):
@@ -113,7 +112,7 @@ class InitTest(unittest.TestCase):
         log = records.log(self.in_part("never ready", "log"))
 
         self.assertEqual(records.copies(self.in_part("never ready", "records")), [(*NEW[:4], 2, 0), (*OLD[:4], 1, 1)])
-        self.assertEqual([start.registers[place] for place in [WORDS, COUNTED]], [A | FIRST_TRY] * 2)
+        self.assertEqual([start.registers[place] for place in [install.START, COUNTED]], [A | FIRST_TRY] * 2)
         self.assertIn("a crash, with 1 in START. The last words:\n", log)
         self.assertIn("wlan0: STA <address> is here", log)
         self.assertIn("the dongle restarts", emulator.log(start))
@@ -141,13 +140,9 @@ def in_flash(files):
         "files-a": pack.pack(files),
         "records": records.write_copies(NEW, OLD),
     }
-    data = bytearray(b"\xff" * emulator.FLASH_SIZE)
+    data = bytearray(b"\xff" * flash.SIZE)
     for name, part in parts.items():
         start, _ = flash.LAYOUT[name]
         data[start:start + len(part)] = part
 
     return bytes(data)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -103,9 +103,7 @@ pub fn time(message: &Message) -> Option<[i64; 2]> {
     Some([seconds as i64, i64::from(ahead) * 60])
 }
 
-fn identification(mut address: [u8; ADDRESS], offer: &Offer) -> Vec<Vec<u8>> {
-    // Linux has it backwards
-    address.reverse();
+fn identification(address: [u8; ADDRESS], offer: &Offer) -> Vec<Vec<u8>> {
     let bluetooth = [parameter(0, &[0, 0]), text(1, "Bluetooth"), parameter(2, &[]), parameter(3, &address)];
     // Its name has to be the hotspot's. A fifth part would claim the CarPlay that fills all of a car's screens
     let carplay = [parameter(0, &[0, 1]), text(1, NAME), parameter(2, &[]), parameter(4, &[])];
@@ -142,14 +140,14 @@ fn numbers(id: u16, values: &[u16]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    const BACKWARDS: [u8; ADDRESS] = [6, 5, 4, 3, 2, 1];
+    const OURS: [u8; ADDRESS] = [1, 2, 3, 4, 5, 6];
     // On 2026-12-24, in Greenwich
     const NOON: u64 = 1_798_113_600;
 
     fn asked(id: u16, parameters: Vec<u8>) -> Next {
         let offer = Offer { sent: vec![0x5000], taken: vec![0x5001], places: Some(vec![5]) };
 
-        answer(&Message { id, parameters }, BACKWARDS, &offer, &[7; 3], |challenge| [challenge, challenge].concat())
+        answer(&Message { id, parameters }, OURS, &offer, &[7; 3], |challenge| [challenge, challenge].concat())
     }
 
     #[test]
@@ -167,9 +165,8 @@ mod tests {
         };
         let said = Message { id: IDENTIFICATION, parameters: data[6..].to_vec() };
 
-        // The address, the right way round
         let bluetooth = Message { id: 0, parameters: said.parameter(17).unwrap().to_vec() };
-        assert_eq!(bluetooth.parameter(3), Some([1, 2, 3, 4, 5, 6].as_slice()));
+        assert_eq!(bluetooth.parameter(3), Some(OURS.as_slice()));
         assert_eq!(said.parameter(3), Some(b"010203040506\0".as_slice()));
 
         // CarPlay without a cable, and not the kind for all of a car's screens

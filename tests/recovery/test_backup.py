@@ -1,4 +1,3 @@
-import os
 import random
 import subprocess
 import sys
@@ -19,7 +18,3 @@ class BackupTest(unittest.TestCase):
                        env={"FLASH": str(folder / "flash"), "PATH": str(Path(__file__).parent)})
 
         self.assertEqual([(folder / "backup" / name).read_bytes() for name in ["first.bin", "second.bin"]], [flash] * 2)
-
-
-if __name__ == "__main__":
-    unittest.main()

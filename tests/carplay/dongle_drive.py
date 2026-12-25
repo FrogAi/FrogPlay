@@ -6,7 +6,6 @@ import json
 import os
 import re
 import tempfile
-import unittest
 
 from pathlib import Path
 
@@ -63,7 +62,3 @@ class DongleDriveTest(test_drive.Drive):
         self.check_films((60 * FILM, 60 * FILM))
         self.assertEqual(len(self.check_streams()), 1)
         test_drive.check_song(self, self.folder, 0, FILM - 2, FILM)
-
-
-if __name__ == "__main__":
-    unittest.main()

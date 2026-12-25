@@ -27,7 +27,3 @@ class UpdateFileTest(unittest.TestCase):
 
     def test_files_come_back_in_order(self):
         self.assertEqual(list(update_file.read(self.path).items()), list(FILES.items()))
-
-
-if __name__ == "__main__":
-    unittest.main()

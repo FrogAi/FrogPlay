@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 import pathlib
 import plistlib
 import re
@@ -39,22 +38,6 @@ class Alone(unittest.TestCase):
     def ask_early(self, visit):
         self.drive(visit, early=(phone.ADDRESS, phone.PORT))
 
-    def check_early(self):
-        async def visit(guest):
-            nonlocal asked
-
-            await guest.listen_for_connect()
-            await guest.sign_in(20)
-            await asyncio.sleep(0.6)  # The car offers itself after 0.31, and asks in the usual way 1.11 later
-            asked = guest.asked.qsize()
-
-        asked = None
-        with self.assertRaisesRegex(ValueError, "ended before"):
-            self.ask_early(visit)
-
-        self.assertEqual([line["early"] for line in self.kept() if "early" in line], [True])
-        self.assertEqual(asked, 1)
-
     def check_media(self):
         self.assertEqual(pictures(self.folder / "kept" / "picture-1.h264"), pictures(self.film))
 
@@ -82,18 +65,15 @@ class Alone(unittest.TestCase):
             "TEARDOWN /1", "POST /command", "POST /command", "SETUP /1", "POST /feedback", "TEARDOWN /1",
             "POST /command", "SETUP /1", "POST /feedback", "TEARDOWN /1", "TEARDOWN /1"])
 
-    def check_session(self, commands, lengths, protected, script, *options):
+    def check_session(self, commands, protected, script, *options):
         async def drive(end, kept):
             program = await asyncio.create_subprocess_exec(
                 sys.executable, "-m", "tests.lexus", end, "car", INFO, kept, "--script", self.folder / "script",
-                *options, env={
-                    **os.environ,
-                    "PATH": f"{self.folder}:{os.environ['PATH']}",
-                })
+                *options)
             self.assertEqual(await program.wait(), 0)
 
         async def visit(guest):
-            await self.greet(guest, lengths)
+            await self.greet(guest)
             await self.set_up(guest, protected)
 
             seen = []
@@ -120,13 +100,11 @@ class Alone(unittest.TestCase):
         asyncio.run(phone.meet(self.folder, lambda end, kept: car.Car(
             end, "car", plistlib.loads(INFO.read_bytes()), kept, **options).run(), visit))
 
-    async def greet(self, guest, lengths):
-        challenge, signature = lengths
-
-        messages = await guest.sign_in(challenge)
+    async def greet(self, guest):
+        messages = await guest.sign_in(20)
         messages += [await guest.messages.get() for _ in range(3)]
         self.assertEqual([(f"{number:04X}", 6 + len(body)) for number, body in messages], [
-            ("1D01", 336), ("AA01", 918), ("AA03", 10 + signature), ("AE03", 17), ("6800", 75), ("AE00", 26)])
+            ("1D01", 336), ("AA01", 918), ("AA03", 138), ("AE03", 17), ("6800", 75), ("AE00", 26)])
 
         # Two songs' pictures, of which the car answers the second
         guest.send(2, bytes.fromhex("800400000000000010000002"))
@@ -233,12 +211,20 @@ class Alone(unittest.TestCase):
         self.assertLess(max(abs(later - sooner) for sooner, later in zip(heard, heard[1:])), 1000)
 
     def test_early_ask(self):
-        self.check_early()
+        async def visit(guest):
+            nonlocal asked
 
-    def test_early_ask_only_claimed(self):
-        with mock.patch.object(car, "request", mock.AsyncMock(return_value="HTTP/1.1 503 Nobody")):
-            with self.assertRaisesRegex(AssertionError, "0 != 1"):
-                self.check_early()
+            await guest.listen_for_connect()
+            await guest.sign_in(20)
+            await asyncio.sleep(0.6)  # The car offers itself after 0.31, and asks in the usual way 1.11 later
+            asked = guest.asked.qsize()
+
+        asked = None
+        with self.assertRaisesRegex(ValueError, "ended before"):
+            self.ask_early(visit)
+
+        self.assertEqual([line["early"] for line in self.kept() if "early" in line], [True])
+        self.assertEqual(asked, 1)
 
     def test_early_ask_refused(self):
         async def visit(guest):
@@ -279,7 +265,7 @@ class Alone(unittest.TestCase):
                 "resourceID": 2,
                 "transferType": 2,
             }),
-            *button("button", 2), *button("media", 2), *button("media", 4), *button("media", 8)], (32, 64), False, """\
+            *button("button", 2), *button("media", 2), *button("media", 4), *button("media", 8)], False, """\
 1.3 picture
 1.32 take sound
 1.34 give sound
@@ -287,13 +273,9 @@ class Alone(unittest.TestCase):
 1.47 previous
 1.58 play
 1.69 pause
-""", "--chip", "newer")
+""")
 
     def test_session_at_once(self):
-        window = self.folder / "ffplay"
-        window.write_text(f"#!/bin/sh\nexec cat > {self.folder}/window.h264\n")
-        window.chmod(0o755)
-
         self.check_session([
             change({
                 "resourceID": 1,
@@ -306,19 +288,17 @@ class Alone(unittest.TestCase):
             }),
             {"type": "requestUI"}, report("touchpad", b"\x01\x0a\x00\xc8\x00"),
             report("touchpad", b"\x00\x0a\x00\xc8\x00"), *button("button", 1), *button("media", 1), siri(2), siri(3)],
-            (20, 128), True, """\
+            True, """\
 0.3 touch 10 200
 0.35 lift
 0.4 press
 0.51 next
 0.62 siri
-""", "--at-once", "--window")
-
-        self.assertEqual(pictures(self.folder / "window.h264"), pictures(self.film))
+""", "--at-once")
 
     def test_streams_before_modes_changed(self):
         async def visit(guest):
-            await self.greet(guest, (20, 128))
+            await self.greet(guest)
             await self.set_up(guest, True)
             await self.show(guest)
             await self.play(guest)
@@ -340,7 +320,7 @@ class Alone(unittest.TestCase):
 
     def test_unplugged_too_soon(self):
         async def visit(guest):
-            await self.greet(guest, (20, 128))
+            await self.greet(guest)
             await self.set_up(guest, True)
 
         with self.assertRaises(ValueError) as raised:

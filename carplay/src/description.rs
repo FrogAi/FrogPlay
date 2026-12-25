@@ -34,13 +34,13 @@ pub fn tell(
         ("bluetoothIDs", vec![bluetooth.into()].into()),
         ("deviceID", device.into()),
         ("features", FEATURES.into()),
+        // An iPhone with iOS 27.2.1 has always seen both of these in CarPlay without a cable, in CatPlay's log
+        ("keepAliveLowPower", true.into()),
+        ("keepAliveSendStatsAsBody", false.into()),
         ("macAddress", device.into()),
         ("modes", modes(claims)),
         ("pi", id.into()),
         ("sourceVersion", VERSION.into()),
-        // An iPhone with iOS 27.2.1 has always seen these in CarPlay without a cable, in CatPlay's log
-        ("keepAliveLowPower", true.into()),
-        ("keepAliveSendStatsAsBody", false.into()),
     ]);
     if let Value::Map(ours) = ours {
         said.extend(ours);
@@ -105,7 +105,7 @@ fn icon(icons: &[(i64, Vec<u8>)]) -> Value {
     map([("oemIconLabel", "Dongle".into()), ("oemIconVisible", 1.into()), ("oemIcons", icons.into())])
 }
 
-// None, until what the car adds is measured
+// What the car adds isn't measured, so none
 fn latencies() -> Value {
     Value::List([MAIN, OVER, MUSIC].map(|kind| {
         map([("inputLatencyMicros", 0.into()), ("outputLatencyMicros", 0.into()), ("type", kind.into())])

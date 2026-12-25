@@ -90,9 +90,9 @@ impl Display {
                 self.line.send(&[&header, body].concat());
             }
             PICTURE => {
-                let mut picture = vec![0; body.len() + SPARE];
-                let size = self.cipher.update(body, &mut picture).unwrap().written().len();
-                self.line.send(&[&header, &picture[..size]].concat());
+                header.resize(packet.len() + SPARE, 0);
+                let size = self.cipher.update(body, &mut header[HEADER..]).unwrap().written().len();
+                self.line.send(&header[..HEADER + size]);
                 self.pictures += 1;
                 if !self.is_shown {
                     println!("{}", states::RUNS);

@@ -2,6 +2,7 @@
 # The dongle has to be in USB recovery and attached to WSL by usbipd-win with --auto-attach, and PATH needs the folder
 # of xfel 1.4.0
 import shutil
+import time
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,3 +35,13 @@ def start(linux, source, arguments, files={}, seconds=0, beside=None, there={}):
     return SimpleNamespace(
         kept=memory.read(memory.LOG, memory.LOG_SIZE),
         there={address: memory.read(address, len(data)) for address, data in there.items()})
+
+
+def wait_for(happened, limit):
+    end = time.monotonic() + limit
+    while not (result := happened()):
+        if time.monotonic() > end:
+            raise TimeoutError(f"Waited {limit} s for the dongle")
+        time.sleep(0.01)
+
+    return result

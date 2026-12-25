@@ -21,14 +21,14 @@ class Film(unittest.TestCase):
             reader.feed_data(data)
             reader.feed_eof()
 
-            await film.keep(reader)
+            await film.keep(reader, output)
             film.end()
 
         clear = types.SimpleNamespace(update=bytes)
         output = io.BytesIO()
         reported = []
 
-        film = picture.Film(clear, types.SimpleNamespace(ahead=None), [output], info, reported.append)
+        film = picture.Film(clear, types.SimpleNamespace(ahead=None), info, reported.append)
         asyncio.run(keep())
 
         self.assertEqual(reported, list(mistakes))

@@ -41,7 +41,3 @@ class DongleRadioTest(unittest.TestCase):
     def test_hotspot_opens(self):
         self.assertIn("wlan0: AP-ENABLED", self.log)
         self.assertIn("the hotspot is there", self.log)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -14,9 +14,9 @@ use crate::linux::{self, Waits};
 pub const ACCESSORY: &str = "INTERFACE=255/240/0";
 const CLASS: [u8; 3] = [255, 240, 0];
 
-// What descriptions are about
-const ENDPOINT: u8 = 5;
-const INTERFACE: u8 = 4;
+/// What descriptions are about, by USB 2.0, table 9-5
+pub const ENDPOINT: u8 = 5;
+pub const INTERFACE: u8 = 4;
 // Of an endpoint: the bit of its address that says that it's for us, and its kind
 const FOR_US: u8 = 0x80;
 const BULK: u8 = 2;

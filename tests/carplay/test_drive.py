@@ -619,7 +619,3 @@ def silences(*sound):
 
     return [(float(begin), float(end))
             for begin, end in re.findall(r"silence_start: (\S+).*?silence_end: (\S+)", said.stderr, re.DOTALL)]
-
-
-if __name__ == "__main__":
-    unittest.main()

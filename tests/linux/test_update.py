@@ -19,9 +19,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 
 from tests.carplay import carplay
 from tests.linux import emulator, test_init
-from tools import update
-from tools import build
-from tools.recovery import flash, records
+from tools import build, update
+from tools.recovery import flash, install, records
 
 KEY = ed25519.Ed25519PrivateKey.from_private_bytes(bytes(32))
 
@@ -53,7 +52,7 @@ class Newest(BaseHTTPRequestHandler):
 class UpdateTest(unittest.TestCase):
     def setUp(self):
         self.linux, self.files = [random.Random(size).randbytes(size) for size in [200_000, 150_000]]
-        data = bytearray(b"\xff" * emulator.FLASH_SIZE)
+        data = bytearray(b"\xff" * flash.SIZE)
         start, _ = flash.LAYOUT["records"]
         # A runs
         self.old = [(place, 1000, 1, 2, 0, 1) for place in [test_init.A, test_init.B]]
@@ -92,11 +91,11 @@ class UpdateTest(unittest.TestCase):
 
         start = emulator.start(Path(os.environ["DONGLE_SWAP_LINUX"]).read_bytes(), self.programs, there={
             emulator.FLASH: self.flash,
-            test_init.WORDS: struct.pack("<I", test_init.A | test_init.GOOD),
+            install.START: struct.pack("<I", test_init.A | test_init.GOOD),
         }, with_network=True)
         self.flash = start.there[emulator.FLASH]
 
-        return emulator.log(start), start.registers[test_init.WORDS], [
+        return emulator.log(start), start.registers[install.START], [
             place for path, place in Newest.asked if path == "/there?signed=1"]
 
     def test_a_cut_one_goes_on_until_the_new_version_is_in(self):
@@ -151,7 +150,3 @@ def pc():
         way.connect(("192.0.2.1", 1))
 
         return way.getsockname()[0]
-
-
-if __name__ == "__main__":
-    unittest.main()

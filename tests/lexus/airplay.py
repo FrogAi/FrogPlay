@@ -36,7 +36,7 @@ AUTH_SETUP_AFTER = 0.5
 CALLS_BEFORE = 0.01
 COMMANDS_AFTER = 0.11
 INFO_AFTER = 0.02
-LATE_AFTER = 11  # Longer than the 10 s that CatPlay gives an answer
+LATE_AFTER = 11  # Longer than the 10 s that an iPhone waits
 MICROPHONE_AFTER = 0.28
 PICTURE_AFTER = 0.02
 RECORD_AFTER = 0.07
@@ -234,8 +234,7 @@ class Session:
         await asyncio.sleep(PICTURE_AFTER)
 
         self.films[PICTURE] = picture.Film(
-            picture.cipher(self.key, stream["streamConnectionID"]), self.clock, list(self.car.screens), self.car.info,
-            self.car.report)
+            picture.cipher(self.key, stream["streamConnectionID"]), self.clock, self.car.info, self.car.report)
         return await self.listen(self.streams[PICTURE], self.show)
 
     async def open_sound(self, stream, connection):
@@ -367,10 +366,8 @@ class Session:
         path = self.car.kept.name("picture", "h264")
         self.car.kept.note("phone", "picture", file=path)
 
-        film = self.films[PICTURE]
         with contextlib.closing(writer), HUNG_UP, open(path, "wb", 0) as output:
-            film.outputs.append(output)
-            await film.keep(reader)
+            await self.films[PICTURE].keep(reader, output)
 
     def start(self, tasks, job):
         tasks.append(self.car.tasks.create_task(job))

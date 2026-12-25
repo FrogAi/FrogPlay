@@ -1,7 +1,6 @@
 import re
 import struct
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -155,17 +154,3 @@ def wait_until_recovery(wanted, limit=LIMIT):
 
 def write(start, data):
     flash.xfel_write(start, data)
-
-
-if __name__ == "__main__":
-    # xfel's own chips/v831.c, then the linux.bin to start, its first programs and their arguments, or nothing to read
-    # the last one's log
-    source, *rest = sys.argv[1:]
-
-    set_up(Path(source))
-    if not rest:
-        sys.stdout.buffer.write(in_order(read(LOG, LOG_SIZE)))
-    elif len(rest) == 1:
-        start(Path(rest[0]).read_bytes())
-    else:
-        start(Path(rest[0]).read_bytes(), Path(rest[1]).read_bytes(), " ".join(rest[2:]))

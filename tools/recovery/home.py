@@ -1,6 +1,7 @@
 # Tells a dongle with our software the home Wi-Fi, where it looks for updates from then on, or has it forget that one.
-# It asks for the Wi-Fi's name and password. The dongle has to be in USB recovery (tools/recovery/ask.py). In WSL as
-# root, from the project's folder, with the folder of xfel 1.4.0 on the PATH:
+# It asks for the Wi-Fi's name and password, and that has to be one with WPA2 that shows its name. The dongle has to be
+# in USB recovery (tools/recovery/ask.py). In WSL as root, from the project's folder, with the folder of xfel 1.4.0 on
+# the PATH:
 #   python3 -B -m tools.recovery.home [forget]
 import getpass
 import hashlib

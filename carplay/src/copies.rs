@@ -472,7 +472,7 @@ mod tests {
                     assert!(!recovery, "{:?}", dongle.state());
                     ran
                 }).unwrap();
-                // As counted in a model of these rules
+                // The most that any state here takes (counted)
                 assert!(starts <= 11, "{starts} starts for {:?}", dongle.state());
                 let proven = both.iter().any(|copy| copy.proven);
                 assert!(starts <= 6 || !proven, "{starts} starts for {:?}", dongle.state());

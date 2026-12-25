@@ -25,7 +25,6 @@ PLAIN = 0x60000000
 RAM = 0x40000000
 # A pretend flash, in memory that our Linux doesn't know of
 FLASH = 0x50000000
-FLASH_SIZE = 0x1000000
 # Its second USB port for full speed, as Linux knows such ports in general (H3 datasheet 1.2, chapters 4.1 and 4.12).
 # Its network is a USB device there, with this PC behind it
 USB_PORT = '''
@@ -139,7 +138,7 @@ def start(linux, first_programs=b"", arguments="", there={}, with_network=False)
     network = []
     if FLASH in there:
         parts = ",".join(f"{size:#x}@{start:#x}({name})" for name, (start, size) in flash.LAYOUT.items())
-        flash_arguments = f"{pretend_flash('flash', FLASH, FLASH_SIZE)} mtdparts=flash:{parts}"
+        flash_arguments = f"{pretend_flash('flash', FLASH, flash.SIZE)} mtdparts=flash:{parts}"
     if with_network:
         nodes = USB_PORT
         network = NETWORK

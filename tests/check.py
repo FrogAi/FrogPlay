@@ -104,7 +104,7 @@ def check(folder, groups):
         "loader.bin": loader.image(loader.build()),
     }
     passed.write_text("".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in done.items()))
-    print(f"Every test passed. The programs they passed on are in {passed}")
+    print(f"Every {' and '.join(groups)} test passed. The programs they passed on are in {passed}")
 
 
 def run_group(word, needed):

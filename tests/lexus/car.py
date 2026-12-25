@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import socket
 
-from tests.lexus import accessory, airplay, chip, kept, link, mdns, picture, web
+from tests.lexus import accessory, airplay, chip, kept, link, mdns, web
 
 PORT = 7000  # 3:770
 
@@ -15,11 +15,10 @@ SONG_AFTER = 0.02
 
 
 class Car:
-    def __init__(self, end, interface, info, folder, at_once=False, chip_kind="older", early=None,
-                 first_sound=None, script=(), wants_proof=None, window=False):
+    def __init__(self, end, interface, info, folder, at_once=False, early=None, first_sound=None, script=(),
+                 wants_proof=None):
         self.at_once = at_once
         self.unfinished = True  # Until the phone has ended a session by itself, or the car leaves or refuses it
-        self.window = window
 
         self.address = None
         self.host = None
@@ -29,11 +28,10 @@ class Car:
         self.early = early
         self.first_sound = first_sound
         self.mistakes = []
-        self.screens = []
         self.script = script
         self.wants_proof = wants_proof
 
-        self.chip = chip.Chip(chip_kind)
+        self.chip = chip.Chip()
         self.kept = kept.Kept(folder)
         self.link = link.Link(end)
         self.tasks = None
@@ -114,25 +112,17 @@ class Car:
 
     async def run(self):
         with contextlib.closing(self.kept.lines):
-            if self.window:
-                async with picture.open_window() as window:
-                    self.screens.append(window)
-                    await self.run_until_unplugged()
-            else:
-                await self.run_until_unplugged()
+            try:
+                async with asyncio.TaskGroup() as self.tasks:
+                    await self.drive()
+            except* link.Unplugged:
+                pass
 
             if self.unfinished:
                 self.report("It ended before the phone had ended a session")
 
         if self.mistakes:
             raise ValueError("\n".join(self.mistakes))
-
-    async def run_until_unplugged(self):
-        try:
-            async with asyncio.TaskGroup() as self.tasks:
-                await self.drive()
-        except* link.Unplugged:
-            pass
 
 
 def describe(info):

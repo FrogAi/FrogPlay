@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from loader import build
-from tools.recovery import flash, memory
+from tools.recovery import flash, memory, records
 
 # QEMU has no V831. Its Orange Pi PC, with an Allwinner H3, has the same processor and watchdog, and plain memory where
 # the clock chip's words go
@@ -21,9 +21,8 @@ FLASH = 0x40200000
 # Where a copy leaves its letter (chosen)
 STARTED = 0x43000000
 
-BLOCK = 0x10000
 RECORDS, _ = flash.LAYOUT["records"]
-BLOCKS = [RECORDS, RECORDS + BLOCK]
+BLOCKS = [RECORDS, RECORDS + records.BLOCK]
 # Where the two copies lie in the flash
 A, _ = flash.LAYOUT["linux-a"]
 B, _ = flash.LAYOUT["linux-b"]
@@ -105,7 +104,7 @@ class LoaderTest(unittest.TestCase):
             Path(file.name).write_bytes(image)
             listed = subprocess.run(["mkimage", "-l", file.name], check=True, stdout=subprocess.PIPE, text=True).stdout
 
-        self.assertEqual(len(image), BLOCK)
+        self.assertEqual(len(image), records.BLOCK)
         self.assertRegex(listed, r"ARM Linux Kernel Image \(no loading done\) \(uncompressed\)")
         self.assertRegex(listed, r"Load Address: 0+\nEntry Point: +0+\n")
 
@@ -168,7 +167,7 @@ def starts(loader, flash, start, most):
             file.truncate(1 << 30)
             for address, data in [
                 (build.PLACE + build.HEADER.size, loader), (CLOCK_CHIP, struct.pack("<I", start)),
-                *((FLASH + block, bytes([0xFF]) * BLOCK) for block in BLOCKS),
+                *((FLASH + block, bytes([0xFF]) * records.BLOCK) for block in BLOCKS),
                 *((FLASH + place, data) for place, data in flash.items())]:
                 file.seek(address - RAM)
                 file.write(data)
@@ -193,7 +192,3 @@ def starts(loader, flash, start, most):
             results.append((letter, *held))
 
     return results, watchdogs
-
-
-if __name__ == "__main__":
-    unittest.main()

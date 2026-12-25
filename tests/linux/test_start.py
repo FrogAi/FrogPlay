@@ -98,7 +98,7 @@ class StartTest(unittest.TestCase):
 
         self.assertEqual({name: (int(start, 16), int(size, 16)) for name, start, size, _ in slots}, flash.LAYOUT)
         self.assertCountEqual(
-            [name for name, *_, read_only in slots if read_only], [*flash.PROTECTED, "loader", "private"])
+            [name for name, *_, read_only in slots if read_only], ["env", "loader", "private", "uboot"])
 
     def test_healthy_start(self):
         start = self.starts["healthy"]
@@ -155,7 +155,3 @@ class StartTest(unittest.TestCase):
 
 def ending(start):
     return start.end, start.registers[0x07000108]
-
-
-if __name__ == "__main__":
-    unittest.main()

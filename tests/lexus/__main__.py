@@ -5,7 +5,7 @@ import asyncio
 import pathlib
 import plistlib
 
-from tests.lexus import car, chip
+from tests.lexus import car
 
 
 def main():
@@ -15,7 +15,6 @@ def main():
     parser.add_argument("info", help="what the car says about itself, as a property list")
     parser.add_argument("folder", help="where everything the phone sends is kept, made by this")
     parser.add_argument("--at-once", action="store_true", help="ask for CarPlay's picture by itself, as in start 2")
-    parser.add_argument("--chip", choices=chip.CHIPS, default="older", help="the kind of chip it signs in with")
     parser.add_argument("--early", metavar=("ADDRESS", "PORT"), nargs=2,
                         help="ask for CarPlay there before looking for the phone's service")
     parser.add_argument("--first-sound", choices=["late", "never", "refused"],
@@ -23,7 +22,6 @@ def main():
     parser.add_argument("--script", help="what it does by hand, as hands.py describes it")
     parser.add_argument("--wants-proof", choices=["at-once", "later"],
                         help="when to refuse a phone that skips the chip's proof")
-    parser.add_argument("--window", action="store_true", help="show the picture")
     arguments = parser.parse_args()
 
     script = []
@@ -32,8 +30,7 @@ def main():
 
     asyncio.run(car.Car(
         arguments.end, arguments.interface, plistlib.loads(pathlib.Path(arguments.info).read_bytes()), arguments.folder,
-        arguments.at_once, arguments.chip, arguments.early, arguments.first_sound, script, arguments.wants_proof,
-        arguments.window).run())
+        arguments.at_once, arguments.early, arguments.first_sound, script, arguments.wants_proof).run())
 
 
 if __name__ == "__main__":

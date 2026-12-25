@@ -2,7 +2,6 @@
 # name a folder with `serial`, the 40 digits that usbipd-win on this PC shares an iPhone under. The PC is a host itself,
 # so no car ever comes, and the dongle has to be an iPhone again by itself each time
 import os
-import time
 import unittest
 
 from pathlib import Path
@@ -31,7 +30,7 @@ class DongleSwapTest(unittest.TestCase):
                 for number in range(times):
                     # Every second one asks for more power first, as some hosts do
                     swap(serial, number % 2)
-                wait_for(lambda: ask.iphones().get(serial))
+                dongle.wait_for(lambda: ask.iphones().get(serial), LIMIT)
             # The log says why, and the next start has to wait until this one is over
             except (OSError, ValueError) as failure:
                 failures.append(failure)
@@ -57,7 +56,7 @@ class DongleSwapTest(unittest.TestCase):
 
 
 def swap(serial, power):
-    file = wait_for(lambda: ask.iphones().get(serial))
+    file = dongle.wait_for(lambda: ask.iphones().get(serial), LIMIT)
     with file.open("rb+", buffering=0) as device:
         abilities = ask.request(device, 0xC0, 0x53, 0, 4)
         if power:
@@ -65,18 +64,4 @@ def swap(serial, power):
         ask.request(device, 0x40, 0x51, 1)
     if abilities != bytes([1, 0, 0, 0]):
         raise ValueError(f"The dongle can {abilities.hex()}")
-    wait_for(lambda: not file.exists())
-
-
-def wait_for(happened):
-    end = time.monotonic() + LIMIT
-    while not (result := happened()):
-        if time.monotonic() > end:
-            raise TimeoutError(f"Waited {LIMIT} s for the dongle")
-        time.sleep(0.01)
-
-    return result
-
-
-if __name__ == "__main__":
-    unittest.main()
+    dongle.wait_for(lambda: not file.exists(), LIMIT)

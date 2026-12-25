@@ -1,6 +1,4 @@
-# Reads and writes the flash of a dongle in USB recovery. By itself it writes the saved copy of one of Ottocast's slots.
-# In WSL as root, from the project's folder, with the folder of xfel 1.4.0 on the PATH:
-#   python3 -B -m tools.recovery.flash <backup> <slot> <copy>
+# Reads and writes the flash of a dongle in USB recovery
 import subprocess
 import sys
 import tempfile
@@ -13,6 +11,8 @@ AGAIN = "Leave the dongle plugged in, and try again"
 # flash chip's typical times, 0.15 s for each 64 KB erase and 0.4 ms for each 256-byte page, and the USB link's 202.6
 # KB/s. This is about four times that
 LIMIT = 600
+# All of it
+SIZE = 0x1000000
 
 # Where each part of our software goes, from docs/design.md, by the names that Linux gives them. `uboot`, `env` and
 # `private` stay Ottocast's
@@ -29,8 +29,6 @@ LAYOUT = {
     "log": (0xE70000, 0x080000),
     "settings": (0xEF0000, 0x020000),
 }
-# Never written, since nothing is known to bring a dongle back from damage to these with its case closed
-PROTECTED = ["env", "uboot"]
 # Where each slot of Ottocast's starts and its size, from the dongle's /sys/class/mtd
 SLOTS = {
     "uboot": (0x000000, 0x060000),
@@ -57,21 +55,10 @@ def load_backup(folder):
     first, second = [(folder / f"{copy}.bin").read_bytes() for copy in ["first", "second"]]
     if first != second:
         raise ValueError("The backup's two copies differ")
-    start, size = SLOTS["UDISK"]
-    if len(first) != start + size:
-        raise ValueError(f"The backup has {len(first)} bytes, and the whole flash {start + size}")
+    if len(first) != SIZE:
+        raise ValueError(f"The backup has {len(first)} bytes, and the whole flash {SIZE}")
 
     return first
-
-
-def put_back(backup, name, copy):
-    # A saved copy of a whole slot, as the undo writes it. A copy cut short would still be written and read back as
-    # written, padded, so it's refused here
-    size = SLOTS[name][1]
-    if len(copy) != size:
-        raise ValueError(f"{name} holds {size} bytes, and this copy has {len(copy)}: it has to be the whole slot")
-
-    write_slot(backup, name, copy)
 
 
 def read(start, size):
@@ -79,8 +66,9 @@ def read(start, size):
 
 
 def write(start, data):
-    if start < SLOTS["env"][0]:
-        raise ValueError("The startup stages are never written")
+    # Nothing is known to bring a dongle back from damage to these with its case closed
+    if start < LAYOUT["loader"][0]:
+        raise ValueError("U-Boot and its settings are never written")
 
     advice = (f"The write to {start:#x} didn't finish or couldn't be checked. Leave the dongle plugged in, and write "
               "it again")
@@ -90,21 +78,6 @@ def write(start, data):
     # xfel doesn't look at what the flash really holds
     if xfel_read(start, len(data), "spinor", advice=advice) != data:
         raise ValueError(f"{start:#x} doesn't hold what was written. Leave the dongle plugged in, and write it again")
-
-
-def write_slot(backup, name, data):
-    size = SLOTS[name][1]
-    if name in PROTECTED:
-        raise ValueError(f"{name} is never written")
-    if len(data) > size:
-        raise ValueError(f"{name} holds {size} bytes, and this is {len(data)}")
-
-    # Holds each dongle's own identity
-    start, length = SLOTS["private"]
-    if read(start, length) != backup[start:start + length]:
-        raise ValueError("The backup is from another dongle")
-
-    write(SLOTS[name][0], data.ljust(size, b"\xff"))
 
 
 def xfel(*arguments, advice=AGAIN):
@@ -145,8 +118,3 @@ def xfel_write(start, data, *kind, **options):
     with tempfile.NamedTemporaryFile() as file:
         Path(file.name).write_bytes(data)
         xfel(*kind, "write", hex(start), file.name, **options)
-
-
-if __name__ == "__main__":
-    folder, name, file = sys.argv[1:]
-    put_back(load_backup(Path(folder)), name, Path(file).read_bytes())

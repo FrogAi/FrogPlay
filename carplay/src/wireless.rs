@@ -29,8 +29,8 @@ const OK: &str = "200 OK";
 const WRONG: &str = "400 Bad Request";
 
 pub struct Session {
-    // Whether the iPhone has said that it goes on without Bluetooth
-    without_bluetooth: bool,
+    // Whether the iPhone wants Bluetooth
+    needs_bluetooth: bool,
 
     callers: Vec<Connection>,
     pub calls: TcpListener,
@@ -59,7 +59,7 @@ impl Session {
     /// `certificate` is the one of Apple's chip
     pub fn new(sign_in: SignIn, certificate: Vec<u8>) -> Self {
         Self {
-            without_bluetooth: false,
+            needs_bluetooth: true,
 
             callers: vec![],
             calls: line::listener((Ipv4Addr::UNSPECIFIED, PORT)).unwrap(),
@@ -111,9 +111,9 @@ impl Session {
         self.streams.as_ref().map(|streams| streams.name.clone()).unwrap_or_default()
     }
 
-    /// Whether the iPhone wants Bluetooth
+    /// Whether the iPhone wants Bluetooth, which it does until it says that it goes on without
     pub fn needs_bluetooth(&self) -> bool {
-        !self.without_bluetooth
+        self.needs_bluetooth
     }
 
     /// What the iPhone gave when it paired for CarPlay
@@ -263,7 +263,7 @@ impl Session {
 
     // All that's open for the iPhone, but for the connection where it asks
     fn close(&mut self) {
-        self.without_bluetooth = false;
+        self.needs_bluetooth = true;
         if self.streams.take().is_some() {
             self.said.push(Said::Gone);
         }
@@ -282,7 +282,7 @@ impl Session {
 
         // This one is about our Bluetooth, and all others are for the car
         if kind == "disableBluetooth" {
-            self.without_bluetooth = true;
+            self.needs_bluetooth = false;
         } else {
             self.said.push(Said::Command(body.into()));
         }
@@ -378,7 +378,7 @@ pub mod tests {
         let iphone = Iphone::new(&[key().public_key().as_ref(), THEIR_ID].concat());
 
         Session {
-            without_bluetooth: false, callers: vec![], calls: line::listener((Ipv4Addr::LOCALHOST, 0)).unwrap(),
+            needs_bluetooth: true, callers: vec![], calls: line::listener((Ipv4Addr::LOCALHOST, 0)).unwrap(),
             certificate: vec![9; 607], expected: None, iphone: None, messages: vec![], said: vec![],
             sign_in: dongle(iphone), streams: None }
     }
