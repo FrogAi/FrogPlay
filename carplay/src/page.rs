@@ -52,7 +52,6 @@ enum View {
 pub struct Page {
     // Since it was drawn last
     has_changed: bool,
-    is_night: bool,
 
     // As long as the car doesn't have all of it
     drawn: Option<Vec<Pixel>>,
@@ -67,9 +66,9 @@ pub struct Page {
 
 impl Page {
     /// With the `iphone`'s name
-    pub fn new(iphone: String, is_night: bool, settings: &Settings) -> Self {
+    pub fn new(iphone: String, settings: &Settings) -> Self {
         Self {
-            has_changed: true, is_night, drawn: None, film: None, iphone,
+            has_changed: true, drawn: None, film: None, iphone,
             stamps: Stamps::new(&fs::read(&settings.stamps).unwrap()), views: vec![(View::Front, Item::Menu)] }
     }
 
@@ -108,11 +107,6 @@ impl Page {
         screen::set_time(&mut packet, clock::now());
 
         Some(packet)
-    }
-
-    pub fn set_night(&mut self, is_night: bool) {
-        self.has_changed |= is_night != self.is_night;
-        self.is_night = is_night;
     }
 
     /// In a new stream, where nothing of it has been yet
@@ -225,8 +219,8 @@ mod tests {
 
     fn page() -> Page {
         Page {
-            has_changed: false, is_night: false, drawn: None, film: None, iphone: String::new(),
-            stamps: Stamps::new(&[]), views: vec![(View::Front, Item::Menu)] }
+            has_changed: false, drawn: None, film: None, iphone: String::new(), stamps: Stamps::new(&[]),
+            views: vec![(View::Front, Item::Menu)] }
     }
 
     fn with_home() -> Settings {

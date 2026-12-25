@@ -1,5 +1,5 @@
-//! How our page looks, by night and by day, in the design picked from mockups on 2026-12-24. Its sizes and colors are
-//! measured from an iPhone's CarPlay on a screen like the Lexus's, but for the highlight by day, which is a guess.
+//! How our page looks, in the design picked from mockups on 2026-12-24. Its sizes and colors are measured from an
+//! iPhone's CarPlay on a screen like the Lexus's, which stayed as dark when the car said that it's day.
 
 use crate::h264::{HEIGHT, Pixel, WIDTH};
 use crate::home;
@@ -15,35 +15,23 @@ const QUESTION: &str = "500 23";
 const QUIET: &str = "400 22";
 const TITLE: &str = "600 27";
 
+const ART: Pixel = color(0xe9e9ec);
+const BLACK: Pixel = color(0);
 const BLUE: Pixel = color(0x0a84ff);
+const FOCUS: Pixel = color(0xd8d8d6);
+const GRAY: Pixel = color(0xb9babd);
 const GREEN: Pixel = color(0x1f9d44);
+const PAGE: Pixel = color(0x2b2c2e);
+const RED: Pixel = color(0xff7b72);
+const ROW: Pixel = color(0x48494b);
 const WARNING: Pixel = color(0xd70015);
 const WHITE: Pixel = color(0xffffff);
 
-struct Colors {
-    art: Pixel,
-    focus: Pixel,
-    focus_text: Pixel,
-    page: Pixel,
-    quiet: Pixel,
-    red: Pixel,
-    row: Pixel,
-    text: Pixel,
-
-    // How much darker the page gets behind a question, of 255
-    veil: u8,
-}
-
-const DAY: Colors = Colors {
-    art: color(0x38393d), focus: color(0x2f3033), focus_text: WHITE, page: color(0xe9e9ee), quiet: color(0x5b5c61),
-    red: color(0xc9000f), row: WHITE, text: color(0), veil: 0x66 };
-const NIGHT: Colors = Colors {
-    art: color(0xe9e9ec), focus: color(0xd8d8d6), focus_text: color(0), page: color(0x2b2c2e), quiet: color(0xb9babd),
-    red: color(0xff7b72), row: color(0x48494b), text: WHITE, veil: 0xa8 };
+// How much darker the page gets behind a question, of 255
+const VEIL: u8 = 0xa8;
 
 struct Look<'page> {
     canvas: Canvas<'page>,
-    colors: &'static Colors,
     focus: Option<Item>,
     iphone: &'page str,
     settings: &'page Settings,
@@ -62,27 +50,26 @@ impl Look<'_> {
         let is_warning = matches!(item, Item::ForgetHome | Item::ForgetIphone | Item::Restart);
 
         match (self.focus == Some(item), is_warning) {
-            (false, false) => [self.colors.row, self.colors.text],
-            (false, true) => [self.colors.row, self.colors.red],
-            (true, false) => [self.colors.focus, self.colors.focus_text],
+            (false, false) => [ROW, WHITE],
+            (false, true) => [ROW, RED],
+            (true, false) => [FOCUS, BLACK],
             (true, true) => [WARNING, WHITE],
         }
     }
 
     fn front(&mut self) {
-        let Colors { art, focus, page, quiet, row, text, .. } = *self.colors;
         let settings = self.settings;
 
         self.back();
-        for (name, color) in [("scene-links", GREEN), ("scene", art), ("scene-light", BLUE)] {
+        for (name, color) in [("scene-links", GREEN), ("scene", ART), ("scene-light", BLUE)] {
             self.canvas.stamp(name, 190, 26, color);
         }
         let columns = [
             (295, self.iphone, "Connected".into()), (640, pairing::NAME, settings.version()),
             (980, "Lexus", settings.start())];
         for (middle, name, news) in columns {
-            self.write_around(&self.canvas.fit(name, NAME, 330), NAME, middle, 219, text);
-            self.write_around(&news, QUIET, middle, 246, quiet);
+            self.write_around(&self.canvas.fit(name, NAME, 330), NAME, middle, 219, WHITE);
+            self.write_around(&news, QUIET, middle, 246, GRAY);
         }
 
         let home;
@@ -109,18 +96,18 @@ impl Look<'_> {
             };
 
             if self.focus == Some(item) {
-                disc(54, focus);
-                disc(49, page);
+                disc(54, FOCUS);
+                disc(49, PAGE);
             }
             if is_on {
-                disc(44, art);
-                self.canvas.stamp(symbol, middle - 23, 311, page);
+                disc(44, ART);
+                self.canvas.stamp(symbol, middle - 23, 311, PAGE);
             } else {
-                disc(44, row);
-                self.canvas.stamp(symbol, middle - 23, 311, text);
+                disc(44, ROW);
+                self.canvas.stamp(symbol, middle - 23, 311, WHITE);
             }
-            self.write_around(name, BUTTON, middle, 409, text);
-            self.write_around(state, QUIET, middle, 436, quiet);
+            self.write_around(name, BUTTON, middle, 409, WHITE);
+            self.write_around(state, QUIET, middle, 436, GRAY);
         }
     }
 
@@ -140,9 +127,9 @@ impl Look<'_> {
         let lines = [news, format!("To {what}, connect the dongle to a PC. The README shows how.")];
 
         self.back();
-        self.write_around("Home Wi-Fi", TITLE, 640, 53, self.colors.text);
+        self.write_around("Home Wi-Fi", TITLE, 640, 53, WHITE);
         for (foot, line) in [111, 138].into_iter().zip(lines) {
-            self.canvas.write(&line, QUIET, 44, foot, self.colors.quiet);
+            self.canvas.write(&line, QUIET, 44, foot, GRAY);
         }
         if let Some(home) = &self.settings.home {
             let [field, text] = self.field(Item::ForgetHome);
@@ -171,10 +158,10 @@ impl Look<'_> {
         let height = 192 + 31 * lines.len() as i32;
         let top = (HEIGHT as i32 - height) / 2;
 
-        self.canvas.fill([280, top, 720, height], 37, self.colors.page);
-        self.write_around(title, TITLE, 640, top + 56, self.colors.text);
+        self.canvas.fill([280, top, 720, height], 37, PAGE);
+        self.write_around(title, TITLE, 640, top + 56, WHITE);
         for (number, line) in (0..).zip(lines) {
-            self.write_around(line, QUESTION, 640, top + 97 + 31 * number, self.colors.text);
+            self.write_around(line, QUESTION, 640, top + 97 + 31 * number, WHITE);
         }
         for (left, item, answer) in [(312, Item::Cancel, "Cancel"), (647, item, answer)] {
             let [field, text] = self.field(item);
@@ -197,20 +184,14 @@ impl Look<'_> {
 }
 
 pub fn draw(page: &Page, settings: &Settings) -> Vec<Pixel> {
-    let colors;
-    if page.is_night {
-        colors = &NIGHT;
-    } else {
-        colors = &DAY;
-    }
-    let mut look = Look { canvas: Canvas::new(&page.stamps), colors, focus: None, iphone: &page.iphone, settings };
-    look.canvas.fill([0, 0, WIDTH as i32, HEIGHT as i32], 37, colors.page);
+    let mut look = Look { canvas: Canvas::new(&page.stamps), focus: None, iphone: &page.iphone, settings };
+    look.canvas.fill([0, 0, WIDTH as i32, HEIGHT as i32], 37, PAGE);
 
     let (view, item) = page.views[page.views.len() - 1];
     // It stands in front of what it was asked on
     if let View::Question(_) = view {
         look.show(page.views[page.views.len() - 2].0);
-        look.canvas.darken(colors.veil);
+        look.canvas.darken(VEIL);
     }
     look.focus = Some(item);
     look.show(view);

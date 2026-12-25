@@ -478,9 +478,6 @@ impl Session {
                     && let Some(Value::Map(new)) = command.get("params") {
                     said.extend(new.clone());
                 }
-                if let Some(Shown { page, .. }) = &mut self.page {
-                    page.set_night(says(&self.description, "nightMode"));
-                }
             }
             _ => println!("the car says {kind}"),
         }
@@ -521,7 +518,8 @@ impl Session {
                 iphone.tell(&plist::write(&map([("type", "requestUI".into())])), false);
             }
             Order::Limit => {
-                let is_limited = !settings.has_full_access && says(&self.description, "limitedUI");
+                let limit = self.description.as_ref().and_then(|said| said.get("limitedUI"));
+                let is_limited = !settings.has_full_access && limit == Some(&true.into());
                 let params = map([("limitedUI", is_limited.into())]);
                 iphone.tell(&plist::write(&map([("params", params), ("type", "setLimitedUI".into())])), false);
             }
@@ -636,7 +634,7 @@ impl Session {
                 if is_icon && self.touchpad.is_some() {
                     println!("our icon was pressed");
                     iphone.tell(&modes::ask_for_screen(true), false);
-                    let page = Page::new(iphone.name(), says(&self.description, "nightMode"), settings);
+                    let page = Page::new(iphone.name(), settings);
                     self.page = Some(Shown { menu: body, page, stage: Stage::Asked(Instant::now() + SCREEN_LIMIT) });
                     return;
                 }
@@ -749,11 +747,6 @@ impl Session {
 // Where the car's stream for sound of that kind is among the speakers
 fn place(kind: i64) -> usize {
     (kind - MAIN) as usize
-}
-
-// Whether the car has said so about itself, such as that it's night
-fn says(description: &Option<Value>, what: &str) -> bool {
-    description.as_ref().and_then(|said| said.get(what)) == Some(&true.into())
 }
 
 fn streams(stream: Value) -> Value {

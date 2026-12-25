@@ -224,7 +224,7 @@ class DriveTest(Drive):
 
         self.drive("0", "1.4 picture\n4.5 leave\n", song="0.3 1.65 2.3 3.8")
 
-        # The first part ends between two bursts, so it had four of them
+        # The first part ends between two bursts, so it had three of them
         check_song(self, self.folder, 0, 0.65, 1.05)
         check_song(self, self.folder, 3 * BURST, 0.8, 1.2, number=2)
         # The iPhone gave the sound away, so the car got it back at once and not a second later
@@ -305,14 +305,14 @@ class DriveTest(Drive):
         self.assertEqual((info["limitedUI"], info["limitedUIElements"], info["nightMode"]), (False, [], True))
 
     def test_our_page(self):
-        # One step to the right, night, and back to CarPlay
-        self.drive("0", (
-            "1.4 picture\n2.4 touch 60 100\n2.5 touch 130 110\n2.6 lift\n2.7 night\n2.9 back\n4.3 leave\n"), taps="1.9")
+        # One step to the right, and back to CarPlay
+        self.drive(
+            "0", "1.4 picture\n2.4 touch 60 100\n2.5 touch 130 110\n2.6 lift\n2.9 back\n4.3 leave\n", taps="1.9")
         _, commands, _ = self.iphone()
 
         self.check_films((10, 45), PAGE, (60, 60))
-        # Black, and then the page in two parts, the step, and the night in two parts
-        self.assertEqual(len(set(pictures(self.folder / "kept" / "picture-2.h264"))), 6)
+        # Black, and then the page in two parts, and the step
+        self.assertEqual(len(set(pictures(self.folder / "kept" / "picture-2.h264"))), 4)
         self.check_screen_stays()
         # Of all the reports the iPhone only hears what's let go
         self.assertEqual(
