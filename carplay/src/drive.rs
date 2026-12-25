@@ -13,6 +13,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
+use std::process::Command;
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
@@ -437,6 +438,11 @@ fn port_in(said: &Value, name: &str) -> u16 {
     said.get(name).unwrap().number().unwrap() as u16
 }
 
+// The made-up iPhone's way to us, in a network that only this drive has
+fn switch_wifi(how: &str) {
+    assert!(Command::new("ip").args(["link", "set", "lo", how]).status().unwrap().success());
+}
+
 fn times(all: &str) -> Vec<Duration> {
     all.split_whitespace().map(|seconds| Duration::from_secs_f64(seconds.parse().unwrap())).collect()
 }
@@ -448,7 +454,8 @@ fn times(all: &str) -> Vec<Duration> {
 // seconds after it came the iPhone speaks each time. TAPS says how many after that our icon is pressed, and with
 // STUBBORN the iPhone keeps its screen then. LOAN says from when to when it borrows the screen, or from when on it
 // takes it, and with KEEPS_LOAN it keeps a borrowed one for good. With FULL_ACCESS that's switched on, and DONGLE_PAGE
-// is the folder with what page/ has drawn
+// is the folder with what page/ has drawn. With WIFI the iPhone's connections are cut for that many seconds when it
+// leaves, and nobody says goodbye
 #[test]
 #[ignore = "tests/carplay/test_drive.py runs it"]
 fn a_drive() {
@@ -475,6 +482,7 @@ fn a_drive() {
         taps: times(&env::var("TAPS").unwrap_or_default()).into(),
         times: times(&env::var("SONG").unwrap()).chunks(2).map(|part| [part[0], part[1]]).collect(),
     };
+    let cut = env::var("WIFI").ok().map(|seconds| times(&seconds)[0]);
     let times = times(&env::var("IPHONE").unwrap());
     let mut settings = Settings {
         has_full_access: env::var("FULL_ACCESS").is_ok(),
@@ -523,7 +531,13 @@ fn a_drive() {
                     let end = visit.get(1).map(|time| start + *time);
                     while iphone.work() {
                         if end.is_some_and(|end| end <= Instant::now()) {
-                            iphone.ask("TEARDOWN /1", &Value::Nothing);
+                            if let Some(cut) = cut {
+                                switch_wifi("down");
+                                thread::sleep(cut);
+                                switch_wifi("up");
+                            } else {
+                                iphone.ask("TEARDOWN /1", &Value::Nothing);
+                            }
                             break;
                         }
                         thread::sleep(PAUSE);

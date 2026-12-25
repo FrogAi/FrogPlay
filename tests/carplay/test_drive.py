@@ -178,6 +178,11 @@ class DriveTest(Drive):
         check_microphone(self, self.folder / "heard-0", 24000, 13 - (opened - begun) - 0.06)
         self.check_films((60, 60))
 
+    def test_a_car_that_answers_nothing_more(self):
+        log = self.drive("0", "", "--at-once", "--first-sound", "never", speech="telephony 0.3")
+
+        self.assertIn("the car's turn ends: the car didn't answer in time", log)
+
     def test_a_direction_over_a_song(self):
         make_song(self.folder / "song.aac", 4)
         make_speech(self.folder, 16000)
@@ -269,6 +274,12 @@ class DriveTest(Drive):
         # One stream has both, and it's heard within half a second. The Lexus itself takes 35 ms until then
         self.assertEqual(len(self.ends("sound")), 1)
         self.assertLess(self.opens_sound()[0] + 0.032 + begin - self.gives_sound(modes.PHONE)[-1], 0.5 - 0.035)
+
+    def test_a_silent_car(self):
+        # Longer than it waits for something from us (airplay.py)
+        self.drive("0", "1.4 picture\n40 leave\n")
+
+        self.check_films((60, 60))
 
     def test_a_song(self):
         make_song(self.folder / "song.aac", 4)
@@ -416,6 +427,16 @@ class DriveTest(Drive):
         self.drive("2", "1.6 picture\n3.8 leave\n")
 
         self.check_films((60, 60))
+
+    def test_the_iphone_leaves_without_a_goodbye(self):
+        self.drive("0 2 14.5", "17 leave\n", "--at-once", WIFI="12")
+
+        self.check_films((40, 60), (60, 60))
+        end, *_ = self.ends("picture")
+        # It left after 2 s and counts as gone 10 later. Without that, the car had its screen back after 15.8
+        self.assertLess(self.lines[end]["time"], 14)
+        said = next(line["body"] for line in self.lines[end:] if line["what"] == "POST /command")
+        self.assertEqual((said["type"], said["params"]["resources"][0]["entity"]), ("modesChanged", modes.CAR))
 
     def test_the_iphone_leaves_and_comes_back(self):
         make_song(self.folder / "song.aac", 4)

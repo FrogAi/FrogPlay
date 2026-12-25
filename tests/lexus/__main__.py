@@ -18,7 +18,8 @@ def main():
     parser.add_argument("--chip", choices=chip.CHIPS, default="older", help="the kind of chip it signs in with")
     parser.add_argument("--early", metavar=("ADDRESS", "PORT"), nargs=2,
                         help="ask for CarPlay there before looking for the phone's service")
-    parser.add_argument("--first-sound", choices=["late", "refused"], help="what becomes of the first stream for sound")
+    parser.add_argument("--first-sound", choices=["late", "never", "refused"],
+                        help="what becomes of the first stream for sound. With `never` the car answers nothing more")
     parser.add_argument("--script", help="what it does by hand, as hands.py describes it")
     parser.add_argument("--wants-proof", choices=["at-once", "later"],
                         help="when to refuse a phone that skips the chip's proof")

@@ -310,6 +310,10 @@ class Session:
                         break
                     if self.car.first_sound and method == "SETUP" and self.opens_sound(body):
                         first_sound, self.car.first_sound = self.car.first_sound, None
+                        if first_sound == "never":
+                            self.car.unfinished = False
+                            await reader.read()
+                            break
                         if first_sound == "refused":
                             await asyncio.sleep(REFUSES_AFTER)
                             self.car.kept.note("car", "refused")

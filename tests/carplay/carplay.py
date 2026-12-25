@@ -48,12 +48,11 @@ def prepared(seconds, kept, *more):
     return linux, files, arguments, records.write_settings(kept).ljust(SIZE, b"\xff")
 
 
-def run(seconds, settings, car=None):
+def run(seconds, settings, car=None, *more):
     # Gives the log with its times and without anyone's address. Whoever has an iPhone's key could pass for it, so what
     # an iPhone gave when it paired only goes into the folder `settings`. `car` plays the car beside it
     # (lexus_by_usb.py), whose description may be in that folder too
     kept = {"country": b"US"} | {file.name: file.read_bytes() for file in settings.iterdir() if file.name != "car"}
-    more = []
     if car:
         more = ["car"]
     linux, files, arguments, storage = prepared(seconds, kept, *more)

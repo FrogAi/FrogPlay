@@ -20,6 +20,8 @@ FOUND = 1 << 3
 PAIRABLE = 1 << 4
 # On, open to calls, pairs without a number, and Bluetooth's older kind, which CarPlay uses
 SET_UP = 1 << 0 | 1 << 1 | 1 << 6 | 1 << 7
+# The limit in docs/design.md from a crash to a picture is 10 s, and the car takes 4.7 of them
+AGAIN = 10 - 4.7
 # How long one call looks for the iPhone
 CALL = 5.12
 # Chosen
@@ -34,16 +36,26 @@ class DongleCarplayTest(unittest.TestCase):
 
         self.assertEqual(int(settings, 16) & ~ANY, wanted, settings)
 
-    def run_carplay(self, iphone=None, car=None):
+    def run_carplay(self, iphone=None, car=None, *more):
         with tempfile.TemporaryDirectory() as folder:
             settings = Path(folder)
             shutil.copy(Path(os.environ["DONGLE_SETTINGS"]) / "serial", settings)
             if iphone:
                 (settings / "iphone").write_bytes(iphone)
-            log = carplay.run(SECONDS, settings, car)
+            log = carplay.run(SECONDS, settings, car, *more)
 
         self.assertIn(f"carplay ran for {SECONDS} seconds", log)
         return log
+
+    def test_a_killed_one_is_ready_again(self):
+        log = self.run_carplay(None, None, "killed")
+
+        killed, ready = (
+            [float(time) for time in re.findall(rf"\[ *([0-9.]+)\] {line}", log)]
+            for line in ["carplay is killed", "the dongle is ready"])
+        self.assertEqual((len(killed), len(ready)), (5, 6))
+        for before, after in zip(killed, ready[1:]):
+            self.assertLess(after - before, AGAIN)
 
     def test_anyone_may_pair_without_an_iphone(self):
         log = self.run_carplay()
