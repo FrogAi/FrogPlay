@@ -115,8 +115,7 @@ impl Display {
         // The car only listens here
         while self.line.read()? {}
         if self.sign <= Instant::now() {
-            let sign = self.sign();
-            self.line.send(&sign);
+            self.line.send(&self.sign());
             self.sign += SIGN_PAUSE;
             self.bytes = 0;
             self.pictures = 0;

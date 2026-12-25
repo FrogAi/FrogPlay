@@ -72,8 +72,7 @@ class UpdateTest(unittest.TestCase):
         publisher = folder / "publisher"
         public = KEY.public_key().public_bytes_raw().hex()
         publisher.write_text(f"https://{pc()}:{self.server.server_port}/latest/download/update.bin\n{public}\n")
-        linux = Path(os.environ["DONGLE_SWAP_LINUX"])
-        self.programs = emulator.programs(linux, "start_update.rs", {
+        self.programs = emulator.programs(Path(os.environ["DONGLE_SWAP_LINUX"]), "start_update.rs", {
             "/files/carplay": build.for_dongle(carplay.CRATE, "carplay"),
             "/files/publisher": publisher,
         })

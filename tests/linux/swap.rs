@@ -36,7 +36,6 @@ use std::{env, fs, io, iter, thread};
 
 use clock_chip::ClockChip;
 use dongle::Port;
-use gadget::{make_gadget, wait_until};
 use linux::Kind;
 use networks::{CarNetwork, HOTSPOT};
 
@@ -86,7 +85,7 @@ impl Car {
     fn new() -> Self {
         // carplay takes any network but this one for the car's, and here the car's own end is in the same Linux
         let network = ["ifname", &HOTSPOT.replace('0', "%d")];
-        let port = make_gadget(CAR, &[("ffs.functionfs", None), ("ncm.0", Some(network))]);
+        let port = gadget::make_gadget(CAR, &[("ffs.functionfs", None), ("ncm.0", Some(network))]);
 
         fs::create_dir("/dev/accessory").unwrap();
         set_up::mount_at(c"/dev/accessory", c"functionfs");
@@ -114,7 +113,7 @@ impl Car {
             self.to_dongle.write_all(&vec![1; size]).unwrap();
             let parts = parts_of(size, || {
                 let mut data = None;
-                wait_until(LIMIT, || {
+                gadget::wait_until(LIMIT, || {
                     data = linux::read(turn).unwrap();
                     data.is_some()
                 });
@@ -205,7 +204,7 @@ fn main() {
 
     // The emulator has the dongle's own port too, with nothing on it
     let turns = cable::run(Port::new("dummy_udc.1".into()), "0123456789abcdef0123456789abcdef01234567");
-    wait_until(Duration::MAX, || device(APPLE).is_some());
+    gadget::wait_until(Duration::MAX, || device(APPLE).is_some());
 
     let iphone = device(APPLE).unwrap();
     println!(
@@ -231,11 +230,11 @@ fn main() {
         let file = open(&iphone);
         ask(&file, 0xc0, 0x53, 0, 4);
         ask(&file, 0x40, 0x51, 1, 0);
-        wait_until(Duration::MAX, || !iphone.exists());
+        gadget::wait_until(Duration::MAX, || !iphone.exists());
         println!("the iPhone left");
 
         let mut turn = None;
-        wait_until(Duration::MAX, || {
+        gadget::wait_until(Duration::MAX, || {
             turn = linux::accepted(&turns);
             turn.is_some()
         });
@@ -244,7 +243,7 @@ fn main() {
         car.come();
         if linux::read(&mut turn).is_err() {
             println!("the turn was over before the car came");
-            wait_until(Duration::MAX, || device(APPLE).is_some());
+            gadget::wait_until(Duration::MAX, || device(APPLE).is_some());
             println!("the iPhone is back");
 
             // As `init` leaves it once a start is good. The restart comes before the wait is over
@@ -259,10 +258,10 @@ fn main() {
         linux::open_at(Kind::Networks, &networks::ADDRESS_NEWS).write_all(&networks::switch_on(own)).unwrap();
         let start = Instant::now();
         // One that's there already counts too. In the drives of tests/carplay/test_drive.py it comes later
-        assert!(wait_until(LIMIT, || Path::new("/sys/class/net/usb0").exists()), "Linux never saw the network");
+        assert!(gadget::wait_until(LIMIT, || Path::new("/sys/class/net/usb0").exists()), "Linux never saw the network");
         let mut network = CarNetwork::new();
         let mut there = None;
-        assert!(wait_until(LIMIT, || {
+        assert!(gadget::wait_until(LIMIT, || {
             there = network.work().unwrap();
             there.is_some()
         }), "the network never came");
@@ -273,7 +272,7 @@ fn main() {
         send_film(number);
         if leaves {
             car.leave();
-            assert!(wait_until(LIMIT, || linux::read(&mut turn).is_err()), "the turn goes on");
+            assert!(gadget::wait_until(LIMIT, || linux::read(&mut turn).is_err()), "the turn goes on");
             println!("the turn ended with the car");
         } else {
             // It's still there, and takes nothing anymore
@@ -281,7 +280,7 @@ fn main() {
         }
         drop(turn);
 
-        wait_until(Duration::MAX, || device(APPLE).is_some());
+        gadget::wait_until(Duration::MAX, || device(APPLE).is_some());
         println!("the iPhone is back");
     }
 }

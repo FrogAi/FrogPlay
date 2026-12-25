@@ -19,13 +19,15 @@ class Dongle:
         backup = bytearray(random.Random(1).randbytes(flash.SIZE))
         start, end = install.place("loader")
         backup[start:end] = build.image(backup[start + build.HEADER.size:end])
+
+        self.starts = 0
+
         self.backup = bytes(backup)
         self.cuts = {}
         # Of each version, what lies beside its Linux
         self.files = {}
         self.loaders = []
         self.now = bytearray(self.backup)
-        self.starts = 0
         self.stops_at = None
         self.words = {}
         self.writes = []

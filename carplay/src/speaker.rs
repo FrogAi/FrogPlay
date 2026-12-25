@@ -95,8 +95,11 @@ impl Stream {
     /// Lexus 32 ms until it's heard
     pub fn wanted(&self, socket: &UdpSocket) -> Value {
         let mut wanted = map([
-            ("audioFormat", self.number.into()), ("audioLatencyMs", 32.into()),
-            ("audioType", self.purpose.as_str().into()), ("type", self.kind.into())]);
+            ("audioFormat", self.number.into()),
+            ("audioLatencyMs", 32.into()),
+            ("audioType", self.purpose.as_str().into()),
+            ("type", self.kind.into()),
+        ]);
         if self.with_microphone && let Value::Map(wanted) = &mut wanted {
             let port = i64::from(socket.local_addr().unwrap().port());
             wanted.extend([("dataPort".into(), port.into()), ("input".into(), true.into())]);
@@ -205,13 +208,18 @@ mod tests {
     fn a_car_gets_the_iphones_rate_or_its_own_best() {
         let format = |kind: i64, purpose: &str, listed: i64, heard: i64| {
             map([
-                ("audioInputFormats", heard.into()), ("audioOutputFormats", listed.into()),
-                ("audioType", purpose.into()), ("type", kind.into())])
+                ("audioInputFormats", heard.into()),
+                ("audioOutputFormats", listed.into()),
+                ("audioType", purpose.into()),
+                ("type", kind.into()),
+            ])
         };
         // As the Lexus has them, but for a microphone that's worse
-        let car = map([("audioFormats", vec![
-            format(MAIN, "alert", 0x8800, 0), format(MAIN, "telephony", 0x54, 0x14),
-            format(OVER, "default", 0x4400, 0)].into())]);
+        let car = map([
+            ("audioFormats", vec![
+                format(MAIN, "alert", 0x8800, 0), format(MAIN, "telephony", 0x54, 0x14),
+                format(OVER, "default", 0x4400, 0)].into()),
+        ]);
         let number = |kind, wish| Stream::new(&car, kind, &wish).map(|stream| stream.number);
 
         assert_eq!(number(MAIN, wish(false, 48_000, "alert")), Some(0x8000));

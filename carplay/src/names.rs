@@ -136,11 +136,8 @@ pub fn records(device: &str, id: &str) -> Vec<u8> {
     let texts = [
         format!("deviceid={device}"),
         // The lower half comes first
-        format!("features={:#x},{:#x}", FEATURES as u32, FEATURES >> 32),
-        "flags=0x4".into(),
-        format!("pi={id}"),
-        format!("srcvers={VERSION}"),
-    ];
+        format!("features={:#x},{:#x}", FEATURES as u32, FEATURES >> 32), "flags=0x4".into(), format!("pi={id}"),
+        format!("srcvers={VERSION}")];
     let texts: Vec<_> = texts.iter().flat_map(|text| label(text)).collect();
 
     answer(&[
@@ -332,8 +329,7 @@ mod tests {
             (service(), POINTER, instance()),
             (small(instance()), PLACE, [vec![0, 0, 0, 0, 0x1b, 0x58], host()].concat()),
             (small(instance()), TEXT, texts),
-            (host(), ADDRESS, DONGLE.octets().to_vec()),
-        ]);
+            (host(), ADDRESS, DONGLE.octets().to_vec())]);
     }
 
     #[test]
@@ -349,7 +345,6 @@ mod tests {
             (small(instance.clone()), PLACE, [vec![0, 0, 0, 0, 0xea, 0x60], host.clone()].concat()),
             (small(instance), TEXT, b"\x14id=02:00:00:00:00:01\x11srcvers=566.25.21".to_vec()),
             (small(host), LONG_ADDRESS, address.octets().to_vec()),
-            (small(name(&["iPhone", "_device-info", "_tcp", "local"])), TEXT, b"\x0bmodel=D63AP".to_vec()),
-        ]);
+            (small(name(&["iPhone", "_device-info", "_tcp", "local"])), TEXT, b"\x0bmodel=D63AP".to_vec())]);
     }
 }

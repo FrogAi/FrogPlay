@@ -24,9 +24,10 @@ WHOLE = 5  # The kind of H.264 unit that a picture without older ones is made of
 
 class Film:
     def __init__(self, decryptor, clock, info, report):
+        self.has_settings = False
+
         self.alive = 0
         self.frames = 0
-        self.has_settings = False
 
         self.buffer = bytearray()
 

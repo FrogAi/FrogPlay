@@ -92,8 +92,12 @@ pub fn ask_for_screen(is_wanted: bool) -> Vec<u8> {
     let wish;
     if is_wanted {
         wish = map([
-            ("borrowConstraint", 100.into()), ("resourceID", SCREEN.into()), ("takeConstraint", 500.into()),
-            ("transferPriority", 500.into()), ("transferType", TAKE.into())]);
+            ("borrowConstraint", 100.into()),
+            ("resourceID", SCREEN.into()),
+            ("takeConstraint", 500.into()),
+            ("transferPriority", 500.into()),
+            ("transferType", TAKE.into()),
+        ]);
     } else {
         wish = map([("resourceID", SCREEN.into()), ("transferType", GIVE.into())]);
     }

@@ -316,10 +316,12 @@ impl Streams {
 
                 let number = name.number()?;
                 let sound = Sound::new(&self.secret, number, self.iphone, music, hold, with_microphone);
-                let mut microphone = None;
+                let microphone;
                 if with_microphone {
                     let iphone = (self.iphone, asked.get("dataPort")?.number()?.try_into().ok()?).into();
                     microphone = Some(Microphone::new(&self.secret, number, rate, sound.socket(), iphone));
+                } else {
+                    microphone = None;
                 }
 
                 let [data, control] = sound.ports().map(port);

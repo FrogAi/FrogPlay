@@ -27,8 +27,7 @@ NORMAL = [
     b"boot_normal=sunxi_flash read 0x4007f800 ${boot_partition};bootm 0x4007f800",
     b"boot_partition=boot",
     b"bootcmd=run setargs_nor boot_normal",
-    b"ly_boot_mode=normal",
-]
+    b"ly_boot_mode=normal"]
 
 # Where the few instructions go that start OP-TEE, in memory that nobody uses until Linux runs (chosen)
 START = 0x40100000

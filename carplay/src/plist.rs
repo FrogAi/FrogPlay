@@ -39,14 +39,15 @@ pub enum Value {
 }
 
 struct Reader<'data> {
-    data: &'data [u8],
     // How many lists may still begin inside the one that's being read, and how many objects may still be read. A small
     // list can name itself over and over
     deeper: usize,
     left: usize,
     name_size: usize,
-    places: &'data [u8],
     place_size: usize,
+
+    data: &'data [u8],
+    places: &'data [u8],
 }
 
 impl From<bool> for Value {
@@ -206,7 +207,7 @@ pub fn read(data: &[u8]) -> Option<Value> {
     }
     let places = data.get(unsigned(&end[24..])?..data.len() - END)?;
 
-    Reader { data, deeper: DEEPEST, left: data.len(), name_size, places, place_size }.object(unsigned(&end[16..24])?)
+    Reader { deeper: DEEPEST, left: data.len(), name_size, place_size, data, places }.object(unsigned(&end[16..24])?)
 }
 
 pub fn write(value: &Value) -> Vec<u8> {

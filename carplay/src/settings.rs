@@ -25,7 +25,7 @@ const DAY: i64 = 24 * 60 * 60;
 pub struct Settings {
     /// The pairing goes, and then the dongle has to start again
     pub forgets_iphone: bool,
-    /// The iPhone hears nothing of what the car doesn't allow while it's driving
+    /// The iPhone hears that the car limits nothing, also while it's driving
     pub has_full_access: bool,
     pub has_updates: bool,
     pub wants_restart: bool,

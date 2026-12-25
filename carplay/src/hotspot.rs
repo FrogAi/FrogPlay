@@ -14,7 +14,7 @@ use aws_lc_rs::pbkdf2;
 use crate::addresses::{ASKER, Addresses, Answer, DEVICE, DONGLE, GIVER, SHARED};
 use crate::linux::{self, Kind, Waits};
 use crate::names::{self, EVERYONE};
-use crate::networks::{self, HOTSPOT, IPV4, NETWORK_HEAD, find, message, part};
+use crate::networks::{self, HOTSPOT, IPV4, NETWORK_HEAD};
 use crate::pairing::NAME;
 
 // Those that are always the same
@@ -157,9 +157,7 @@ impl Hotspot {
         let device = device.map(|byte| format!("{byte:02X}")).join(":");
         let records = names::records(&device, &self.id);
 
-        let said = OwnedFd::from(said).into();
-
-        Running { open: false, number, device, records, said, hostapd, names, requests }
+        Running { open: false, number, device, records, said: OwnedFd::from(said).into(), hostapd, names, requests }
     }
 
     // What Linux says about its networks, of which one can hold several messages
@@ -168,7 +166,7 @@ impl Hotspot {
         for (kind, body) in networks::each(messages).expect("a network's setting failed") {
             if kind == networks::NEW_NETWORK && let Some((number, name)) = networks::named(body)
                 && name == HOTSPOT.as_bytes() {
-                let device = find(&body[NETWORK_HEAD..], DEVICE_PART).unwrap().try_into().unwrap();
+                let device = networks::find(&body[NETWORK_HEAD..], DEVICE_PART).unwrap().try_into().unwrap();
                 // Linux's IFF_LOWER_UP is bit 16: mac80211 sets it when the first beacon goes out
                 self.changed(number, device, body[10] & 1 != 0);
             }
@@ -190,9 +188,10 @@ impl Running {
             neighbor.extend(self.number.to_ne_bytes());
             neighbor.extend(4_u16.to_ne_bytes());
             neighbor.extend([0, 0]);
-            neighbor.extend(part(1, &answer.to.octets()));
-            neighbor.extend(part(2, &device));
-            networks.write_all(&message(networks::NEW_NEIGHBOR, networks::NEW_OR_CHANGED, &neighbor)).unwrap();
+            neighbor.extend(networks::part(1, &answer.to.octets()));
+            neighbor.extend(networks::part(2, &device));
+            networks.write_all(
+                &networks::message(networks::NEW_NEIGHBOR, networks::NEW_OR_CHANGED, &neighbor)).unwrap();
         }
         linux::send(&self.requests, &answer.message, (answer.to, ASKER));
         if answer.settled {

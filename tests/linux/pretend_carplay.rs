@@ -23,7 +23,6 @@ use std::time::Duration;
 use std::{env, fs, thread};
 
 use linux::Kind;
-use watchdog::{feed, open_watchdog};
 
 // How long `init` gets for what it does each time, a hundred times what it takes (chosen)
 const PAUSE: Duration = Duration::from_millis(500);
@@ -43,9 +42,9 @@ fn look(when: &str) {
 
 // Until `init` ends it
 fn wait() {
-    let mut watchdog = open_watchdog();
+    let mut watchdog = watchdog::open_watchdog();
     loop {
-        feed(&mut watchdog);
+        watchdog::feed(&mut watchdog);
         thread::sleep(Duration::from_secs(1));
     }
 }

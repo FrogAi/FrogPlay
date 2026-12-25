@@ -62,16 +62,22 @@ class LoaderTest(unittest.TestCase):
             "b hung": (a | b | both, B | FIRST_TRY, 1),
             "both hang": (a | b | both, 0, 3),
             "newest in the first block": (a | b | {
-                BLOCKS[0]: record(3, b, a), BLOCKS[1]: record(1, a, b) + record(2, a, b)}, 0, 1),
+                BLOCKS[0]: record(3, b, a),
+                BLOCKS[1]: record(1, a, b) + record(2, a, b),
+            }, 0, 1),
             "newest in the second block": (a | b | {
-                BLOCKS[0]: record(1, a, b) + record(2, a, b), BLOCKS[1]: record(3, b, a)}, 0, 1),
+                BLOCKS[0]: record(1, a, b) + record(2, a, b),
+                BLOCKS[1]: record(3, b, a),
+            }, 0, 1),
             "newest is cut short": (a | b | {
-                BLOCKS[0]: record(1, a, b) + record(2, b, a)[:32].ljust(64, b"\xff")}, 0, 1),
+                BLOCKS[0]: record(1, a, b) + record(2, b, a)[:32].ljust(64, b"\xff"),
+            }, 0, 1),
             "no copy": ({BLOCKS[0]: record(1, {}, {})}, 0, 1),
             "no record": (a | b, 0, 1),
             "planned restart": (a | b | both, B | PLANNED, 1),
             "record behind a damaged one": (a | b | {
-                BLOCKS[0]: record(1, a, b)[:32].ljust(64, b"\xff") + record(2, b, a)}, 0, 1),
+                BLOCKS[0]: record(1, a, b)[:32].ljust(64, b"\xff") + record(2, b, a),
+            }, 0, 1),
             "record in the last place": (a | b | {BLOCKS[1]: record(1, a, b) * 1023 + record(2, b, a)}, 0, 1),
             "runs well": (good_a | b | {BLOCKS[0]: record(1, good_a, b)}, 0, 3),
             "trial": (trial | {BLOCKS[0]: record(1, trial, {})}, 0, 1),

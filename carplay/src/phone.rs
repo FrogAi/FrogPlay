@@ -86,10 +86,10 @@ pub fn start(password: &str, device: &str, id: &str) -> Vec<u8> {
     let hotspot = [
         text(0, NAME), text(1, password), parameter(2, &[hotspot::channel()]), text(3, &DONGLE.to_string()),
         parameter(4, &ENCRYPTION)];
-    let port = u32::from(PORT).to_be_bytes();
 
-    iap2::message(
-        START, &[parameter(1, &hotspot.concat()), parameter(2, &port), text(3, device), text(4, id), text(5, VERSION)])
+    iap2::message(START, &[
+        parameter(1, &hotspot.concat()), parameter(2, &u32::from(PORT).to_be_bytes()), text(3, device), text(4, id),
+        text(5, VERSION)])
 }
 
 /// The iPhone's time, if that's what the `message` says: the seconds since 1970, and how many more it is there
@@ -111,21 +111,13 @@ fn identification(address: [u8; ADDRESS], offer: &Offer) -> Vec<Vec<u8>> {
     let mut parts = vec![
         text(0, NAME),
         // Model, maker, number and versions
-        text(1, "U2-Air"),
-        text(2, NAME),
-        text(3, &address.map(|byte| format!("{byte:02x}")).concat()),
-        text(4, env!("CARGO_PKG_VERSION")),
-        text(5, "1"),
-        numbers(6, &[SENT.as_slice(), &offer.sent].concat()),
+        text(1, "U2-Air"), text(2, NAME), text(3, &address.map(|byte| format!("{byte:02x}")).concat()),
+        text(4, env!("CARGO_PKG_VERSION")), text(5, "1"), numbers(6, &[SENT.as_slice(), &offer.sent].concat()),
         numbers(7, &[TAKEN.as_slice(), &offer.taken].concat()),
         // It gives the iPhone no power, and takes none from it
-        parameter(8, &[0]),
-        parameter(9, &[0, 0]),
+        parameter(8, &[0]), parameter(9, &[0, 0]),
         // The language now, and the only one there is
-        text(12, "en"),
-        text(13, "en"),
-        parameter(17, &bluetooth.concat()),
-    ];
+        text(12, "en"), text(13, "en"), parameter(17, &bluetooth.concat())];
     parts.extend(offer.places.as_ref().map(|places| parameter(22, places)));
     parts.push(parameter(24, &carplay.concat()));
 

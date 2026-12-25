@@ -20,7 +20,7 @@ const NEVER_AGREED: [&str; 3] = ["hevcInfo", "mainBufferedInfo", "vehicleStatePr
 
 /// `car` is its own answer to the same question, and `claims` is what it has a hold on by now. `device` is our Wi-Fi's
 /// address and `bluetooth` our Bluetooth's, both in letters, and `id` is the one that we pair with. `icons` are the
-/// ones for our page, by how wide and high they are. With full access the iPhone hears of none of the car's limits
+/// ones for our page, by how wide and high they are. With full access the iPhone hears that the car limits nothing
 pub fn tell(
     car: &Value, claims: &[Value], device: &str, bluetooth: &str, id: &str, icons: &[(i64, Vec<u8>)],
     has_full_access: bool) -> Value {
@@ -98,8 +98,11 @@ fn formats() -> Value {
 fn icon(icons: &[(i64, Vec<u8>)]) -> Value {
     let icons: Vec<_> = icons.iter().map(|(size, picture)| {
         map([
-            ("heightPixels", (*size).into()), ("imageData", Value::Data(picture.clone())), ("prerendered", true.into()),
-            ("widthPixels", (*size).into())])
+            ("heightPixels", (*size).into()),
+            ("imageData", Value::Data(picture.clone())),
+            ("prerendered", true.into()),
+            ("widthPixels", (*size).into()),
+        ])
     }).collect();
 
     map([("oemIconLabel", "Dongle".into()), ("oemIconVisible", 1.into()), ("oemIcons", icons.into())])
@@ -123,9 +126,11 @@ fn modes(claims: &[Value]) -> Value {
         ("initialPermanentEntity", vec![
             map([("permanentEntity", 1.into()), ("resourceID", 1.into())]),
             map([
-                ("borrowConstraint", 100.into()), ("permanentEntity", 2.into()), ("resourceID", 2.into()),
-                ("takeConstraint", 100.into())]),
-        ].into()),
+                ("borrowConstraint", 100.into()),
+                ("permanentEntity", 2.into()),
+                ("resourceID", 2.into()),
+                ("takeConstraint", 100.into()),
+            ])].into()),
         ("reasonStr", "".into()),
         ("resources", claims.to_vec().into()),
     ])
@@ -165,11 +170,17 @@ mod tests {
     #[test]
     fn it_says_only_what_the_iphone_may_know() {
         let said = told(&map([
-            ("displays", vec!["first".into(), "second".into()].into()), ("hevcInfo", map([])),
-            ("limitedUI", true.into()), ("oemIconLabel", "kept".into()), ("vehicleStateProtocolInfo", map([]))]));
+            ("displays", vec!["first".into(), "second".into()].into()),
+            ("hevcInfo", map([])),
+            ("limitedUI", true.into()),
+            ("limitedUIElements", vec!["musicLists".into()].into()),
+            ("oemIconLabel", "kept".into()),
+            ("vehicleStateProtocolInfo", map([])),
+        ]));
 
         assert_eq!(said.get("displays"), Some(&vec!["first".into()].into()));
         assert_eq!(said.get("limitedUI"), Some(&false.into()));
+        assert_eq!(said.get("limitedUIElements"), Some(&vec!["musicLists".into()].into()));
         assert_eq!(said.get("modes").unwrap().get("resources"), Some(&vec!["held".into()].into()));
         assert_eq!(said.get("oemIconLabel"), Some(&"kept".into()));
         assert_eq!(said.get("hevcInfo").or(said.get("vehicleStateProtocolInfo")), None);

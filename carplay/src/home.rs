@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::addresses::{self, ASKER, DEVICE, GIVER, Given};
 use crate::linux::{self, Kind};
-use crate::networks::{self, HOTSPOT, IPV4, message, part};
+use crate::networks::{self, HOTSPOT, IPV4};
 use crate::random;
 
 // How long it takes at most to join and to get an address, and when to ask again (chosen)
@@ -55,9 +55,9 @@ fn live(given: &Given) -> io::Result<()> {
 
     // To everywhere else, in the main table, set by a program, and to one other end at a time
     let mut way = vec![IPV4, 0, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0];
-    way.extend(part(5, &given.router.octets()));
+    way.extend(networks::part(5, &given.router.octets()));
     linux::open_at(Kind::Networks, &linux::NEWS)
-        .write_all(&message(networks::NEW_WAY, networks::NEW_OR_CHANGED, &way))?;
+        .write_all(&networks::message(networks::NEW_WAY, networks::NEW_OR_CHANGED, &way))?;
 
     fs::create_dir_all("/etc")?;
     fs::write("/etc/resolv.conf", given.names.iter().map(|name| format!("nameserver {name}\n")).collect::<String>())

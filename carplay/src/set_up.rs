@@ -1,3 +1,5 @@
+//! What a first program needs before all else.
+
 use std::ffi::{CStr, c_char, c_int, c_ulong, c_void};
 use std::fs::{self, File};
 use std::io::{self, Read};

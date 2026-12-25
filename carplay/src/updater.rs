@@ -77,8 +77,7 @@ pub fn run() -> io::Result<()> {
 
     home::enter()?;
     let mut file = WebFile::new(address);
-    let head = file.read(0, HEAD)?;
-    let update = Update::new(head.first_chunk().unwrap(), &key).map_err(io::Error::other)?;
+    let update = Update::new(file.read(0, HEAD)?.first_chunk().unwrap(), &key).map_err(io::Error::other)?;
     if let Some(time) = file.time {
         fs::write(LOOKED, [update.version, time].map(u32::to_le_bytes).concat())?;
     }

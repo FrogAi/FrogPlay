@@ -61,7 +61,7 @@ pub struct Pairing {
     listens: bool,
     ready: bool,
 
-    /// This dongle's own, backwards like all of them here
+    /// This dongle's own, and the only one here that isn't backwards
     pub address: [u8; ADDRESS],
     /// The paired one's key, which has to outlive a loss of power. Gone once it has forgotten this dongle, and then the
     /// next one may pair
@@ -189,11 +189,10 @@ impl Pairing {
 
     // What's sent before the power goes on goes to the chip at once then
     fn start(&mut self) {
-        let pairing = u8::from(self.iphone.is_none());
-        let known = u8::from(self.iphone.is_some());
         let mut name = [0; 260];
         name[..NAME.len()].copy_from_slice(NAME.as_bytes());
-        let keys = [[0, known, 0].as_slice(), self.iphone.as_slice().as_flattened()].concat();
+        let keys = [
+            [0, u8::from(self.iphone.is_some()), 0].as_slice(), self.iphone.as_slice().as_flattened()].concat();
 
         self.waiting = [
             (SET_POWER, vec![0]),
@@ -205,7 +204,7 @@ impl Pairing {
             (SET_LOW_ENERGY, vec![0]),
             // No display and no buttons, so there's no number to compare
             (SET_ABILITIES, vec![3]),
-            (SET_PAIRABLE, vec![pairing]),
+            (SET_PAIRABLE, vec![u8::from(self.iphone.is_none())]),
             // A car's audio
             (SET_CLASS, vec![4, 0x20]),
             (SET_NAME, name.to_vec()),
@@ -214,8 +213,7 @@ impl Pairing {
             // How long a call looks for the iPhone, in 0.625 ms: 5.12 s, since a shorter one can end before it has
             // tried half of the frequencies (Bluetooth Core 5.4, volume 2, part B, 8.3.2)
             (SET_DEFAULTS, vec![7, 0, 2, 0, 0x20]),
-            (LOAD_KEYS, keys),
-        ].into();
+            (LOAD_KEYS, keys)].into();
         self.waiting.extend(self.callers());
         self.waiting.extend(self.findable());
         self.waiting.push_back((SET_POWER, vec![1]));
@@ -472,6 +470,12 @@ mod tests {
         pairing.next();
 
         pairing.take(&event(FAILED, &[4, 0, NOT_SUPPORTED]));
+    }
+
+    #[test]
+    fn turns_its_address_around() {
+        // Of what `run` answers, the first six bytes are the address, as Linux has it
+        assert_eq!(started(None).address, [0, 0, 0, 0, 0, POWERED]);
     }
 
     #[test]

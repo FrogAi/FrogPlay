@@ -12,6 +12,8 @@ from tests.lexus import iap2
 
 CONTROL = 1
 FILES = 2
+# Each session's ID, kind and version (3:557 and 3:558)
+SESSIONS = bytes([CONTROL, 0, 2, FILES, 1, 2])
 
 PIECE = 512  # The most that one packet of fast USB holds, so what a car gets at once
 
@@ -23,10 +25,6 @@ RESENDS = 2  # 3:549
 
 class Unplugged(Exception):
     pass
-
-
-# Each session's ID, kind and version (3:557 and 3:558)
-SESSIONS = bytes([CONTROL, 0, 2, FILES, 1, 2])
 
 
 class Link:

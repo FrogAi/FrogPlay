@@ -74,8 +74,10 @@ impl Car {
             CERTIFICATE => {
                 let is_new = message.parameters.windows(CURVE.len()).any(|bytes| bytes == CURVE);
                 let challenge: [u8; 32] = random::bytes();
-                let mut asked = challenge.as_slice();
-                if !is_new {
+                let asked;
+                if is_new {
+                    asked = &challenge[..];
+                } else {
                     asked = &challenge[..20];
                 }
 

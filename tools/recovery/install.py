@@ -18,20 +18,21 @@ from pathlib import Path
 from loader import build
 from tools.recovery import flash, memory, records, second_stage
 
+FINE = 3
 # The clock chip's first word, where the loader says which copy it starts, and that one how it went
 START = 0x07000100
 # The watchdog's words, V833/V831 datasheet 1.0, chapter 3.6.6
 WATCHDOG = 0x030090A0
-FINE = 3
 
 # Ottocast's settings page changes what comes before this in `private`, and the rest is the dongle's own for good
 IDENTITY = 240
+# Chosen
+TIMES = 20
+
 # What all this was tried with: the flash chip, by the name that xfel gives it, and the slot with both startup stages.
 # This name only says that the chip tells by itself how it's written. All that's written is read back
 FLASH = "SFDP"
 STARTUP_STAGES = "d19af60920f3cbe112dd12e88934a6acb44b03fc739e687efc26afecbfeec56d"
-# Chosen
-TIMES = 20
 
 
 def change(now, wanted, parts):
@@ -56,8 +57,9 @@ def check(backup):
         raise ValueError("This dongle's startup stages aren't the ones that our software was tried with")
 
     start, end = place("private")
-    own = start + IDENTITY
-    if not backup[own:end].strip(b"\xff"):
+    if backup[start + IDENTITY:end].strip(b"\xff"):
+        own = start + IDENTITY
+    else:
         own = start
     if now[own:end] != backup[own:end]:
         raise ValueError(
@@ -157,8 +159,10 @@ def try_loader(now, loader, linux):
     wanted = bytearray(now)
     wanted[start:start + size] = copy
     tried, passed = [
-        replaced(wanted, {"records": records.write_copies(
-            (start, size, zlib.crc32(copy), zlib.crc32(loader), 0, good), (0, 0, 0, 0, 0, 0))}) for good in [0, 1]]
+        replaced(wanted, {
+            "records": records.write_copies(
+                (start, size, zlib.crc32(copy), zlib.crc32(loader), 0, good), (0, 0, 0, 0, 0, 0)),
+        }) for good in [0, 1]]
     if now == passed:
         return
     if not starts(now):

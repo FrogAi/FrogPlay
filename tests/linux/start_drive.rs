@@ -21,7 +21,6 @@ use std::process::Command;
 use std::time::Duration;
 
 use linux::Kind;
-use watchdog::{feed, hang, open_watchdog};
 
 // For the drive, which takes about 15 seconds. When the PC's end stops early, nothing tells the dongle (chosen)
 const LIMIT: Duration = Duration::from_secs(60);
@@ -31,17 +30,17 @@ const ALONE: u32 = 1;
 
 fn main() {
     set_up::set_up();
-    let mut watchdog = open_watchdog();
+    let mut watchdog = watchdog::open_watchdog();
     linux::open_at(Kind::Networks, &networks::ADDRESS_NEWS).write_all(&networks::switch_on(ALONE)).unwrap();
 
-    let _port = usb_line::wait_for_pc(|| feed(&mut watchdog));
+    let _port = usb_line::wait_for_pc(|| watchdog::feed(&mut watchdog));
     let times = fs::read_to_string("/film/times").unwrap();
     let mut drive = Command::new("/drive").args(["--exact", "--ignored", "--nocapture", "drive::a_drive"])
         .envs([("CABLE", usb_line::PORT), ("DRIVE", "/film"), ("IPHONE", "0")])
         .envs(times.lines().filter_map(|line| line.split_once('='))).spawn().unwrap();
     let start = busy::up_and_idle();
     let has_ended = gadget::wait_until(LIMIT, || {
-        feed(&mut watchdog);
+        watchdog::feed(&mut watchdog);
         drive.try_wait().unwrap().is_some()
     });
     if !has_ended {
@@ -52,5 +51,5 @@ fn main() {
     if let Ok(heard) = fs::metadata("/film/heard-0") {
         println!("the iPhone heard {} bytes", heard.len());
     }
-    hang();
+    watchdog::hang();
 }

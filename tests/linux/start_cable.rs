@@ -8,11 +8,11 @@ mod cable;
 mod clock_chip;
 #[path = "../../carplay/src/dongle.rs"]
 mod dongle;
+#[path = "../../carplay/src/drivers.rs"]
+mod drivers;
 #[allow(dead_code)]
 #[path = "../../carplay/src/linux.rs"]
 mod linux;
-#[path = "../../carplay/src/drivers.rs"]
-mod drivers;
 #[path = "../../carplay/src/pose.rs"]
 mod pose;
 #[path = "../../carplay/src/set_up.rs"]
@@ -25,11 +25,10 @@ use std::time::Duration;
 use std::{env, thread};
 
 use dongle::Port;
-use watchdog::{feed, hang, open_watchdog};
 
 fn main() {
     set_up::set_up();
-    let mut watchdog = open_watchdog();
+    let mut watchdog = watchdog::open_watchdog();
     let seconds: u32 = env::args().nth(1).unwrap().parse().unwrap();
 
     let turns = cable::run(Port::find(), &env::args().nth(2).unwrap());
@@ -45,11 +44,11 @@ fn main() {
     println!("the drivers are loaded");
 
     for _ in 0..seconds {
-        feed(&mut watchdog);
+        watchdog::feed(&mut watchdog);
         // No car ever comes in them
         while linux::accepted(&turns).is_some() {}
         thread::sleep(Duration::from_secs(1));
     }
     println!("the cable ran for {seconds} seconds");
-    hang();
+    watchdog::hang();
 }

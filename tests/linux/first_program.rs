@@ -11,8 +11,6 @@ use std::os::unix::fs::FileExt;
 use std::time::{Duration, Instant};
 use std::{env, thread};
 
-use watchdog::{feed, hang, open_watchdog};
-
 // Most of what Linux leaves of the dongle's 64 MB, with room for Linux and this program to work
 const WORDS: usize = (48 << 20) / 4;
 
@@ -38,11 +36,11 @@ fn fill(memory: &mut [u32], round: u32) {
 
 fn run() -> ! {
     // The mark goes second, so a watchdog that doesn't open leaves the way back
-    let mut watchdog = open_watchdog();
+    let mut watchdog = watchdog::open_watchdog();
     clear_mark();
 
     loop {
-        feed(&mut watchdog);
+        watchdog::feed(&mut watchdog);
         thread::sleep(Duration::from_secs(1));
     }
 }
@@ -53,15 +51,15 @@ fn test_memory(time: Duration) -> ! {
 
     let mut memory = vec![0; WORDS];
 
-    let mut watchdog = open_watchdog();
+    let mut watchdog = watchdog::open_watchdog();
 
     let start = Instant::now();
     while start.elapsed() < time {
         fill(&mut memory, rounds);
-        feed(&mut watchdog);
+        watchdog::feed(&mut watchdog);
 
         errors += wrong(&memory, rounds);
-        feed(&mut watchdog);
+        watchdog::feed(&mut watchdog);
 
         rounds += 1;
     }
@@ -72,7 +70,7 @@ fn test_memory(time: Duration) -> ! {
     watchdog.write_all(b"V").unwrap();
     drop(watchdog);
 
-    hang();
+    watchdog::hang();
 }
 
 fn value(place: usize, round: u32) -> u32 {
@@ -115,7 +113,7 @@ fn main() {
     let arguments: Vec<_> = env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => run(),
-        ["hang"] => hang(),
+        ["hang"] => watchdog::hang(),
         ["memory-test", seconds] => test_memory(Duration::from_secs(seconds.parse().unwrap())),
         _ => panic!("It doesn't know {arguments:?}"),
     }

@@ -4,9 +4,10 @@ import struct
 import zlib
 
 BLOCK = 0x10000
+
+CHECKSUM = struct.Struct("<I")
 # What comes before the settings' data: a name, a number that goes up with each, and how many bytes follow
 HEAD = struct.Struct("<8sII")
-CHECKSUM = struct.Struct("<I")
 # What a block of the log begins with: its number, which goes up, and its first start's
 LOG_HEAD = struct.Struct("<II")
 

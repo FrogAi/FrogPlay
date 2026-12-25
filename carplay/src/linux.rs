@@ -156,8 +156,7 @@ pub fn called(file: &File) -> Option<io::Result<()>> {
         return None;
     }
 
-    let error: [u8; 4] = option(file, SOCKET_ERROR);
-    Some(match i32::from_ne_bytes(error) {
+    Some(match i32::from_ne_bytes(option(file, SOCKET_ERROR)) {
         0 => Ok(()),
         code => Err(io::Error::from_raw_os_error(code)),
     })
@@ -210,9 +209,7 @@ fn is_ready(file: &impl AsRawFd, wanted: c_short) -> bool {
 
 /// The longest message that the other end takes
 pub fn largest(file: &File) -> usize {
-    let size: [u8; 2] = option(file, L2CAP_OPTIONS);
-
-    u16::from_ne_bytes(size).into()
+    u16::from_ne_bytes(option(file, L2CAP_OPTIONS)).into()
 }
 
 /// Open to calls at `address`

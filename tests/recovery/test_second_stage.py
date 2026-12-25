@@ -86,8 +86,7 @@ def flash_with(code=CODE, copies=None):
     parts = [
         (b"optee", OPTEE, b"o" * 0x1000),
         (b"u-boot", U_BOOT, b"u" * 0x6A94 + code + bytes(0x100)),
-        (b"dtb", 0, b"description"),
-    ]
+        (b"dtb", 0, b"description")]
 
     entries = b""
     data = b""

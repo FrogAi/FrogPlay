@@ -51,14 +51,19 @@ impl Song {
         let control = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         control.set_nonblocking(true).unwrap();
         let mut stream = map([
-            ("audioFormat", format.into()), ("audioType", purpose.into()),
+            ("audioFormat", format.into()),
+            ("audioType", purpose.into()),
             ("controlPort", i64::from(control.local_addr().unwrap().port()).into()),
-            ("streamConnectionID", number.into()), ("type", kind.into())]);
-        let mut ear = None;
+            ("streamConnectionID", number.into()),
+            ("type", kind.into()),
+        ]);
+        let ear;
         if let "speechRecognition" | "telephony" = purpose && let Value::Map(stream) = &mut stream {
             let new = Ear::new(secret, number, rate as usize);
             stream.extend([("dataPort".into(), i64::from(new.port()).into()), ("input".into(), true.into())]);
             ear = Some(new);
+        } else {
+            ear = None;
         }
         let port = open(stream);
 

@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use std::{env, thread};
 
 use apple_chip::{Chip, PROTOCOL};
-use watchdog::{feed, hang, open_watchdog};
 
 fn hex(data: &[u8]) -> String {
     data.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -36,7 +35,7 @@ fn main() {
     let times: u32 = env::args().nth(1).unwrap().parse().unwrap();
 
     set_up::set_up();
-    let mut watchdog = open_watchdog();
+    let mut watchdog = watchdog::open_watchdog();
     let mut chip = Chip::open();
 
     let versions = timed("the first read", || versions(&mut chip));
@@ -52,12 +51,17 @@ fn main() {
         assert!(again == certificate, "the certificate changed at read {number}");
     }
 
-    let mut challenge = if versions[usize::from(PROTOCOL)] == [2] { vec![0; 20] } else { vec![0; 32] };
+    let mut challenge;
+    if versions[usize::from(PROTOCOL)] == [2] {
+        challenge = vec![0; 20];
+    } else {
+        challenge = vec![0; 32];
+    }
     for number in 1..=times {
         File::open("/dev/urandom").unwrap().read_exact(&mut challenge).unwrap();
         let signature = timed(&format!("signature {number}"), || chip.sign(&challenge));
         println!("signed {} {}", hex(&challenge), hex(&signature));
-        feed(&mut watchdog);
+        watchdog::feed(&mut watchdog);
     }
 
     // How long the chip needs to wake up again, if it goes to sleep by itself
@@ -68,5 +72,5 @@ fn main() {
 
     assert!(self::versions(&mut chip) == versions && chip.certificate() == certificate, "what the chip stores changed");
     println!("the chip's test is done");
-    hang();
+    watchdog::hang();
 }

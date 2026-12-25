@@ -92,8 +92,7 @@ pub fn each(mut messages: &[u8]) -> io::Result<Vec<(u16, &[u8])>> {
         let kind = u16::from_ne_bytes([messages[4], messages[5]]);
         let body = &messages[HEAD..size];
         if kind == ERROR {
-            let code = i32::from_ne_bytes(body[..4].try_into().unwrap());
-            return Err(io::Error::from_raw_os_error(-code));
+            return Err(io::Error::from_raw_os_error(-i32::from_ne_bytes(body[..4].try_into().unwrap())));
         }
 
         all.push((kind, body));
@@ -146,9 +145,7 @@ pub fn part(id: u16, value: &[u8]) -> Vec<u8> {
 /// Has Linux use the network with that number
 pub fn switch_on(number: u32) -> Vec<u8> {
     // Linux's IFF_UP is the first bit, and it's the only one that changes
-    let body = [0, number, 1, 1].map(u32::to_ne_bytes).concat();
-
-    message(NEW_NETWORK, CHANGED, &body)
+    message(NEW_NETWORK, CHANGED, &[0, number, 1, 1].map(u32::to_ne_bytes).concat())
 }
 
 /// On every network that comes from here on. Linux would look for a second for someone else with the same address, and

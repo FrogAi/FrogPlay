@@ -227,8 +227,7 @@ impl Session {
         let mut body = Vec::new();
         match (asked.method.as_str(), asked.path.as_str()) {
             (_, "/auth-setup") => {
-                let proof = sign_in::proof(&asked.body, &self.certificate, sign)?;
-                return Some(("application/octet-stream", proof));
+                return Some(("application/octet-stream", sign_in::proof(&asked.body, &self.certificate, sign)?));
             }
             (_, "/command") => self.hear(&asked.body)?,
             // It asks this every two seconds, and only wants an answer
@@ -468,7 +467,8 @@ pub mod tests {
         let clock = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let asked = map([
             ("features", vec!["iAPChannel".into(), "viewAreas".into()].into()),
-            ("timingPort", i64::from(clock.local_addr().unwrap().port()).into())]);
+            ("timingPort", i64::from(clock.local_addr().unwrap().port()).into()),
+        ]);
         let opened = plist::read(&say(&mut session, "SETUP", "/1", &asked)).unwrap();
         assert_eq!(opened.get("enabledFeatures").unwrap().list(), ["iAPChannel".into()]);
         let events = RefCell::new(call(port(&opened, "eventPort")));
@@ -493,8 +493,7 @@ pub mod tests {
         assert!(say(&mut session, "POST", "/feedback", &Value::Nothing).is_empty());
 
         // The accessory protocol
-        let asked = map([
-            ("clientTypeUUID", accessory::KIND.into()), ("seed", (-5).into()), ("type", 130.into())]);
+        let asked = map([("clientTypeUUID", accessory::KIND.into()), ("seed", (-5).into()), ("type", 130.into())]);
         let opened = plist::read(&say(&mut session, "SETUP", "/1", &map([("streams", vec![asked].into())]))).unwrap();
         let mut inside = call(port(&opened.get("streams").unwrap().list()[0], "dataPort"));
         let mut theirs = Pieces::stream(&secret, -5).turned();
@@ -516,8 +515,11 @@ pub mod tests {
         // The screen, with a sound beside it
         let streams = |kinds: [i64; 2]| {
             let streams = kinds.map(|kind| map([
-                ("audioFormat", 0x4000_0000.into()), ("audioType", "alert".into()), ("streamConnectionID", (-3).into()),
-                ("type", kind.into())]));
+                ("audioFormat", 0x4000_0000.into()),
+                ("audioType", "alert".into()),
+                ("streamConnectionID", (-3).into()),
+                ("type", kind.into()),
+            ]));
             map([("streams", streams.to_vec().into())])
         };
         let opened = plist::read(&say(&mut session, "SETUP", "/1", &streams([110, 100]))).unwrap();

@@ -36,7 +36,7 @@ AUTH_SETUP_AFTER = 0.5
 CALLS_BEFORE = 0.01
 COMMANDS_AFTER = 0.11
 INFO_AFTER = 0.02
-LATE_AFTER = 11  # Longer than the 10 s that an iPhone waits
+LATE_AFTER = 11  # Longer than the 10 s that CatPlay gives an answer
 MICROPHONE_AFTER = 0.28
 PICTURE_AFTER = 0.02
 RECORD_AFTER = 0.07
@@ -342,9 +342,10 @@ class Session:
         if self.clock:
             raise ValueError("The phone sent a second SETUP without streams")
 
-        needs = ABOUT
         if body["et"] == 16:
             needs = ABOUT | PROTECTED
+        else:
+            needs = ABOUT
         if missing := needs - body.keys():
             self.car.report(f"The phone's SETUP lacks {', '.join(sorted(missing))}")
 

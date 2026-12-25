@@ -24,14 +24,17 @@ pub const SETTINGS: u8 = 1;
 const LONGEST: usize = 2 << 20;
 
 pub struct Screen {
+    // Whether all of the packet is there
+    is_whole: bool,
+
+    // How much of the packet is there
+    filled: usize,
+
     calls: TcpListener,
     cipher: Cipher,
-    stream: Option<File>,
-
-    // The packet that's coming in, or that waits to go on once it's whole
+    // What's coming in, or waits to go on once it's whole
     packet: Vec<u8>,
-    filled: usize,
-    is_whole: bool,
+    stream: Option<File>,
 }
 
 impl Screen {
@@ -40,13 +43,14 @@ impl Screen {
         let cipher = Cipher::new(secrecy::stream_key(secret, number), [0; 8]);
 
         Self {
+            is_whole: false,
+
+            filled: 0,
+
             calls: line::listener((Ipv4Addr::UNSPECIFIED, 0)).unwrap(),
             cipher,
-            stream: None,
-
             packet: vec![],
-            filled: 0,
-            is_whole: false,
+            stream: None,
         }
     }
 

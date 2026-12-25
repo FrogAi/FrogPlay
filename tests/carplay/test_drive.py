@@ -553,11 +553,13 @@ def check_talk(test, path, least):
     # Gives when it begins and ends
     with wave.open(str(path)) as file:
         test.assertEqual((file.getframerate(), file.getnchannels()), (24000, 1))
-        begin, end = 0, file.getnframes() / 24000
+        end = file.getnframes() / 24000
 
     quiet = silences("-i", path)
     if quiet[:1] and quiet[0][0] <= 0:
         _, begin = quiet.pop(0)
+    else:
+        begin = 0
     if quiet[-1:] and quiet[-1][1] > end - 0.001:
         end, _ = quiet.pop()
     test.assertEqual(quiet, [])

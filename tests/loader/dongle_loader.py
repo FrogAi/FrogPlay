@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from loader import build
 from tests.linux import emulator
 from tests.loader import test_loader
-from tests.loader.test_loader import A, B, BLOCKS, FIRST_TRY, FLASH, SECOND_TRY
 from tools.recovery import flash, install, memory, second_stage
 
 HERE = Path(__file__).parent
@@ -50,9 +49,11 @@ class DongleLoaderTest(unittest.TestCase):
         memory.set_up(self.chip)
 
         for place, data in [
-            (A, a), (B, b), (BLOCKS[0], (record or test_loader.record(1, {A: a}, {B: b})) + b"\xff" * 64),
-            (BLOCKS[1], b"\xff" * 64)]:
-            memory.write(FLASH + place, data)
+            (test_loader.A, a), (test_loader.B, b),
+            (test_loader.BLOCKS[0], (record or test_loader.record(1, {test_loader.A: a}, {test_loader.B: b}))
+             + b"\xff" * 64),
+            (test_loader.BLOCKS[1], b"\xff" * 64)]:
+            memory.write(test_loader.FLASH + place, data)
         memory.write(PROGRAMS, self.programs)
         second_stage.start(self.loader, build.PLACE)
 
@@ -83,18 +84,19 @@ class DongleLoaderTest(unittest.TestCase):
             with self.subTest(name):
                 flash.xfel("write32", hex(install.START), "0")
 
-                self.assertEqual(self.start(first, self.restarting).start, A | FIRST_TRY)
+                self.assertEqual(self.start(first, self.restarting).start, test_loader.A | test_loader.FIRST_TRY)
                 second = self.start(first, self.restarting)
 
-                self.assertEqual((second.found, second.start), (A | FIRST_TRY, B | SECOND_TRY))
+                self.assertEqual(second.found, test_loader.A | test_loader.FIRST_TRY)
+                self.assertEqual(second.start, test_loader.B | test_loader.SECOND_TRY)
 
     def test_linux_thats_cut_short_is_passed_over(self):
         flash.xfel("write32", hex(install.START), "0")
 
-        record = test_loader.record(1, {A: self.linux}, {B: self.restarting})
+        record = test_loader.record(1, {test_loader.A: self.linux}, {test_loader.B: self.restarting})
         start = self.start(self.linux[:-4] + b"\xff" * 4, self.restarting, record)
 
-        self.assertEqual(start.start, B | FIRST_TRY)
+        self.assertEqual(start.start, test_loader.B | test_loader.FIRST_TRY)
 
     def test_starts_linux_every_time(self):
         for number in range(install.TIMES):
@@ -103,7 +105,7 @@ class DongleLoaderTest(unittest.TestCase):
 
                 start = self.start(self.linux, self.stuck)
 
-                self.assertEqual((start.found, start.start), (0, A | FIRST_TRY))
+                self.assertEqual((start.found, start.start), (0, test_loader.A | test_loader.FIRST_TRY))
                 self.assertGreater(start.ticks, 0)
                 log = emulator.log(start)
                 self.assertRegex(log, r"(?m)^bound spi0\.0 spi-nor$")

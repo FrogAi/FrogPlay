@@ -1,3 +1,5 @@
+//! Asks the radio's Bluetooth half for its version, so that it's known to answer.
+
 use std::ffi::{c_int, c_void};
 use std::io;
 use std::net::UdpSocket;

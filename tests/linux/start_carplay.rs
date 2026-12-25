@@ -10,6 +10,7 @@ mod clock_chip;
 mod gadget;
 #[path = "../../carplay/src/set_up.rs"]
 mod set_up;
+#[allow(dead_code)]
 #[path = "../../carplay/src/states.rs"]
 mod states;
 mod usb_line;
@@ -24,7 +25,6 @@ use std::time::Duration;
 use std::{env, thread};
 
 use clock_chip::ClockChip;
-use watchdog::{feed, hang, open_watchdog};
 
 // Linux's number for it
 const KILL: c_int = 9;
@@ -42,14 +42,14 @@ fn main() {
     carplay.arg("pretend").process_group(0);
 
     set_up::set_up();
-    let mut watchdog = open_watchdog();
+    let mut watchdog = watchdog::open_watchdog();
     let role = arguments.next();
     // The PC's part of a start from memory has set it. The dongle's own software starts after a restart without it
     if role.as_deref() == Some("recovery") {
         ClockChip::open().set(clock_chip::RECOVERY, 0);
     }
     let _port = role.as_deref().filter(|role| *role == "car").map(|_| {
-        let port = usb_line::wait_for_pc(|| feed(&mut watchdog));
+        let port = usb_line::wait_for_pc(|| watchdog::feed(&mut watchdog));
         println!("the PC plays the car");
         carplay.arg(usb_line::PORT);
         port
@@ -75,5 +75,5 @@ fn main() {
     running.kill().unwrap();
     println!("carplay ran for {seconds} seconds");
     busy::say_since(start);
-    hang();
+    watchdog::hang();
 }

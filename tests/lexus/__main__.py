@@ -24,9 +24,10 @@ def main():
                         help="when to refuse a phone that skips the chip's proof")
     arguments = parser.parse_args()
 
-    script = []
     if arguments.script:
         script = [line.split() for line in pathlib.Path(arguments.script).read_text().splitlines()]
+    else:
+        script = []
 
     asyncio.run(car.Car(
         arguments.end, arguments.interface, plistlib.loads(pathlib.Path(arguments.info).read_bytes()), arguments.folder,

@@ -43,8 +43,7 @@ const RECORD: [(u16, &[u8]); 6] = [
     // A serial port, 1.0
     (9, &[0x35, 8, 0x35, 6, 0x19, 0x11, 1, 0x09, 1, 0]),
     // Its name
-    (0x100, b"\x25\x0eWireless iAPv2"),
-];
+    (0x100, b"\x25\x0eWireless iAPv2")];
 
 /// The service that our record is about
 pub const OURS: u128 = u128::from_be_bytes(*RECORD[1].1.last_chunk().unwrap());
@@ -94,11 +93,12 @@ pub fn answer(question: &[u8], limit: usize) -> Vec<u8> {
         return message(ERROR, [0, 0], &WRONG_SIZE.to_be_bytes());
     };
 
-    let result = if usize::from(u16::from_be_bytes([high, low])) == body.len() {
-        answer_body(kind, &mut Reader(body), limit)
+    let result;
+    if usize::from(u16::from_be_bytes([high, low])) == body.len() {
+        result = answer_body(kind, &mut Reader(body), limit);
     } else {
-        Err(WRONG_SIZE)
-    };
+        result = Err(WRONG_SIZE);
+    }
     match result {
         Ok(body) => message(kind + 1, [first, second], &body),
         Err(code) => message(ERROR, [first, second], &code.to_be_bytes()),
@@ -121,9 +121,11 @@ fn answer_body(kind: u8, question: &mut Reader, limit: usize) -> Result<Vec<u8>,
     }
 
     let wanted = question.sequence().ok_or(WRONG_QUESTION)?;
-    let mut list = Vec::new();
+    let mut list;
     if matches {
         list = attributes(&wanted).ok_or(WRONG_QUESTION)?;
+    } else {
+        list = Vec::new();
     }
     if kind == SEARCH_ATTRIBUTES {
         list = sequence(&list);

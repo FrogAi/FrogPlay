@@ -1,3 +1,5 @@
+//! The drivers that are files of their own beside Linux.
+
 use std::ffi::{c_int, c_long};
 use std::fs::{self, File};
 use std::io;

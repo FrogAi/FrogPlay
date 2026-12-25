@@ -90,9 +90,10 @@ pub mod tests {
     /// `dead` stays at 0
     #[derive(Clone)]
     pub struct Pretend {
+        pub left: usize,
+
         pub data: Vec<u8>,
         pub dead: Range<usize>,
-        pub left: usize,
     }
 
     impl Pretend {

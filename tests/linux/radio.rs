@@ -14,8 +14,6 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
-use watchdog::{feed, hang, open_watchdog};
-
 fn wait_for(what: &str, there: impl Fn() -> bool) {
     while !there() {
         thread::sleep(Duration::from_millis(1));
@@ -25,31 +23,31 @@ fn wait_for(what: &str, there: impl Fn() -> bool) {
 
 fn main() {
     set_up::set_up();
-    let mut watchdog = open_watchdog();
+    let mut watchdog = watchdog::open_watchdog();
 
     drivers::load("/modules");
     println!("every driver is loaded");
     let argument = env::args().nth(1).unwrap();
     if argument == "load" {
-        hang();
+        watchdog::hang();
     }
-    feed(&mut watchdog);
+    watchdog::feed(&mut watchdog);
 
     wait_for("wlan0", || Path::new("/sys/class/net/wlan0").exists());
     let mut hostapd = Command::new("/hostapd").args(["-f", "/dev/kmsg", "/hostapd.conf"]).spawn().unwrap();
     wait_for("hci0", || Path::new("/sys/class/bluetooth/hci0").exists());
     let bluetooth = bluetooth::open();
     println!("Bluetooth is on");
-    feed(&mut watchdog);
+    watchdog::feed(&mut watchdog);
 
     let start = Instant::now();
     let slowest = (0..argument.parse().unwrap()).map(|_| bluetooth::ask(&bluetooth)).max().unwrap();
     println!(
         "Bluetooth answered {argument} times in {} ms, the slowest in {} ms", start.elapsed().as_millis(),
         slowest.as_millis());
-    feed(&mut watchdog);
+    watchdog::feed(&mut watchdog);
 
     wait_for("the hotspot", || fs::read_to_string("/sys/class/net/wlan0/operstate").unwrap() == "up\n");
     assert!(hostapd.try_wait().unwrap().is_none(), "hostapd ended");
-    hang();
+    watchdog::hang();
 }

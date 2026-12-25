@@ -1,3 +1,4 @@
+# Reads and writes the memory of a dongle in USB recovery, and starts our Linux or a small program there, all with xfel
 import re
 import struct
 import subprocess

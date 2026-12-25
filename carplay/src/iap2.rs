@@ -402,8 +402,7 @@ pub mod tests {
         [
             (MARKER.to_vec(), vec![MARKER.to_vec(), packet(START, 0, 0, 0, &values)]),
             (packet(START | ACKNOWLEDGED, 0xf5, 0, 0, &values), vec![packet(ACKNOWLEDGED, 0, 0xf5, 0, &[])]),
-            (message, vec![packet(ACKNOWLEDGED, 1, 0xf6, CONTROL, b"answer")]),
-        ]
+            (message, vec![packet(ACKNOWLEDGED, 1, 0xf6, CONTROL, b"answer")])]
     }
 
     fn receive(link: &mut Link, data: &[u8]) -> Vec<(u16, Vec<u8>)> {
@@ -511,8 +510,7 @@ pub mod tests {
             vec![0, 0xff, 0x55, 0xff, 0x5a, 0, 9, 0x40, 0, 0, 0, 0],
             packet(ACKNOWLEDGED, 0xf6, 0, CONTROL, &data[..20]),
             [&packet(ACKNOWLEDGED, 0xf7, 0, CONTROL, &data[20..])[..37], &[0]].concat(),
-            packet(ACKNOWLEDGED, 0xf7, 0, CONTROL, &data[20..]),
-        ].concat();
+            packet(ACKNOWLEDGED, 0xf7, 0, CONTROL, &data[20..])].concat();
 
         let messages: Vec<_> = packets.iter().flat_map(|byte| receive(&mut link, &[*byte])).collect();
 

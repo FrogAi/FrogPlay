@@ -31,17 +31,17 @@ struct Software {
 }
 
 pub struct Copies<F> {
-    // Which of the two runs
-    own: usize,
     // Where the newest record lies
     end: usize,
     number: u32,
+    // Which of the two runs
+    own: usize,
     // The highest version that ever got a start
     tried: u32,
 
-    flash: F,
     // The one that goes first is in front
     both: [Software; 2],
+    flash: F,
 }
 
 impl<F: Flash> Copies<F> {
@@ -77,7 +77,7 @@ impl<F: Flash> Copies<F> {
             let both = [software(1, 7), software(4, 10)];
             let own = both.iter().position(|copy| copy.size != 0 && copy.place == start & PLACE)?;
 
-            Some(Self { own, end, number: record[0], tried: record[13], flash, both })
+            Some(Self { end, number: record[0], own, tried: record[13], both, flash })
         }).ok_or_else(|| io::Error::other("the loader didn't start this Linux"))
     }
 
@@ -254,8 +254,8 @@ mod tests {
     // power
     #[derive(Clone)]
     struct Dongle {
-        kinds: [Kind; 2],
         flash: Pretend,
+        kinds: [Kind; 2],
     }
 
     impl Dongle {
@@ -286,9 +286,11 @@ mod tests {
             for _ in 0..3 {
                 let both = self.both();
                 let again = start.is_some_and(|(_, second)| !second);
-                let mut place = both[0].place;
-                if again && start.unwrap().0 == place && both[1].size != 0 {
+                let place;
+                if again && start.unwrap().0 == both[0].place && both[1].size != 0 {
                     place = both[1].place;
+                } else {
+                    place = both[0].place;
                 }
                 let before = start.replace((place, again));
 

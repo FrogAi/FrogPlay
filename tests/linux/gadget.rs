@@ -1,3 +1,5 @@
+//! Has a USB port play a device, by what Linux offers for that.
+
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};

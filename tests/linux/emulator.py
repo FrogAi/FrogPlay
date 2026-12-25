@@ -134,14 +134,17 @@ def start(linux, first_programs=b"", arguments="", there={}, with_network=False)
     # `there` is what an earlier start has left, in memory and in the clock chip, by its address. All of it is read back
     if first_programs:
         linux = memory.prepared(linux, first_programs, arguments)
-    flash_arguments = nodes = ""
-    network = []
     if FLASH in there:
         parts = ",".join(f"{size:#x}@{start:#x}({name})" for name, (start, size) in flash.LAYOUT.items())
         flash_arguments = f"{pretend_flash('flash', FLASH, flash.SIZE)} mtdparts=flash:{parts}"
+    else:
+        flash_arguments = ""
     if with_network:
-        nodes = USB_PORT
         network = NETWORK
+        nodes = USB_PORT
+    else:
+        network = []
+        nodes = ""
 
     with tempfile.TemporaryDirectory() as folder:
         # The start code waits until both PLLs say they're steady, with bit 28, and plain memory never does

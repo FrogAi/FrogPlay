@@ -124,7 +124,8 @@ impl Iphone {
         clock.set_nonblocking(true).unwrap();
         let setup = map([
             ("features", vec!["iAPChannel".into()].into()),
-            ("timingPort", i64::from(clock.local_addr().unwrap().port()).into())]);
+            ("timingPort", i64::from(clock.local_addr().unwrap().port()).into()),
+        ]);
         let opened = ask(&mut line, 1, "SETUP /1", &setup);
         let events = call(port_in(&opened, "eventPort"), Some(Pieces::events(&secret).turned()));
         let info = ask(&mut line, 2, "GET /info", &Value::Nothing);
@@ -319,8 +320,7 @@ impl Iphone {
     }
 
     fn tell_modes(&mut self) {
-        let command = map([("params", self.state()), ("type", "modesChanged".into())]);
-        self.ask("POST /command", &command);
+        self.ask("POST /command", &map([("params", self.state()), ("type", "modesChanged".into())]));
     }
 
     // Says whether the dongle is still there
@@ -544,8 +544,10 @@ fn a_drive() {
                     }
 
                     let heard = map([
-                        ("commands", iphone.heard.into()), ("info", iphone.info),
-                        ("messages", iphone.inside.heard.into())]);
+                        ("commands", iphone.heard.into()),
+                        ("info", iphone.info),
+                        ("messages", iphone.inside.heard.into()),
+                    ]);
                     fs::write(iphone.media.folder.join(format!("iphone-{number}")), plist::write(&heard)).unwrap();
                 }
             }));

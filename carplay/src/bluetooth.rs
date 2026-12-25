@@ -6,7 +6,7 @@ use std::mem;
 use std::time::{Duration, Instant};
 
 use crate::iap2::{Link, Message};
-use crate::linux::{self, Kind, Waits, read};
+use crate::linux::{self, Kind, Waits};
 use crate::pairing::{ADDRESS, KEY, Pairing};
 use crate::services;
 
@@ -230,7 +230,7 @@ impl Bluetooth {
                 }
                 None => Call::Reaching(file, missed),
             },
-            Call::Asking(mut file, place, limit) => match read(&mut file)? {
+            Call::Asking(mut file, place, limit) => match linux::read(&mut file)? {
                 Some(answer) => match services::channel(&answer) {
                     None if place + 1 < services::IPHONE.len() => ask(file, place + 1, now)?,
                     channel => {
@@ -260,7 +260,7 @@ impl Bluetooth {
     }
 
     fn work_on_pairing(&mut self) {
-        while let Some(message) = read(&mut self.control).unwrap() {
+        while let Some(message) = linux::read(&mut self.control).unwrap() {
             self.pairing.take(&message);
         }
         if let Some(message) = self.pairing.next() {
@@ -277,7 +277,7 @@ impl Connection {
         }
 
         let mut messages = Vec::new();
-        while let Some(data) = read(&mut self.file)? {
+        while let Some(data) = linux::read(&mut self.file)? {
             messages.extend(self.link.receive(now, &data).map_err(io::Error::other)?);
         }
         self.link.repeat(now);
@@ -293,7 +293,7 @@ impl Connection {
 
 // Until there's nothing more to answer. An error is one that has hung up
 fn answer_guest(guest: &mut File, longest: usize) -> io::Result<()> {
-    while let Some(question) = read(guest)? {
+    while let Some(question) = linux::read(guest)? {
         println!("asked about our service: {question:02x?}");
         guest.write_all(&services::answer(&question, longest))?;
     }

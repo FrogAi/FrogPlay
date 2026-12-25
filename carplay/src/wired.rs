@@ -349,8 +349,10 @@ impl Session {
             Task::Proof(asking) => {
                 let start: [u8; 16] = random::bytes();
                 let setup = self.setup(vec![
-                    ("eiv", Value::Data(start.into())), ("ekey", Value::Data(asking.wrap(answer, self.key)?)),
-                    ("et", 16.into())]);
+                    ("eiv", Value::Data(start.into())),
+                    ("ekey", Value::Data(asking.wrap(answer, self.key)?)),
+                    ("et", 16.into()),
+                ]);
                 self.tasks.push_front(Task::Setup(setup));
             }
             Task::Record => self.feedback = Some(Instant::now() + FEEDBACK_PAUSE),
@@ -401,7 +403,9 @@ impl Session {
                 Task::Info => ("GET /info", PLIST, plist::write(&map([]))),
                 Task::OpenScreen(number) => {
                     let stream = self.stream(vec![
-                        ("latencyMs", LATENCY.into()), ("streamConnectionID", (*number).into())]);
+                        ("latencyMs", LATENCY.into()),
+                        ("streamConnectionID", (*number).into()),
+                    ]);
                     ("SETUP /", PLIST, plist::write(&stream))
                 }
                 Task::OpenSound(stream, socket) => {
@@ -625,8 +629,7 @@ impl Session {
                     waiting -= usize::from(is_modes);
                     !is_modes || waiting == 0
                 });
-                let answer = self.told(body);
-                self.tasks.push_back(Task::Answer(answer));
+                self.tasks.push_back(Task::Answer(self.told(body)));
             }
             Said::Command(body) => {
                 let command = plist::read(&body).unwrap_or(Value::Nothing);
@@ -651,8 +654,7 @@ impl Session {
                 if !has_sound && self.rests[place(MAIN)].is_some() {
                     self.turn_sound(MAIN, None);
                 }
-                let modes = self.told(body);
-                self.tasks.push_back(Task::Modes(modes));
+                self.tasks.push_back(Task::Modes(self.told(body)));
             }
             Said::Gone => {
                 self.held = None;

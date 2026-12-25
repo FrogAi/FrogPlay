@@ -67,10 +67,11 @@ class Phone:
                 self.commands.put_nowait(body)
 
                 headers = {}
-                answer = b""
                 if body["type"] == "changeModes":
-                    headers["Content-Type"] = web.PROPERTIES
                     answer = web.properties(self.settle(body["params"]["resources"]))
+                    headers["Content-Type"] = web.PROPERTIES
+                else:
+                    answer = b""
                 web.write(writer, "RTSP/1.0 200 OK", headers, answer)
 
     async def answer_connect(self, reader, writer):

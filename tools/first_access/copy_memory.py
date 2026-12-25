@@ -87,9 +87,9 @@ def upload(address, image):
         "Content-Type: application/octet-stream\r\n\r\n"
     ).encode() + image + f"\r\n--{BOUNDARY}--\r\n".encode()
 
-    headers = {"Content-Type": f"multipart/form-data; boundary={BOUNDARY}"}
-
-    request = urllib.request.Request(f"http://{address}/cgi-bin/index.cgi?id=upload", body, headers)
+    request = urllib.request.Request(f"http://{address}/cgi-bin/index.cgi?id=upload", body, {
+        "Content-Type": f"multipart/form-data; boundary={BOUNDARY}",
+    })
     with urllib.request.urlopen(request, timeout=PATIENCE) as answer:
         print("Upload:", answer.read().decode())
 

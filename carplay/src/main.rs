@@ -93,10 +93,10 @@ use wireless::Session;
 
 // How long no car has asked for CarPlay before it looks for an update (chosen)
 const ALONE: Duration = Duration::from_secs(60);
-// The icon's sizes, which are the Lexus's own
-const ICONS: [i64; 3] = [120, 180, 256];
 // The watchdog waits for 16 seconds at most (chosen)
 const FEED: Duration = Duration::from_secs(5);
+// The icon's sizes, which are the Lexus's own
+const ICONS: [i64; 3] = [120, 180, 256];
 
 fn main() {
     if env::args().nth(1).as_deref() == Some("update") {
@@ -139,17 +139,19 @@ fn main() {
         let file = File::options().read(true).write(true).custom_flags(linux::NONBLOCK).open(name).unwrap();
         Turn::new(file, &id, false)
     });
-    let mut watchdog = File::options().write(true).open("/dev/watchdog").unwrap();
-    let mut feed = Instant::now();
+
     // The cable has its iPhone already
     let mut ready = false;
     let mut with_proof = false;
+
+    let mut feed = Instant::now();
     // When it looks for an update, once after each start and after each car
     let mut look = Some(Instant::now() + ALONE);
     // While it's there the hotspot isn't
     let mut updater: Option<Updater> = None;
     // What the iPhone gets once the hotspot is open
     let mut wanted = Vec::new();
+    let mut watchdog = File::options().write(true).open("/dev/watchdog").unwrap();
 
     loop {
         if let Some(hotspot) = &mut hotspot {

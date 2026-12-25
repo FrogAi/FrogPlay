@@ -54,19 +54,16 @@ const NETWORK: &[u8] = &[
     7, 5, 0x05, 2, 0, 2, 0,
     9, 4, 2, 2, 2, 0xff, 0xfd, 1, 0,
     7, 5, 0x86, 2, 0, 2, 0,
-    7, 5, 0x05, 2, 0, 2, 0,
-];
+    7, 5, 0x05, 2, 0, 2, 0];
 const PHOTOS: &[u8] = &[
     9, 4, 0, 0, 3, 6, 1, 1, 0,
     7, 5, 0x02, 2, 0, 2, 10,
     7, 5, 0x81, 2, 0, 2, 10,
-    7, 5, 0x83, 3, 64, 0, 10,
-];
+    7, 5, 0x83, 3, 64, 0, 10];
 const REPORTS: &[u8] = &[
     9, 4, 2, 0, 1, 3, 0, 0, 0,
     9, 0x21, 0x11, 1, 0, 1, 0x22, 208, 0,
-    7, 5, 0x83, 3, 64, 0, 1,
-];
+    7, 5, 0x83, 3, 64, 0, 1];
 const SOUND: &[u8] = &[
     9, 4, 0, 0, 0, 1, 1, 0, 0,
     9, 0x24, 1, 0, 1, 30, 0, 1, 1,
@@ -79,13 +76,11 @@ const SOUND: &[u8] = &[
     35, 0x24, 2, 1, 2, 2, 16, 9, 0x40, 0x1f, 0, 0x11, 0x2b, 0, 0xe0, 0x2e, 0, 0x80, 0x3e, 0, 0x22, 0x56, 0, 0xc0,
     0x5d, 0, 0, 0x7d, 0, 0x44, 0xac, 0, 0x80, 0xbb, 0,
     9, 5, 0x81, 1, 192, 0, 4, 0, 0,
-    7, 0x25, 1, 1, 0, 0, 0,
-];
+    7, 0x25, 1, 1, 0, 0, 0];
 const SYNC: &[u8] = &[
     9, 4, 1, 0, 2, 0xff, 0xfe, 2, 0,
     7, 5, 0x04, 2, 0, 2, 0,
-    7, 5, 0x85, 2, 0, 2, 0,
-];
+    7, 5, 0x85, 2, 0, 2, 0];
 
 const SERIAL: u8 = 3;
 // The first configuration's, and the others' are behind it
@@ -96,8 +91,7 @@ const NAMES: [(u8, &str); 6] = [
     (5, "PTP"),
     (6, "iPod USB Interface"),
     (7, "PTP + Apple Mobile Device"),
-    (8, "PTP + Apple Mobile Device + Apple USB Ethernet"),
-];
+    (8, "PTP + Apple Mobile Device + Apple USB Ethernet")];
 
 pub struct Iphone {
     // What the car set, 0 before it has
