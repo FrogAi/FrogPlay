@@ -40,7 +40,7 @@ impl Modes {
                 ["resourceID", "transferType"].map(|name| wish.get(name).and_then(Value::number)) else {
                 continue;
             };
-            let Some(owner) = self.owners.get_mut(number.wrapping_sub(SCREEN) as usize) else {
+            let Some((_, owner)) = (SCREEN..).zip(&mut self.owners).find(|(known, _)| *known == number) else {
                 continue;
             };
 

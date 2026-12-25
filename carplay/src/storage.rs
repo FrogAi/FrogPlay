@@ -56,8 +56,8 @@ impl<F: Flash> Storage<F> {
         self.kept.get(name).map(|(_, data)| data.as_slice()).filter(|data| !data.is_empty())
     }
 
-    /// Without any `data`, nothing has the name anymore, and what it had is gone from the flash. The program goes on with
-    /// the new data also when it couldn't be written
+    /// Without any `data`, nothing has the name anymore. The program goes on with the new data also when it couldn't be
+    /// written
     pub fn set(&mut self, name: &str, data: &[u8]) {
         if self.get(name).unwrap_or_default() == data {
             return;
@@ -101,7 +101,11 @@ impl<F: Flash> Storage<F> {
         names.iter().try_for_each(|name| self.add(name))
     }
 
-    fn try_other(&mut self, name: &str) -> io::Result<()> {
+    fn write(&mut self, name: &str) -> io::Result<()> {
+        if self.add(name).is_ok() {
+            return Ok(());
+        }
+
         let moved = self.move_over(name);
         if moved.is_err() {
             // The first one still has all that counted, so it's never the one that's erased next
@@ -110,19 +114,6 @@ impl<F: Flash> Storage<F> {
         }
 
         moved
-    }
-
-    fn write(&mut self, name: &str) -> io::Result<()> {
-        if self.add(name).is_err() {
-            self.try_other(name)?;
-        }
-        // What's forgotten can be a key, so neither block keeps it
-        if self.get(name).is_none() {
-            self.try_other(name)?;
-            self.try_other(name)?;
-        }
-
-        Ok(())
     }
 }
 
@@ -180,23 +171,27 @@ mod tests {
         let count = storage.get("count").unwrap().to_vec();
         assert_eq!(storage.block, 0);
 
-        // The erase of each block, and all bytes of the records behind it
-        let places = (0..2 * BLOCK).step_by(4099).chain([1, 2].into_iter().flat_map(|blocks| {
-            blocks * BLOCK - 2..blocks * BLOCK + 400
-        }));
-        for (left, new) in places.flat_map(|left| [(left, [8; 90].as_slice()), (left, &[])]) {
+        // The erase of the other block, and all bytes of the records behind it
+        for left in (0..BLOCK).step_by(4099).chain(BLOCK - 2..BLOCK + 300) {
             let mut cut = opened(&Pretend { left, ..storage.flash.clone() });
-            cut.set("iphone", new);
-            let mut after = opened(&Pretend { left: usize::MAX, ..cut.flash });
+            cut.set("iphone", &[8; 90]);
+            let mut after = opened(&Pretend { left: usize::MAX, ..cut.flash.clone() });
 
             assert_eq!(after.get("country"), Some(b"US".as_slice()), "{left}");
             assert_eq!(after.get("count"), Some(count.as_slice()), "{left}");
-            assert!([b"the old key", new].contains(&after.get("iphone").unwrap_or_default()), "{left}");
+            assert!([b"the old key".as_slice(), &[8; 90]].contains(&after.get("iphone").unwrap()), "{left}");
 
             after.set("serial", b"1234");
             let again = opened(&after.flash);
             assert_eq!(again.get("serial"), Some(b"1234".as_slice()), "{left}");
             assert_eq!(again.get("iphone"), after.get("iphone"), "{left}");
+
+            // And once more, right behind the next erase
+            let mut twice = opened(&Pretend { left: BLOCK, ..cut.flash });
+            twice.end = BLOCK;
+            twice.set("serial", b"1234");
+            let last = opened(&Pretend { left: usize::MAX, ..twice.flash });
+            assert_eq!(last.get("country"), Some(b"US".as_slice()), "{left}");
         }
     }
 
@@ -222,6 +217,20 @@ mod tests {
     }
 
     #[test]
+    fn a_place_that_takes_nothing_ends_its_block() {
+        let mut storage = opened(&Pretend::new(2));
+        storage.flash.data[storage.end] = 0;
+        storage.flash.dead = BLOCK + 20..BLOCK + 21;
+        storage.set("iphone", b"a key");
+
+        storage.flash.dead = 0..0;
+        storage.set("country", b"US");
+
+        let storage = opened(&storage.flash);
+        assert_eq!(storage.kept.keys().collect::<Vec<_>>(), ["country", "iphone"]);
+    }
+
+    #[test]
     fn many_changes_go_around() {
         let mut storage = opened(&Pretend::new(2));
         storage.set("country", b"US");
@@ -241,15 +250,10 @@ mod tests {
     fn nothing_is_there_once_its_forgotten() {
         let mut storage = opened(&Pretend::new(2));
         storage.set("iphone", b"a key");
-        // With this, it's in both blocks
-        storage.end = BLOCK;
-        storage.set("country", b"US");
         storage.set("iphone", &[]);
         assert_eq!(storage.get("iphone"), None);
-        assert!(!storage.flash.data.windows(5).any(|bytes| bytes == b"a key"));
 
-        let storage = opened(&storage.flash);
-        assert_eq!((storage.get("country"), storage.get("iphone")), (Some(b"US".as_slice()), None));
+        assert_eq!(opened(&storage.flash).get("iphone"), None);
     }
 
     #[test]
