@@ -48,7 +48,6 @@ pub fn tell(
 
     if has_full_access {
         said.insert("limitedUI".into(), false.into());
-        said.insert("limitedUIElements".into(), vec![].into());
     }
 
     // It's in the place of the car's own, so a car where nobody could move the page keeps that

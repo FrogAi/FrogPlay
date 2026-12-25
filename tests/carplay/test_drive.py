@@ -302,7 +302,7 @@ class DriveTest(Drive):
         _, commands, _ = self.iphone()
 
         self.assertNotIn("setLimitedUI", [command["type"] for command in commands])
-        self.assertEqual((info["limitedUI"], info["limitedUIElements"], info["nightMode"]), (False, [], True))
+        self.assertEqual((info["limitedUI"], info["nightMode"]), (False, True))
 
     def test_our_page(self):
         # One step to the right, and back to CarPlay
