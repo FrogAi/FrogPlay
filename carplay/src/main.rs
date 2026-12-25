@@ -232,7 +232,7 @@ fn main() {
         } else if let Some(device) = device {
             // The iPhone hears about this car first of all, so it only comes once the car has said it
             let is_known = turn.as_ref().is_some_and(|turn| turn.car().is_some());
-            for next in wanted.extract_if(.., |next| is_known || *next == Next::Hotspot) {
+            for next in wanted.extract_if(.., |next| is_known || turn.is_some() && *next == Next::Hotspot) {
                 if next == Next::Hotspot {
                     println!("the iPhone gets the hotspot's details");
                     bluetooth.send(&phone::hotspot(&password));
