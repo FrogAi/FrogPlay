@@ -137,7 +137,7 @@ Counted from the restart. No estimate here is a target.
 | The small loader reads Linux | 0.4 | measured, 1.9 MB with its checksum. The flash alone would take half of that at 80 Mbit/s |
 | Linux unpacks itself | 0.6 to 0.9 | estimated |
 | Linux until the first program | 0.2 | measured |
-| Drivers, random numbers, the hotspot | 0.9 | measured from memory. Reading the files from the flash comes on top |
+| Drivers, random numbers, the hotspot | 1.5 | measured in ten starts from the flash. From memory it's 0.9 |
 
 | From the hotspot to the first picture | Seconds | From |
 | :- | -: | :- |
@@ -322,7 +322,7 @@ All of it together took 52 and 61 in two runs of eleven minutes at the desk, wit
 
 | What | At most | Now |
 | :- | -: | :- |
-| From Linux's start to the open hotspot, the middle one of ten starts | 2.0 s | 1.06 s, measured in two starts from memory. The installed version before took 3.49 from the flash, and this one isn't measured there yet |
+| From Linux's start to the open hotspot, the middle one of ten starts | 2.0 s | 1.72 s, measured in ten starts from the flash, which were all within 0.02 of each other |
 | The same, against the last version | 0.1 s slower | the least that ten starts can show |
 | The log's share of a start | 0.1 s | not measured |
 | The settings page's share | 0.1 s | not measured |
