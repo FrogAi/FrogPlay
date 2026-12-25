@@ -1,6 +1,6 @@
-//! Fuzzes what reads bytes from an iPhone, from anyone near over Bluetooth, from any device on the hotspot or at home,
-//! and from a web server, with cargo-fuzz: nothing fails on any input, no answer is longer than the other end takes, a
-//! message is the same whatever pieces it came in, and nobody is signed in by chance.
+//! Fuzzes what reads bytes from the car, from an iPhone, from anyone near over Bluetooth, from any device on the hotspot
+//! or at home, and from a web server, with cargo-fuzz: nothing fails on any input, no answer is longer than the other
+//! end takes, a message is the same whatever pieces it came in, and nobody is signed in by chance.
 
 #![no_main]
 // Only a part of each is used here
@@ -10,6 +10,8 @@
 mod accessory;
 #[path = "../src/addresses.rs"]
 mod addresses;
+#[path = "../src/car.rs"]
+mod car;
 #[path = "../src/fetch.rs"]
 mod fetch;
 #[path = "../src/iap2.rs"]
@@ -18,6 +20,8 @@ mod iap2;
 mod line;
 #[path = "../src/linux.rs"]
 mod linux;
+#[path = "../src/modes.rs"]
+mod modes;
 #[path = "../src/names.rs"]
 mod names;
 #[path = "../src/opus.rs"]
@@ -50,7 +54,9 @@ use std::time::{Duration, Instant};
 use libfuzzer_sys::fuzz_target;
 
 use addresses::Addresses;
+use car::Car;
 use iap2::Link;
+use modes::Modes;
 use screen::Screen;
 use secrecy::{Cipher, KEY, Pieces};
 use sign_in::{Iphone, SignIn, Steps};
@@ -59,11 +65,15 @@ use sound::{Format, Sound};
 // The messages in `data`, given to a link in pieces of `size`, unless something in it ends the link
 fn messages(data: &[u8], size: usize) -> Option<Vec<(u16, Vec<u8>)>> {
     let now = Instant::now();
+    let mut car = Car::default();
     let mut link = Link::new(now);
 
     let mut messages = Vec::new();
     for piece in data.chunks(size) {
         for message in link.receive(now, piece).ok()? {
+            car.answer(&message, "");
+            car.news(true);
+            car.offer();
             message.parameter(0);
             link.send(&[1; 100]);
             messages.push((message.id, message.parameters));
@@ -101,7 +111,12 @@ fuzz_target!(|data: &[u8]| {
     while let Ok(Some(_)) = requests::take(&mut asked) {}
     let mut parts = data.to_vec();
     while let Ok(Some(_)) = accessory::take(&mut parts) {}
+    modes::hide_page(data);
     if let Some(value) = plist::read(data) {
+        modes::has(&value);
+        modes::wants_screen(&value);
+        Modes::new(&value).change(&value);
+
         // What we write we can read
         let written = plist::write(&value);
         assert_eq!(plist::read(&written).map(|value| plist::write(&value)), Some(written));

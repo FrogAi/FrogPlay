@@ -40,7 +40,7 @@ impl Modes {
                 ["resourceID", "transferType"].map(|name| wish.get(name).and_then(Value::number)) else {
                 continue;
             };
-            let Some(owner) = self.owners.get_mut((number - SCREEN) as usize) else {
+            let Some(owner) = self.owners.get_mut(number.wrapping_sub(SCREEN) as usize) else {
                 continue;
             };
 
@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(owners(&modes), [PHONE, CAR]);
         assert_eq!(modes.claims, [wish(2, BORROW)]);
 
-        modes.change(&resources(vec![wish(1, TAKE), wish(2, 0), wish(7, TAKE)]));
+        modes.change(&resources(vec![wish(1, TAKE), wish(2, 0), wish(7, TAKE), wish(i64::MIN, TAKE)]));
         assert_eq!(owners(&modes), [CAR, CAR]);
         assert_eq!(modes.claims, [wish(2, BORROW), wish(1, TAKE)]);
 
