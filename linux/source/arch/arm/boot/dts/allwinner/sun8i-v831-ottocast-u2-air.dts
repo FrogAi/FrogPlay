@@ -55,8 +55,7 @@
 	/*
 	 * Ottocast's Linux turns the V831's 24 MHz output on for the radio, so
 	 * ours does too. There the radio answers within about 164 ms. Linux asks
-	 * only once, and waits 20 ms of its own on top of these. What the radio
-	 * needs is to be measured.
+	 * only once, and waits 20 ms of its own on top of these.
 	 */
 	wifi_pwrseq: pwrseq {
 		compatible = "mmc-pwrseq-simple";

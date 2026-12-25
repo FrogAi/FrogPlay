@@ -37,7 +37,6 @@ CONFIG_KERNEL_XZ=y
 CONFIG_BLOCK=y
 CONFIG_COMPAT_32BIT_TIME=y
 CONFIG_EPOLL=y
-CONFIG_EVENTFD=y
 CONFIG_FILE_LOCKING=y
 CONFIG_FUTEX=y
 CONFIG_MULTIUSER=y
@@ -46,9 +45,7 @@ CONFIG_PRINTK=y
 CONFIG_PROC_FS=y
 CONFIG_PROC_SYSCTL=y
 CONFIG_SHMEM=y
-CONFIG_SIGNALFD=y
 CONFIG_SYSFS=y
-CONFIG_TIMERFD=y
 CONFIG_TTY=y
 
 # A crash ends in a restart at once. Its addresses in the log are named in System.map, in the folder of Linux's source:
