@@ -281,12 +281,12 @@ The tests fail when Linux, or the one file with everything else, doesn't fit its
 
 | What | KB at most | Now |
 | :- | -: | :- |
-| Linux with `init`, on its own 2,432 | 2,432 | 2,102, measured. Its place was 2,176, so an update could have added 74 at most, and it got 256 from the rest, which has more to spare. Packed so that it unpacks 0.4 s sooner, it would take 3,000 |
+| Linux with `init`, on its own 2,432 | 2,432 | 2,099, measured. Its place was 2,176, so an update could have added 77 at most, and it got 256 from the rest, which has more to spare. Packed so that it unpacks 0.4 s sooner, it would take 3,000 |
 | Drivers, firmware, country rules, `hostapd` | 1,600 | 1,444, measured, packed |
 | `wpa_supplicant` | 500 | 452, measured, packed |
 | `carplay` | 1,600 | 1,424, measured, packed as the flash has it. The secure download takes more than was estimated, so 200 of the limit are from the drivers, which don't need them |
 | Letters and pictures of the settings page | 200 | 72, measured, packed |
-| **All but Linux, on 4,096** | **3,900** | 3,384, measured, packed into one file |
+| **All but Linux, on 4,096** | **3,900** | 3,388, measured, packed into one file |
 
 ### Memory
 

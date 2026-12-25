@@ -1,7 +1,8 @@
 # The whole check, before anything of ours goes on the dongle. It builds everything and runs every test of the project,
 # from the project's folder, in WSL as root:
 #   DONGLE_FIRMWARE=<Ottocast's files> LEXUS_RECORDING=<the car's starts> python3 -B -m tests.check <build folder>
-# Behind that go the groups to run, such as "test" when the dongle isn't there, and with none it runs them all
+# Behind that go the groups to run, such as "test" when the dongle isn't there, or "none" to only build. Without any it
+# runs them all
 #
 # The dongle's and the iPhone's tests also need DONGLE_SETTINGS, as tests/linux/dongle_swap.py says, and the iPhone's
 # need more, which tests/carplay/iphone_joins.py and iphone_picture.py say
@@ -104,7 +105,10 @@ def check(folder, groups):
         "loader.bin": loader.image(loader.build()),
     }
     passed.write_text("".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in done.items()))
-    print(f"Every {' and '.join(groups)} test passed. The programs they passed on are in {passed}")
+    if groups:
+        print(f"Every {' and '.join(groups)} test passed. The programs they passed on are in {passed}")
+    else:
+        print(f"No test has run. The programs are in {passed}")
 
 
 def run_group(word, needed):
@@ -123,4 +127,8 @@ def run_group(word, needed):
 if __name__ == "__main__":
     # Otherwise these lines come behind the tests' and the tools' in a file
     sys.stdout.reconfigure(line_buffering=True)
-    check(Path(sys.argv[1]).resolve(), sys.argv[2:] or GROUPS)
+    folder, *groups = sys.argv[1:]
+    groups = groups or GROUPS
+    if groups == ["none"]:
+        groups = []
+    check(Path(folder).resolve(), groups)
