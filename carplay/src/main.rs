@@ -5,10 +5,11 @@
 //! which has the `country` from the install. The other names are what the iPhone gave when it paired, `iphone` over
 //! Bluetooth and `carplay` for CarPlay, and what the dongle makes up at its first start: `id` and `key`, which our
 //! CarPlay pairs with, the hotspot's `password`, and `serial`, the number that the car knows our iPhone by. Without
-//! `iphone` one may pair. With `home`, the home Wi-Fi's key and name, it looks there for an update while no car is
-//! there. What our page shows and changes is in there too (settings.rs). `init` gives our version as `VERSION`. The
-//! second argument, where there is one, names a file with the accessory protocol of a program that stands in
-//! for the car, in place of the cable. With the one argument `update` it's the program that updater.rs starts.
+//! `iphone`, or once that one has forgotten the dongle, one may pair. With `home`, the home Wi-Fi's key and name, it
+//! looks there for an update while no car is there. What our page shows and changes is in there too (settings.rs).
+//! `init` gives our version as `VERSION`. The second argument, where there is one, names a file with the accessory
+//! protocol of a program that stands in for the car, in place of the cable. With the one argument `update` it's the
+//! program that updater.rs starts.
 
 mod accessory;
 mod addresses;

@@ -60,11 +60,11 @@ type Command = (u16, Vec<u8>);
 pub struct Pairing {
     listens: bool,
     ready: bool,
-    refused: bool,
 
     /// This dongle's own, backwards like all of them here
     pub address: [u8; ADDRESS],
-    /// The paired one's key, which has to outlive a loss of power
+    /// The paired one's key, which has to outlive a loss of power. Gone once it has forgotten this dongle, and then the
+    /// next one may pair
     pub iphone: Option<[u8; KEY]>,
 
     asked: Option<u16>,
@@ -76,7 +76,6 @@ impl Pairing {
         Self {
             listens: true,
             ready: false,
-            refused: false,
 
             address: [0; ADDRESS],
             iphone,
@@ -86,9 +85,9 @@ impl Pairing {
         }
     }
 
-    /// The address to call, while there's an iPhone that knows this dongle
+    /// The address to call, while there's an iPhone
     pub fn callable(&self) -> Option<[u8; ADDRESS]> {
-        if !self.ready || self.refused {
+        if !self.ready {
             return None;
         }
 
@@ -149,7 +148,10 @@ impl Pairing {
             DISCONNECTED => println!("{} is disconnected, for reason {}", self.who(data), data[7]),
             KEY_REFUSED if self.is_iphone(data) => {
                 println!("the iPhone's key failed, with {:#04x}", data[7]);
-                self.refused |= data[7] == WRONG_KEY;
+                if data[7] == WRONG_KEY {
+                    self.iphone = None;
+                    self.start_over();
+                }
             }
             MAY_PAIR => {
                 // Linux only asks about one that it still has a key for
@@ -261,7 +263,6 @@ impl Pairing {
 
         println!("paired");
         self.iphone = Some(key);
-        self.refused = false;
         if first {
             self.waiting.extend([(SET_PAIRABLE, vec![0]), allow(&key)]);
             self.waiting.extend(self.findable());
@@ -364,6 +365,26 @@ mod tests {
     }
 
     #[test]
+    fn opens_once_the_iphone_has_forgotten_it() {
+        let mut pairing = started(Some(IPHONE));
+
+        // Another failure doesn't say that, and nor does another device
+        pairing.take(&event(KEY_REFUSED, &[&IPHONE[..7], &[3]].concat()));
+        pairing.take(&event(KEY_REFUSED, &[OTHER.as_slice(), &[WRONG_KEY]].concat()));
+        assert!(pairing.callable().is_some());
+
+        pairing.take(&event(KEY_REFUSED, &[&IPHONE[..7], &[WRONG_KEY]].concat()));
+        let asked = run(&mut pairing);
+        for wanted in [event(LOAD_KEYS, &[0; 3]), event(SET_FOUND, &[1, 0, 0]), event(SET_PAIRABLE, &[1])] {
+            assert!(asked.contains(&wanted), "{wanted:02x?}");
+        }
+        assert_eq!(pairing.callable(), None);
+
+        pairing.take(&event(NEW_KEY, &[[1].as_slice(), &OTHER, &[0; 18]].concat()));
+        assert_eq!(pairing.callable(), Some([6, 5, 4, 3, 2, 1]));
+    }
+
+    #[test]
     fn pairs_again_only_while_its_open() {
         let question = event(MAY_PAIR, &[IPHONE[..7].to_vec(), vec![1, 0, 0, 0, 0]].concat());
 
@@ -440,17 +461,6 @@ mod tests {
         assert_eq!(pairing.callable(), None);
         run(&mut pairing);
         assert!(pairing.callable().is_some());
-    }
-
-    #[test]
-    fn stops_calling_when_the_iphone_lost_its_key() {
-        let mut pairing = started(Some(IPHONE));
-
-        pairing.take(&event(KEY_REFUSED, &[&IPHONE[..7], &[WRONG_KEY]].concat()));
-        // What it says when it tries by itself after that
-        pairing.take(&event(KEY_REFUSED, &[&IPHONE[..7], &[3]].concat()));
-
-        assert_eq!(pairing.callable(), None);
     }
 
     #[test]

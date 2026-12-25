@@ -175,7 +175,7 @@ It's on the car's screen, inside CarPlay, and nowhere else. Our icon, named Dong
 
 Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone's picture arrives.
 
-- **Pairing is open** when no iPhone is paired. It never opens because the paired iPhone is away. The settings page can have the dongle forget its iPhone, and so can the PC over USB recovery (`tools/recovery/forget.py`). Then the next one may pair.
+- **Pairing is open** when no iPhone is paired, and once the paired one says that it doesn't know the dongle anymore, as after "Forget This Device". The dongle keeps the old pairing until another one takes its place, so a start in which nobody pairs begins with a call to the old iPhone again. It never opens because the paired iPhone is away. The settings page can have the dongle forget its iPhone, and so can the PC over USB recovery (`tools/recovery/forget.py`). Then the next one may pair.
 - **Only the paired iPhone is called.** Ottocast's software calls whatever connected last, and once that was a laptop.
 - **Other devices may join the hotspot,** as one did in each start in the car. The iPhone is the one that has the keys from pairing.
 

@@ -52,7 +52,9 @@ If neither of the two copies of the software on the dongle starts anymore, the d
 
 ## Pair another iPhone
 
-The dongle works with one iPhone, and has to forget it before it pairs again. That's also the way to pair the same iPhone again after you chose "Forget This Device" on it.
+If you chose "Forget This Device" on your iPhone, you can pair it again without a PC. Plug the dongle into your car, switch the car on, and unlock the iPhone. When "CarPlay Dongle" shows up in its Bluetooth list, tap it. Do this right away, because the dongle takes the first device that pairs with it.
+
+The dongle works with one iPhone. To pair another one, have it forget the first:
 
 1. Put the dongle into USB recovery.
 2. In WSL, as root, go to this project's folder and run this command:

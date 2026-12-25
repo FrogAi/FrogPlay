@@ -235,8 +235,9 @@ impl Bluetooth {
                     None if place + 1 < services::IPHONE.len() => ask(file, place + 1, now)?,
                     channel => {
                         println!("the iPhone's service is on channel {channel:?}");
-                        let address = serial_address(
-                            self.pairing.iphone().unwrap(), channel.unwrap_or(USUAL_CHANNEL));
+                        // It can have said meanwhile that it has forgotten the dongle
+                        let iphone = self.pairing.iphone().ok_or(ErrorKind::NotFound)?;
+                        let address = serial_address(iphone, channel.unwrap_or(USUAL_CHANNEL));
                         // The first connection only closes behind this, so the iPhone stays there
                         Call::Calling(linux::call(Kind::Serial, &address)?)
                     }
