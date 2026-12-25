@@ -56,12 +56,6 @@ def emulated(address):
     return address - RAM
 
 
-def firmware(radio):
-    # As programs() takes it. radio/build.sh puts it beside hostapd
-    folder = radio / "firmware"
-    return {f"/lib/firmware/{file.relative_to(folder)}": file for file in folder.rglob("*") if file.is_file()}
-
-
 def log(start):
     return re.sub(r"^\[ *\d+\.\d+\] ", "", log_with_times(start), flags=re.MULTILINE)
 

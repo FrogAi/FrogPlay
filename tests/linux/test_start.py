@@ -61,7 +61,7 @@ class StartTest(unittest.TestCase):
             "hang": [linux, first_programs, "hang"],
             "healthy": [linux, first_programs],
             "memory test": [linux, first_programs, "memory-test 30"],
-            "radio": [linux, emulator.programs(file, "radio.rs", emulator.modules(file)), "load"],
+            "radio": [linux, emulator.programs(file, "radio.rs", emulator.modules(file))],
             "stuck": [struct.pack("<I", 0xEAFFFFFE) + zimage[4:] + description],
         }
         with ThreadPoolExecutor() as pool:
@@ -141,7 +141,7 @@ class StartTest(unittest.TestCase):
     def test_radio_drivers_load(self):
         start = self.starts["radio"]
 
-        self.assertIn("every driver is loaded", emulator.log(start))
+        self.assertIn("the drivers are loaded", emulator.log(start))
         self.assertEqual(ending(start), IN_RECOVERY)
 
     def test_usb_port_starts_as_a_device(self):

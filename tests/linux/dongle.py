@@ -11,8 +11,8 @@ from tests.linux import emulator
 from tools.recovery import memory
 
 
-def log(linux, source, arguments, files={}):
-    return emulator.log(start(linux, source, arguments, files))
+def log(linux, source, arguments):
+    return emulator.log(start(linux, source, arguments))
 
 
 def start(linux, source, arguments, files={}, seconds=0, beside=None, there={}):
