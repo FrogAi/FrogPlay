@@ -220,8 +220,9 @@ fn main() {
     }
 
     let file = open(&iphone);
-    // The third is what Windows asks an iPhone, which cars don't
-    for (direction, what, value, size) in [(0xc0, 0x53, 0, 4), (0x40, 0x40, 500, 0), (0xc0, 0x45, 0, 4)] {
+    // The third is what Windows asks an iPhone again and again, which cars don't
+    for (direction, what, value, size) in [
+        (0xc0, 0x53, 0, 4), (0x40, 0x40, 500, 0), (0xc0, 0x45, 0, 4), (0xc0, 0x45, 0, 4)] {
         ask(&file, direction, what, value, size);
     }
 

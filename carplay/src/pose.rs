@@ -106,6 +106,9 @@ pub struct Iphone {
     // What the car set, 0 before it has
     configuration: u8,
 
+    // The last question that got no answer
+    unknown: [u8; 4],
+
     // The numbers of the endpoints that are open
     open: Vec<c_int>,
 
@@ -134,7 +137,7 @@ impl Iphone {
         linux(unsafe { ioctl(file.as_raw_fd(), TAKE, &place) });
         linux(unsafe { ioctl(file.as_raw_fd(), RUN, 0) });
 
-        Self { configuration: 0, open: Vec::new(), serial: serial.into(), port: file }
+        Self { configuration: 0, unknown: [0; 4], open: Vec::new(), serial: serial.into(), port: file }
     }
 
     /// Answers until there's a yes to a swap or to RECOVER, and says to which
@@ -222,8 +225,11 @@ impl Iphone {
             _ => None,
         };
 
-        if answer.is_none() {
+        let question = [direction, what, high, low];
+        // Said once, since Windows goes on asking one every 5 seconds
+        if answer.is_none() && question != self.unknown {
             println!("the car asks for {direction:02x}.{what:02x} {high:02x}{low:02x}, which isn't there");
+            self.unknown = question;
         } else if request == ABILITIES {
             println!("a car asks whether this is an iPhone for CarPlay");
         }
