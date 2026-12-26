@@ -12,7 +12,7 @@ use crate::wireless::Session;
 // How many samples of each channel a packet has, as CatPlay sends them to cars
 const SAMPLES: usize = 352;
 // So much is with the car ahead of time, 73 ms in parts of 2^32 of a second, so that nobody hears when we're late
-// (chosen). CatPlay has 100 ms, and the original software 375
+// (chosen). CatPlay has 100 ms, and the original software 375. What the iPhone is late with has that time too
 const AHEAD: u64 = (73 << 32) / 1000;
 
 // In front of a packet's samples
@@ -59,6 +59,8 @@ pub struct Speaker {
     due: u64,
     // How long a packet lasts
     length: u64,
+    // When there's something to do next
+    next: u64,
 
     car: SocketAddrV6,
     socket: UdpSocket,
@@ -118,6 +120,7 @@ impl Speaker {
 
             due: clock::now() - AHEAD,
             length: ((SAMPLES as u64) << 32) / stream.format.rate as u64,
+            next: 0,
 
             car,
             socket,
@@ -127,7 +130,7 @@ impl Speaker {
 
     pub fn wait(&self, waits: &mut Waits) {
         waits.readable(&self.socket);
-        waits.until(clock::moment(self.due));
+        waits.until(clock::moment(self.next));
     }
 
     /// When the `iphone` has nothing to play or is none, silence goes on, and nobody gets to know what the microphone
@@ -148,9 +151,16 @@ impl Speaker {
         self.time = self.time.wrapping_add(late as u32 * SAMPLES as u32);
 
         while self.due <= clock::now() {
-            let due = clock::moment(self.due);
+            let count = SAMPLES * format.channels;
+            // The car needs it then
+            self.next = self.due + AHEAD;
+            if self.next > clock::now() && iphone.as_mut().is_some_and(|iphone| iphone.is_late(kind, count)) {
+                return;
+            }
+
+            let due = clock::moment(self.next);
             let samples = iphone.as_mut().and_then(|iphone| iphone.sound(kind, SAMPLES, format, due))
-                .unwrap_or_else(|| vec![0; SAMPLES * format.channels]);
+                .unwrap_or_else(|| vec![0; count]);
             let sound: Vec<_> = samples.into_iter().flat_map(i16::to_be_bytes).collect();
             let head = [&[0x80, kind as u8], &self.number.to_be_bytes()[..], &self.time.to_be_bytes(), &[0; 4]];
             linux::send(&self.socket, &[&head.concat(), sound.as_slice()].concat(), self.car);
@@ -158,6 +168,7 @@ impl Speaker {
             self.time = self.time.wrapping_add(SAMPLES as u32);
             self.due += self.length;
         }
+        self.next = self.due;
     }
 }
 

@@ -85,8 +85,9 @@ class Accessory:
         self.say(0xAE00, empty_parts(0, 1, 2, 4, 5))
 
     def ask_for_song(self):
-        # The player's 17 are the bits of 3:759. The song's 26 are a guess, from the length and LIVI's numbers
-        self.say(0x5000, [(0, group(*empty_parts(*range(25), 26))), (1, group(*empty_parts(*range(15), 16, 17)))])
+        # The Lexus asks for 26 and 17 of them, by the length and the bits of 3:759, and which ones isn't known. An
+        # iPhone answers these: the title, the length, the album and the artist, and the state, the place and the app
+        self.say(0x5000, [(0, group(*empty_parts(1, 4, 6, 12))), (1, group(*empty_parts(0, 1, 7)))])
 
     async def run(self):
         await self.car_end.open()

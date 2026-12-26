@@ -18,8 +18,9 @@ use crate::secrecy::{self, Cipher};
 // How AAC's decoder hears of the music's format: AAC-LC, the fourth rate of its list, and two channels (ISO 14496-3,
 // 1.6.2.1)
 const SETTINGS: [u8; 2] = [0x11, 0x90];
-// How many samples of each channel are in one of its packets
+// How many samples of each channel are in one of its packets, and how many packets an iPhone plays in a second
 const SAMPLES: usize = 1024;
+const PACE: f64 = 48_000.0 / SAMPLES as f64;
 
 // In front of a packet's sound, with its number behind the kind. What the encryption vouches for begins at the time
 const HEADER: usize = 12;
@@ -34,16 +35,28 @@ const HERE: [u8; 2] = [0x80, 0xd6];
 // LIVI asks as often
 const AGAIN_PAUSE: Duration = Duration::from_millis(100);
 
-/// How long after its first packet music begins, which is how late any other may come. An iPhone's second burst came
-/// 0.36 s late in each of seven songs, and later ones up to 0.42 (measured). A skip is heard 0.14 s after that
+/// How long after its first packet the car needs music, which is how late any other may come. An iPhone's second burst
+/// came 0.36 s late in each of seven songs, and later ones up to 0.43 (measured)
 pub const HOLD: Duration = Duration::from_millis(450);
 /// The same for all else, which has no bursts. With 80 ms, mhi2 had 6 to 33 gaps in each spoken direction
 pub const HOLD_SPEECH: Duration = Duration::from_millis(150);
-// The most packets of a talk that wait, 20 ms each: as long as that, and as what the car gets ahead of time when its
-// stream opens (speaker.rs)
-const LIVE: usize = 11;
+// The most packets of a talk that wait, 20 ms each: as long as that
+const LIVE: usize = 8;
 // The most packets that wait, about four seconds (chosen). There are more only when nobody takes them
 const MOST: usize = 190;
+
+// After a press of the car's button for the next song, the old one began to fade out 0.23 to 0.30 s later in Spotify's
+// sound, went down to an eighth of its loudness or less, and the new one began by 0.49. After one for a pause it was
+// silent by 0.48 (measured). In packets, 0.26 and 0.70 s
+const REACTION: i64 = 12;
+const CHANGE: i64 = 33;
+const RISE: u16 = 8;
+// How many packets one may be behind before it counts as a song that stopped for a while, a second's (chosen)
+const BEHIND: f64 = PACE;
+// How long after a press of the touchpad a pause's first silent packet comes at the latest, and how big one is
+// (measured)
+const PAUSE: Duration = Duration::from_secs(1);
+const SILENT: usize = 6;
 
 /// What unpacked sound has
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,6 +78,8 @@ enum Decoder {
 pub struct Sound {
     // Whether all but the newest of what waits is left out
     is_live: bool,
+    // Whether what was unpacked last isn't wanted any more
+    is_unwanted: bool,
 
     // For the log: how many packets were asked for again, couldn't be unpacked, came, and never came, how often none
     // was left, which is once at the end of a sound that's played out, and how many waited at the least, when it began
@@ -76,9 +91,18 @@ pub struct Sound {
     least: usize,
     lost: usize,
 
+    // The least loud packet of the change that a button of the car's makes
+    quietest: u16,
+
+    // Which packet the iPhone played when `made` was, by the earliest one that came
+    first: f64,
+
     // The next time to ask for what's missing
     again: Option<Instant>,
     hold: Duration,
+    made: Instant,
+    // When the car's touchpad may have ended what plays
+    may_end: Option<Instant>,
     // Since when something waits, without any of it having been heard
     since: Option<Instant>,
 
@@ -91,9 +115,13 @@ pub struct Sound {
     // Where the iPhone hears what's missing of its music
     music: Option<SocketAddr>,
 
-    // By their numbers, which go on where the packets' own begin again
+    // By their numbers, which go on where the packets' own begin again. A button of the car's ended what plays while
+    // the iPhone played that one
+    ended: Option<i64>,
     held: BTreeMap<i64, Vec<u8>>,
     latest: Option<i64>,
+    // The first silent one after the touchpad ended what plays
+    silent: Option<i64>,
     // The next one that's unpacked, once it has begun
     turn: Option<i64>,
 
@@ -115,6 +143,7 @@ impl Sound {
 
         Self {
             is_live,
+            is_unwanted: false,
 
             asked: 0,
             broken: 0,
@@ -123,8 +152,14 @@ impl Sound {
             least: MOST,
             lost: 0,
 
+            quietest: 0,
+
+            first: f64::NEG_INFINITY,
+
             again: None,
             hold,
+            made: Instant::now(),
+            may_end: None,
             since: None,
 
             cipher: Cipher::new(secrecy::stream_key(secret, number), [0; COUNT]),
@@ -134,12 +169,20 @@ impl Sound {
             iphone,
             music: music.map(|port| (iphone, port).into()),
 
+            ended: None,
             held: BTreeMap::new(),
             latest: None,
+            silent: None,
             turn: None,
 
             samples: VecDeque::new(),
         }
+    }
+
+    /// The car's button ends what plays, so nothing more of that is heard. The iPhone still sends it for a while
+    pub fn end(&mut self) {
+        self.ended = self.latest.map(|_| (self.first + self.age()) as i64);
+        self.quietest = u16::MAX;
     }
 
     /// Whatever waits isn't wanted any more
@@ -148,15 +191,32 @@ impl Sound {
         self.work();
 
         self.again = None;
+        self.may_end = None;
         self.since = None;
+        self.ended = None;
         self.held.clear();
+        self.silent = None;
         self.turn = None;
         self.samples.clear();
+    }
+
+    /// Whether what comes next is late, for the next `count` samples of all channels
+    pub fn is_late(&mut self, count: usize) -> bool {
+        while self.samples.len() < count && self.turn.is_some_and(|turn| self.held.contains_key(&turn)) {
+            self.unpack();
+        }
+
+        self.turn.is_some() && self.samples.len() < count
     }
 
     /// Whether nothing waits any more
     pub fn is_over(&self) -> bool {
         self.held.is_empty() && self.samples.is_empty()
+    }
+
+    /// The car's touchpad may have paused what plays. Once that shows, nothing more of it is heard
+    pub fn may_end(&mut self) {
+        self.may_end = Some(Instant::now());
     }
 
     /// Where the iPhone sends it, and where it sends what was missing
@@ -169,9 +229,8 @@ impl Sound {
         self.data.try_clone().unwrap()
     }
 
-    /// The next `count` samples of each channel, once it has begun. They're `due` at an even pace, so the first ones
-    /// that a car gets, ahead of time, were due before now. The `format` stays the same until it's flushed, and for
-    /// music it's always [`Format::MUSIC`]
+    /// The next `count` samples of each channel, once it has begun. They're `due` in the car at an even pace. The
+    /// `format` stays the same until it's flushed, and for music it's always [`Format::MUSIC`]
     pub fn take(&mut self, count: usize, format: Format, due: Instant) -> Option<Vec<i16>> {
         if self.turn.is_none() {
             if due < self.since? + self.hold {
@@ -225,6 +284,11 @@ impl Sound {
         }
     }
 
+    // In packets of music
+    fn age(&self) -> f64 {
+        self.made.elapsed().as_secs_f64() * PACE
+    }
+
     // Says whether something was missing
     fn ask_again(&mut self) -> bool {
         let Some(iphone) = self.music else {
@@ -246,6 +310,29 @@ impl Sound {
         is_missing
     }
 
+    // Whether the packet whose turn it is is from before the iPhone did what was pressed
+    fn is_old(&mut self, turn: i64, samples: &[i16]) -> bool {
+        if self.silent.is_some_and(|silent| turn < silent) {
+            return true;
+        }
+        let Some(ended) = self.ended else {
+            return false;
+        };
+
+        let after = turn - ended;
+        if after < REACTION {
+            return true;
+        }
+        let loudest = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0);
+        if after >= CHANGE || loudest / RISE > self.quietest {
+            self.ended = None;
+            return false;
+        }
+        self.quietest = self.quietest.min(loudest);
+
+        true
+    }
+
     fn receive(&mut self, packet: &mut [u8]) -> Option<()> {
         let (head, sound) = packet.split_at_mut_checked(HEADER)?;
         let (sound, count) = sound.split_last_chunk_mut::<COUNT>()?;
@@ -255,6 +342,13 @@ impl Sound {
         let latest = self.latest.unwrap_or_else(|| i64::from(number) - 1);
         let number = latest + i64::from(number.wrapping_sub(latest as u16) as i16);
         self.came += 1;
+        let first = number as f64 - self.age();
+        // What a button ended is long over
+        if first < self.first - BEHIND {
+            self.ended = None;
+            self.first = first;
+        }
+        self.first = self.first.max(first);
         // Its turn is over
         if self.turn.is_some_and(|turn| number < turn) {
             return None;
@@ -265,6 +359,9 @@ impl Sound {
         }
         if number > latest + 1 {
             self.again = Some(Instant::now());
+        }
+        if sound.len() == SILENT && self.may_end.take_if(|pressed| pressed.elapsed() < PAUSE).is_some() {
+            self.silent = Some(number);
         }
         self.held.insert(number, sound.to_vec());
         self.latest = Some(latest.max(number));
@@ -291,14 +388,31 @@ impl Sound {
 
         self.turn = Some(turn + 1);
         let packet = self.held.remove(&turn);
-        let mut samples = decoder.unpack(packet.as_deref());
-        if packet.is_none() {
-            self.lost += 1;
-        } else if samples.is_none() {
-            self.broken += 1;
-            samples = decoder.unpack(None);
+        let was_unwanted = self.is_unwanted;
+        let mut samples;
+        if let Some(there) = packet.as_deref().and_then(|packet| decoder.unpack(Some(packet))) {
+            samples = there;
+            self.is_unwanted = self.is_old(turn, &samples);
+        } else {
+            samples = decoder.unpack(None).unwrap_or_default();
+            if packet.is_some() {
+                self.broken += 1;
+            } else {
+                self.lost += 1;
+            }
         }
-        self.samples.extend(samples.unwrap_or_default());
+
+        if self.is_unwanted {
+            // The first one fades out, since a sound that stops at once clicks
+            let count = samples.len() as i32;
+            for (sample, left) in samples.iter_mut().zip((0..count).rev()) {
+                *sample = (i32::from(*sample) * left / count) as i16;
+            }
+            if was_unwanted {
+                samples.fill(0);
+            }
+        }
+        self.samples.extend(samples);
 
         true
     }
@@ -380,6 +494,88 @@ mod tests {
         (sound, iphone)
     }
 
+    // Which packets of a sound aren't heard after a press, by how loud each is from the moment of that on
+    fn unwanted(loudest: &[i16]) -> Vec<bool> {
+        let (mut sound, _iphone) = pair();
+        sound.receive(&mut packet(0));
+        sound.end();
+        // However long that took
+        sound.ended = Some(0);
+
+        (0..).zip(loudest).map(|(number, loudest)| sound.is_old(number, &[0, -loudest])).collect()
+    }
+
+    #[test]
+    fn a_button_ends_a_song_until_the_next_one_begins() {
+        // As Spotify sent them: the old song has a quiet part, fades out from 0.25 s on, and the new one rises slowly
+        let old = [vec![20_000; 4], vec![500; 2], vec![20_000; 6], vec![9_000, 4_000, 1_200, 700, 3_000]].concat();
+        // It may have a quiet part too
+        let new = [15_000, 15_000, 100, 30, 15_000];
+
+        assert_eq!(unwanted(&[old, new.to_vec()].concat()), [vec![true; 17], vec![false; 5]].concat());
+    }
+
+    #[test]
+    fn a_button_pauses_a_song() {
+        // It fades out, and what plays a while later is heard
+        let loudest = [vec![20_000; 12], vec![9_000, 4_000, 1_200, 500, 90], vec![0; 16], vec![15_000; 2]].concat();
+
+        assert_eq!(unwanted(&loudest), [vec![true; 33], vec![false; 2]].concat());
+    }
+
+    #[test]
+    fn a_button_that_changes_nothing() {
+        // The song is heard again after 0.7 s
+        assert_eq!(unwanted(&[20_000; 40]), [vec![true; 33], vec![false; 7]].concat());
+    }
+
+    #[test]
+    fn a_pause_on_the_touchpad_ends_a_song_once_it_shows() {
+        let (mut sound, _iphone) = pair();
+        let is_old = |sound: &mut Sound, turn| sound.is_old(turn, &[]);
+
+        // Silence without a press belongs to the song
+        sound.receive(&mut packed(0, &[1; 9]));
+        sound.receive(&mut packet(1));
+        assert!(!is_old(&mut sound, 0));
+
+        sound.may_end();
+        sound.receive(&mut packed(2, &[1; 9]));
+        assert!(!is_old(&mut sound, 2));
+        sound.receive(&mut packet(3));
+        sound.receive(&mut packet(4));
+        assert_eq!([2, 3, 4].map(|turn| is_old(&mut sound, turn)), [true, false, false]);
+
+        // The numbers may go on from anywhere
+        sound.flush();
+        assert!(!is_old(&mut sound, 2));
+    }
+
+    #[test]
+    fn a_press_counts_from_where_the_iphone_is() {
+        let (mut sound, _iphone) = pair();
+        for number in 0..18 {
+            sound.receive(&mut packet(number));
+        }
+        let there = Instant::now();
+
+        // A ring throws away what waits, and the next burst comes late as always
+        sound.flush();
+        thread::sleep(HOLD_SPEECH);
+        sound.receive(&mut packet(18));
+        sound.end();
+        let at = 17 + (there.elapsed().as_secs_f64() * PACE) as i64;
+        assert!(at.abs_diff(sound.ended.unwrap()) <= 1);
+
+        // Another song after a long silence, in which the button was pressed
+        sound.first += 3.0 * BEHIND;
+        sound.end();
+        sound.receive(&mut packet(19));
+        assert_eq!(sound.ended, None);
+        sound.end();
+        assert!(sound.ended.unwrap().abs_diff(19) <= 1);
+    }
+
     #[test]
     fn a_talk_stays_with_its_newest_packets() {
         let mut sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), None, HOLD_SPEECH, true);
@@ -395,6 +591,23 @@ mod tests {
             assert!(sound.take(960, Format::MUSIC, Instant::now()).is_some());
             assert!(sound.held.keys().copied().eq(end - LIVE as i64 + 1..end));
         }
+    }
+
+    #[test]
+    fn a_talk_waits_for_all_that_the_car_needs() {
+        let mut sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), None, HOLD_SPEECH, true);
+        sound.receive(&mut packed(0, &QUIET));
+        thread::sleep(HOLD_SPEECH);
+        // One packet's
+        sound.take(320, Format { channels: 1, rate: 16_000 }, Instant::now()).unwrap();
+
+        // The next one is a bit too short for one of the car's
+        sound.receive(&mut packed(1, &QUIET));
+        assert!(!sound.is_late(320));
+        assert!(sound.is_late(352));
+        sound.receive(&mut packed(2, &QUIET));
+        sound.receive(&mut packed(3, &QUIET));
+        assert!(!sound.is_late(960));
     }
 
     #[test]
@@ -462,6 +675,21 @@ mod tests {
         // Its end says nothing about that
         sound.take(4 * SAMPLES, Format::MUSIC, Instant::now());
         assert_eq!((sound.dry, sound.least), (1, 2));
+    }
+
+    #[test]
+    fn one_that_never_came_is_no_new_song() {
+        let (mut sound, _iphone) = pair();
+        for number in [0, 2] {
+            sound.receive(&mut packet(number));
+        }
+        assert!(begins(&mut sound));
+
+        sound.ended = Some(-REACTION);
+        sound.is_unwanted = true;
+        sound.quietest = 500;
+        sound.take(SAMPLES, Format::MUSIC, Instant::now());
+        assert_eq!((sound.is_unwanted, sound.lost, sound.quietest), (true, 1, 500));
     }
 
     #[test]

@@ -7,9 +7,13 @@ use crate::plist::Value;
 // The Lexus's names for them
 const BUTTONS: &str = "Touchpad Button";
 const TOUCHPAD: &str = "SingleTouch Touchpad";
+/// And for the ones for songs: next, previous, play and pause
+pub const SONG: &str = "MediaButtons";
 
 // Their bits
 const BACK: u8 = 2;
+/// Of those for songs the only one that ends none
+pub const PLAY: u8 = 4;
 const PRESS: u8 = 1;
 
 // How far a finger goes for its first step and for each one after that, of the 255 that a touchpad has across and down
@@ -40,14 +44,7 @@ pub struct Touchpad {
 impl Touchpad {
     /// The one that the `car` says it has
     pub fn of(car: &Value) -> Option<Self> {
-        let find = |name: &str| {
-            let control =
-                car.get("hidDevices")?.list().iter().find(|control| control.get("name") == Some(&name.into()))?;
-
-            Some(control.get("uuid")?.text()?.to_string())
-        };
-
-        Some(Self { name: find(TOUCHPAD)?, pressed: 0, buttons: find(BUTTONS)?, finger: None })
+        Some(Self { name: name(car, TOUCHPAD)?, pressed: 0, buttons: name(car, BUTTONS)?, finger: None })
     }
 
     /// What a `report` of the car's `control` comes to
@@ -87,6 +84,13 @@ impl Touchpad {
     pub fn is(&self, control: &str) -> bool {
         control == self.buttons || control == self.name
     }
+}
+
+/// What the `car` calls one of its controls in this session
+pub fn name(car: &Value, control: &str) -> Option<String> {
+    let mut controls = car.get("hidDevices")?.list().iter();
+
+    Some(controls.find(|there| there.get("name") == Some(&control.into()))?.get("uuid")?.text()?.into())
 }
 
 #[cfg(test)]

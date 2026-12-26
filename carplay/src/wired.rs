@@ -20,7 +20,7 @@ use crate::settings::Settings;
 use crate::sign_in::{Asking, SESSION_KEY};
 use crate::speaker::{Speaker, Stream, Wish};
 use crate::streams::{MAIN, OVER};
-use crate::touchpad::Touchpad;
+use crate::touchpad::{self, Hand, Touchpad};
 use crate::wireless;
 
 // How often the car hears from us, as an iPhone does it. Three other cars hung up half a minute after the last request
@@ -124,6 +124,8 @@ pub struct Session {
     page: Option<Shown>,
     // The car's streams for sound, the main one and the one that plays over it, and until when each stays without any
     rests: [Option<Instant>; 2],
+    // The name of the buttons for songs in this session
+    song: Option<String>,
     speakers: [Option<Speaker>; 2],
     tasks: VecDeque<Task>,
     touchpad: Option<Touchpad>,
@@ -158,6 +160,7 @@ impl Session {
             modes: Modes::new(&Value::Nothing),
             page: None,
             rests: [None, None],
+            song: None,
             speakers: [None, None],
             tasks: VecDeque::new(),
             touchpad: None,
@@ -328,6 +331,7 @@ impl Session {
             Task::Info => {
                 let said = plist::read(answer)?;
                 self.modes = Modes::new(&said);
+                self.song = touchpad::name(&said, touchpad::SONG);
                 self.touchpad = Touchpad::of(&said);
                 self.tasks.push_back(Task::Record);
                 self.tell_modes();
@@ -465,13 +469,24 @@ impl Session {
             }
             // There are many of these. What's let go goes to the iPhone too, which may have heard of the press
             "hidSendReport" => {
-                if let Some(touchpad) = &mut self.touchpad
-                    && let Some(control) = command.get("uuid").and_then(Value::text)
+                if let Some(control) = command.get("uuid").and_then(Value::text)
                     && let Some(Value::Data(report)) = command.get("hidReport") {
-                    let hand = touchpad.hear(control, report);
-                    if let Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) = &mut self.page {
-                        is_for_page = touchpad.is(control) && report.first() != Some(&0);
-                        order = hand.and_then(|hand| page.hear(hand, settings));
+                    let is_pressed = report.first() != Some(&0);
+                    if self.song.as_deref() == Some(control) {
+                        // Only the car shows whether its wheel's buttons are these, and say it again while they're held
+                        println!("the car's buttons for songs: {report:?}");
+                        if is_pressed && report != &[touchpad::PLAY] {
+                            iphone.end_song();
+                        }
+                    }
+                    if let Some(touchpad) = &mut self.touchpad {
+                        let hand = touchpad.hear(control, report);
+                        if let Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) = &mut self.page {
+                            is_for_page = touchpad.is(control) && is_pressed;
+                            order = hand.and_then(|hand| page.hear(hand, settings));
+                        } else if hand == Some(Hand::Press) {
+                            iphone.may_end_song();
+                        }
                     }
                 }
             }

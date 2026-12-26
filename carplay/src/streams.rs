@@ -119,6 +119,13 @@ impl Streams {
         map([("streams", added.into())])
     }
 
+    /// A button of the car's ends the song that plays
+    pub fn end_song(&mut self) {
+        for voice in self.voices.iter_mut().filter(|voice| voice.kind == MUSIC) {
+            voice.sound.end();
+        }
+    }
+
     /// What was to be heard next of the music isn't any more
     pub fn flush(&mut self) {
         for voice in self.voices.iter_mut().filter(|voice| voice.kind == MUSIC) {
@@ -126,9 +133,21 @@ impl Streams {
         }
     }
 
+    /// Whether the next `count` samples of all channels for the car's stream of a `kind` are late
+    pub fn is_late(&mut self, kind: i64, count: usize) -> bool {
+        self.voices.iter_mut().rfind(|voice| of_car(voice.kind) == kind).is_some_and(|voice| voice.sound.is_late(count))
+    }
+
     /// Whether the iPhone takes the car's messages
     pub fn is_signed_in(&self) -> bool {
         self.accessory.as_ref().is_some_and(|accessory| accessory.is_signed_in)
+    }
+
+    /// Something on the iPhone's screen was pressed, which may pause the song that plays
+    pub fn may_end_song(&mut self) {
+        for voice in self.voices.iter_mut().filter(|voice| voice.kind == MUSIC) {
+            voice.sound.may_end();
+        }
     }
 
     /// The next packet of the screen's stream, with a picture's time by our clock. While one waits here, the iPhone has

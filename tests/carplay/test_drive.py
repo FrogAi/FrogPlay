@@ -38,10 +38,10 @@ class Drive(unittest.TestCase):
     # What there is to check in `folder`, and in the `lines` of the car's log, once a drive is over
 
     def check_delay(self, end, seconds):
-        # Whoever talks for so many seconds is heard a quarter of a second later, when the car's sound ends at the end.
+        # Whoever talks for so many seconds is heard a fifth of a second later, when the car's sound ends at the end.
         # The Lexus itself takes 80 ms on top of that. Gives when the iPhone and the car began
         [begun, *_], [opened] = self.gives_sound(modes.PHONE), self.opens_sound()
-        self.assertLess(opened + 0.032 + end - begun - seconds, 0.3)
+        self.assertLess(opened + 0.032 + end - begun - seconds, 0.23)
 
         return begun, opened
 
@@ -155,6 +155,22 @@ class DriveTest(Drive):
 
         return heard["info"], heard["commands"], messages
 
+    def test_a_button_ends_a_song(self):
+        make_song(self.folder / "song.aac", 6)
+
+        self.drive("0", "1.4 picture\n2.5 next\n5.3 leave\n", song="0.3 4.5")
+
+        pressed = next(line["time"] for line in self.lines
+                       if line["what"] == "POST /command" and line["body"]["type"] == "hidSendReport")
+        pressed -= self.opens_sound()[0] + 0.032
+        quiet, loud = next((begin, end) for begin, end in silences("-i", self.folder / "kept" / "sound-1.wav")
+                           if end > pressed)
+        # What the car has ahead of time is still heard
+        self.assertLess(quiet - pressed, 0.15)
+        # This iPhone doesn't skip, so its song is heard again
+        self.assertAlmostEqual(loud - pressed, 1.2, delta=0.1)
+        self.check_streams()
+
     def test_a_call(self):
         make_speech(self.folder, 48000)
 
@@ -235,7 +251,7 @@ class DriveTest(Drive):
         make_song(self.folder / "song.aac", 6)
 
         # By then the first part is over, and the car must not hear of the end of what it never had
-        log = self.drive("0", "1.4 picture\n4.5 leave\n", "--first-sound", "refused", song="0.3 0.5 1.65 3.15")
+        log = self.drive("0", "1.4 picture\n4.5 leave\n", "--first-sound", "refused", song="0.3 0.72 1.65 3.15")
 
         self.assertIn("the car answers 453", log)
         self.check_films((60, 60))
@@ -277,14 +293,15 @@ class DriveTest(Drive):
 
         check_song(self, self.folder, 0, 0.65, 1.05)
         begin, *_ = check_song(self, self.folder, 3 * BURST, 0.85, 1.25)
-        # One stream has both, and it's heard within 0.65 s. The Lexus itself takes 35 ms until then
+        # One stream has both, and it's heard within 0.58 s. The Lexus itself takes 35 ms until then
         self.assertEqual(len(self.ends("sound")), 1)
-        self.assertLess(self.opens_sound()[0] + 0.032 + begin - self.gives_sound(modes.PHONE)[-1], 0.65 - 0.035)
+        self.assertLess(self.opens_sound()[0] + 0.032 + begin - self.gives_sound(modes.PHONE)[-1], 0.58 - 0.035)
 
     def test_a_song(self):
         make_song(self.folder / "song.aac", 4)
 
-        log = self.drive("0", "1.4 picture\n5 leave\n", song="0.3 3.3")
+        # The car's button for that ends no song
+        log = self.drive("0", "1.4 picture\n2 play\n5 leave\n", song="0.3 3.3")
 
         self.check_films((60, 60))
         # The car takes half a second to open its stream, and is given a bit of it ahead of time

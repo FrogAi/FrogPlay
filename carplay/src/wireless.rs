@@ -82,6 +82,13 @@ impl Session {
         self.said.clear();
     }
 
+    /// A button of the car's ends the song that plays
+    pub fn end_song(&mut self) {
+        if let Some(streams) = &mut self.streams {
+            streams.end_song();
+        }
+    }
+
     /// The iPhone has all that it needs to come
     pub fn expect(&mut self) {
         self.expected = Some(Instant::now() + LIMIT);
@@ -94,6 +101,11 @@ impl Session {
 
     pub fn is_idle(&self) -> bool {
         self.expected.is_none() && self.iphone.is_none()
+    }
+
+    /// Whether the next `count` samples of all channels for the car's stream of a `kind` are late
+    pub fn is_late(&mut self, kind: i64, count: usize) -> bool {
+        self.streams.as_mut().is_some_and(|streams| streams.is_late(kind, count))
     }
 
     /// Whether the iPhone is there and takes the car's messages of the accessory protocol
@@ -111,6 +123,13 @@ impl Session {
         }
 
         is_iphone
+    }
+
+    /// Something on the iPhone's screen was pressed, which may pause the song that plays
+    pub fn may_end_song(&mut self) {
+        if let Some(streams) = &mut self.streams {
+            streams.may_end_song();
+        }
     }
 
     /// The iPhone's messages of the accessory protocol
