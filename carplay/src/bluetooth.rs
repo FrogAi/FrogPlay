@@ -83,6 +83,7 @@ impl Bluetooth {
 
     /// Starts over with the iPhone, after a rest
     pub fn end(&mut self) {
+        self.missed = 0;
         self.connection = None;
         self.call = Call::Resting(Instant::now() + REST);
     }
