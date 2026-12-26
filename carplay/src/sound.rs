@@ -197,6 +197,7 @@ impl Sound {
         self.again = None;
         self.may_end = None;
         self.since = None;
+        self.decoder = None;
         self.ended = None;
         self.held.clear();
         self.silent = None;
@@ -272,9 +273,8 @@ impl Sound {
 
     pub fn work(&mut self) {
         while let Some((mut packet, from)) = linux::received(&self.control) {
-            // Once it ran dry, what was asked for before is too late
-            let is_wanted = self.decoder.is_none() || self.turn.is_some();
-            if from.ip() == self.iphone && is_wanted && packet.starts_with(&HERE)
+            // What isn't asked for any more is too late
+            if from.ip() == self.iphone && self.again.is_some() && packet.starts_with(&HERE)
                 && let Some(packet) = packet.get_mut(AGAIN.len()..) {
                 self.receive(packet);
             }
@@ -349,8 +349,9 @@ impl Sound {
         let number = latest + i64::from(number.wrapping_sub(latest as u16) as i16);
         self.came += 1;
         let first = number as f64 - self.age();
+        let has_stopped = first < self.first - BEHIND;
         // What a button ended is long over
-        if first < self.first - BEHIND {
+        if has_stopped {
             self.ended = None;
             self.first = first;
         }
@@ -374,7 +375,7 @@ impl Sound {
         if self.since.is_none() {
             let mut since = Instant::now();
             // It ran dry, and goes on soon
-            if self.music.is_some() && self.first - first > self.hold.as_secs_f64() * PACE {
+            if self.music.is_some() && self.decoder.is_some() && !has_stopped {
                 since -= self.hold - SPREAD;
             }
             self.since = Some(since);
@@ -394,6 +395,7 @@ impl Sound {
         };
         if self.held.is_empty() {
             self.dry += 1;
+            self.again = None;
             self.since = None;
             self.turn = None;
             return false;
@@ -656,6 +658,16 @@ mod tests {
         // It comes too late
         sound.receive(&mut packet(0));
         assert_eq!(sound.held.len(), 1);
+
+        // So does what an old song still lacked, but not what the next one does
+        sound.flush();
+        again(&mut sound, &iphone, 1);
+        assert!(sound.held.is_empty());
+        for number in [3, 5] {
+            sound.receive(&mut packet(number));
+        }
+        again(&mut sound, &iphone, 4);
+        assert_eq!(sound.held.len(), 3);
     }
 
     #[test]
@@ -669,6 +681,8 @@ mod tests {
         sound.flush();
         sound.work();
         assert!(sound.held.is_empty());
+        // It comes late, but nothing ran dry
+        sound.first += BEHIND / 4.0;
         sound.receive(&mut packet(9));
         assert!(begins(&mut sound));
 
@@ -700,7 +714,7 @@ mod tests {
     #[test]
     fn goes_on_soon_with_what_is_late() {
         let (mut sound, iphone) = pair();
-        for number in 0..3 {
+        for number in [0, 2] {
             sound.receive(&mut packet(number));
         }
         assert!(begins(&mut sound));
@@ -747,6 +761,11 @@ mod tests {
         assert_eq!(sound.take(4 * 480, format, Instant::now()).unwrap().len(), 4 * 480 * 2);
         assert!(sound.is_over());
         assert_eq!((sound.asked, sound.broken, sound.dry, sound.lost), (0, 1, 0, 1));
+
+        // It has no bursts, so once it ran dry it waits as long as at first
+        sound.take(1, format, Instant::now());
+        sound.receive(&mut packed(4, &QUIET));
+        assert_eq!(sound.take(1, format, Instant::now() + SPREAD), None);
     }
 
     #[test]
