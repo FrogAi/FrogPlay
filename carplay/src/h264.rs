@@ -10,6 +10,8 @@ pub const WIDTH: usize = 1280;
 const BLACK: Pixel = [0, 128, 128];
 const BLOCK: usize = 16;
 const COLUMNS: usize = WIDTH / BLOCK;
+// A block's line, in 8 bytes each
+const PART: usize = size_of::<[Pixel; BLOCK]>() / 8;
 const ROWS: usize = HEIGHT / BLOCK;
 // How many blocks one picture stores at most, in 115 KB. The largest picture of an iPhone's in four hours had 127
 const STORED: usize = 300;
@@ -60,6 +62,7 @@ impl Film {
         let mut room = STORED;
         let mut same = 0;
         let mut stored = [false; COLUMNS * ROWS];
+        let mut stays = [!is_first; COLUMNS * ROWS];
 
         let kinds;
         let mut bits = Bits::default();
@@ -74,6 +77,16 @@ impl Film {
             bits.count(0, 13);
             bits.put("00");
         } else {
+            // Each line is copied first, since only that reads the memory ahead, and slices are compared byte by byte
+            let mut lines = [[BLACK; WIDTH]; 2];
+            for (line, (shown, new)) in self.shown.chunks(WIDTH).zip(pixels.chunks(WIDTH)).enumerate() {
+                lines[0].copy_from_slice(shown);
+                lines[1].copy_from_slice(new);
+                let [shown, new] = lines.each_ref().map(|line| line.as_flattened().as_chunks::<8>().0);
+                for (column, (shown, new)) in shown.chunks(PART).zip(new.chunks(PART)).enumerate() {
+                    stays[line / BLOCK * COLUMNS + column] &= shown.iter().eq(new);
+                }
+            }
             kinds = 5;
             bits.bytes.push(NEXT);
             bits.put("1001101");
@@ -87,20 +100,20 @@ impl Film {
         for at in 0..stored.len() {
             let (column, row) = (at % COLUMNS, at / COLUMNS);
             let first = (row * WIDTH + column) * BLOCK;
-            let lines = || (first..).step_by(WIDTH).take(BLOCK).map(|line| line..line + BLOCK);
             if !is_first {
-                let is_same = lines().all(|line| self.shown[line.clone()] == pixels[line]);
-                if is_same || room == 0 {
-                    is_whole &= is_same;
+                if stays[at] || room == 0 {
+                    is_whole &= stays[at];
                     same += 1;
                     continue;
                 }
-                lines().for_each(|line| self.shown[line.clone()].copy_from_slice(&pixels[line]));
+                for line in (first..).step_by(WIDTH).take(BLOCK).map(|line| line..line + BLOCK) {
+                    self.shown[line.clone()].copy_from_slice(&pixels[line]);
+                }
                 bits.number(mem::take(&mut same));
             }
 
             // Of the colors, four pixels share one, so two before the block have to be the same too
-            if column > 0 && self.goes_on(first - 1, 1, BLOCK + 1, BLOCK) {
+            if column > 0 && (is_first || self.goes_on(first - 1, 1, BLOCK + 1, BLOCK)) {
                 bits.number(kinds + FROM_LEFT);
                 bits.put("0101");
             } else if row > 0 && self.goes_on(first - WIDTH, WIDTH, BLOCK, BLOCK + 1) {

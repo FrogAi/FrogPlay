@@ -94,8 +94,6 @@ enum Stage {
 }
 
 pub struct Session {
-    // Whether our page goes on in the next turn
-    goes_on: bool,
     // Whether the iPhone has the sound, as it said last
     has_sound: bool,
     // Whether a command of the car's still has to get its answer. Until then the ones behind it wait
@@ -139,7 +137,6 @@ impl Session {
         clock.set_nonblocking(true)?;
 
         let mut session = Self {
-            goes_on: false,
             has_sound: false,
             is_deciding: false,
             is_shown: false,
@@ -208,11 +205,13 @@ impl Session {
         if let Some(due) = self.feedback {
             waits.until(due);
         }
-        if self.goes_on {
-            waits.until(Instant::now());
-        }
-        if let Some(Shown { stage: Stage::Asked(limit), .. }) = &self.page {
-            waits.until(*limit);
+        if let Some(shown) = &self.page {
+            if let Stage::Asked(limit) = shown.stage {
+                waits.until(limit);
+            }
+            if shown.is_busy() {
+                waits.until(Instant::now());
+            }
         }
         for due in self.rests.iter().flatten() {
             waits.until(*due);
@@ -224,10 +223,15 @@ impl Session {
 
     /// Does all that can be done without waiting: what `iphone` says goes to the car, and what the car says to it
     pub fn work(&mut self, iphone: &mut wireless::Session, settings: &mut Settings) -> io::Result<()> {
+        // It takes a while, so it's one step in each turn, and what the iPhone and the car wait for has gone out before
+        if let Some(shown) = &mut self.page && shown.is_busy() {
+            shown.page.work(settings);
+        }
+
         let now = Instant::now();
         clock::serve(&self.clock);
         for said in iphone.said() {
-            self.take(said, iphone, settings);
+            self.take(said, iphone);
         }
         if let Some(shown) = self.page.take_if(|shown| matches!(shown.stage, Stage::Asked(limit) if limit <= now)) {
             println!("the iPhone keeps its screen");
@@ -566,7 +570,6 @@ impl Session {
     // The iPhone's pictures go on for as long as the car takes them. One that it doesn't take yet waits at the iPhone
     fn show(&mut self, iphone: &mut wireless::Session, settings: &mut Settings) -> io::Result<()> {
         let is_closing = self.tasks.iter().any(|task| matches!(task, Task::CloseScreen));
-        self.goes_on = false;
         let Some(mut display) = self.display.take() else {
             return Ok(());
         };
@@ -581,15 +584,9 @@ impl Session {
         }
 
         display.work()?;
-        // Each step of our page takes a while, and the sound can't wait for all of them
-        while !self.goes_on && display.is_free() && let Some(packet) = self.held.take().or_else(|| {
-            let Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) = &mut self.page else {
-                return iphone.picture();
-            };
-
-            let packet = page.picture(settings);
-            self.goes_on = page.is_busy();
-            packet
+        while display.is_free() && let Some(packet) = self.held.take().or_else(|| match &mut self.page {
+            Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) => page.packet(),
+            _ => iphone.picture(),
         }) {
             settings.started.get_or_insert_with(linux::seconds);
             if !display.send(&packet) {
@@ -619,7 +616,7 @@ impl Session {
         streams(stream)
     }
 
-    fn take(&mut self, said: Said, iphone: &mut wireless::Session, settings: &Settings) {
+    fn take(&mut self, said: Said, iphone: &mut wireless::Session) {
         match said {
             Said::Answer(body) => {
                 // It gets to the car before what still waits, and of that only the newest holds then
@@ -637,7 +634,7 @@ impl Session {
                 if is_icon && self.touchpad.is_some() {
                     println!("our icon was pressed");
                     iphone.tell(&modes::ask_for_screen(true), false);
-                    let page = Page::new(iphone.name(), settings);
+                    let page = Page::new(iphone.name());
                     self.page = Some(Shown { menu: body, page, stage: Stage::Asked(Instant::now() + SCREEN_LIMIT) });
                     return;
                 }
@@ -678,10 +675,10 @@ impl Session {
                     self.page = None;
                 } else if let Some(shown) = &mut self.page {
                     if is_on {
+                        shown.page.start_over();
                         shown.stage = Stage::Covered;
                     } else {
                         // Our page comes in the place of what the iPhone showed
-                        shown.page.start_over();
                         shown.stage = Stage::Open;
                     }
                 }
@@ -743,6 +740,13 @@ impl Session {
             socket.set_nonblocking(true).unwrap();
             self.tasks.push_back(Task::OpenSound(stream, socket));
         }
+    }
+}
+
+impl Shown {
+    // Our page gets ready while the iPhone still gives up its screen, and rests while something is over it
+    fn is_busy(&self) -> bool {
+        self.stage != Stage::Covered && self.page.is_busy()
     }
 }
 

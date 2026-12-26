@@ -332,7 +332,7 @@ class DriveTest(Drive):
             [command["hidReport"][0] for command in commands if command["type"] == "hidSendReport"], [1, 0, 0])
 
     def test_our_page_after_siri_opened_something(self):
-        self.drive("0", "1.4 picture\n3 take screen\n4 leave\n", KEEPS_LOAN="", LOAN="2.2 2.6", taps="1.9")
+        self.drive("0", "1.4 picture\n3.2 take screen\n4.2 leave\n", KEEPS_LOAN="", LOAN="2.4 2.8", taps="1.9")
         _, commands, _ = self.iphone()
 
         self.check_films((10, 45), PAGE, (20, 60))

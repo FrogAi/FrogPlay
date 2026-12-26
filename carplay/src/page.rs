@@ -4,6 +4,7 @@
 mod canvas;
 mod look;
 
+use std::collections::VecDeque;
 use std::fs;
 use std::mem;
 
@@ -26,6 +27,9 @@ pub enum Order {
     /// The highlight has moved, and the touchpad says so
     Vibrate,
 }
+
+// How many packets may wait for the car: a whole page's, with the settings and the black picture (counted)
+const ROOM: usize = 4;
 
 // What can be highlighted and pressed
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,23 +57,25 @@ pub struct Page {
     // Since it was drawn last
     has_changed: bool,
 
-    // As long as the car doesn't have all of it
+    // As long as not all of it is packed
     drawn: Option<Vec<Pixel>>,
-    // Once the car has the settings for one
-    film: Option<Film>,
+    film: Film,
     // Its name
     iphone: String,
-    stamps: Stamps,
+    // For the car
+    packets: VecDeque<Vec<u8>>,
+    // From the first drawing on
+    stamps: Option<Stamps>,
     // The newest one last, each with what's highlighted there
     views: Vec<(View, Item)>,
 }
 
 impl Page {
     /// With the `iphone`'s name
-    pub fn new(iphone: String, settings: &Settings) -> Self {
+    pub fn new(iphone: String) -> Self {
         Self {
-            has_changed: true, drawn: None, film: None, iphone,
-            stamps: Stamps::new(&fs::read(&settings.stamps).unwrap()), views: vec![(View::Front, Item::Menu)] }
+            has_changed: true, drawn: None, film: Film::default(), iphone, packets: [first()].into(), stamps: None,
+            views: vec![(View::Front, Item::Menu)] }
     }
 
     pub fn hear(&mut self, hand: Hand, settings: &mut Settings) -> Option<Order> {
@@ -80,39 +86,40 @@ impl Page {
         }
     }
 
-    /// Whether the car doesn't have the page as it is yet
+    /// Whether `work` has something to do, which the car needn't be there for
     pub fn is_busy(&self) -> bool {
-        self.film.is_none() || self.has_changed || self.drawn.is_some()
+        (self.has_changed || self.drawn.is_some()) && self.packets.len() < ROOM
     }
 
-    /// The next step on the way there, and the packet for the car that it gives, in the iPhone's form
-    pub fn picture(&mut self, settings: &Settings) -> Option<Vec<u8>> {
-        if self.film.is_none() {
-            self.film = Some(Film::default());
-            let mut packet = packet(SETTINGS, h264::settings());
-            let size = [WIDTH, HEIGHT].map(|size| (size as f32).to_le_bytes()).concat();
-            SIZES.iter().for_each(|place| packet[*place..place + size.len()].copy_from_slice(&size));
-            return Some(packet);
-        }
-        if mem::replace(&mut self.has_changed, false) {
-            self.drawn = Some(look::draw(self, settings));
-            return None;
-        }
-
-        let (picture, is_whole) = self.film.as_mut()?.picture(self.drawn.as_ref()?);
-        if is_whole {
-            self.drawn = None;
-        }
-        let mut packet = packet(PICTURE, picture);
+    /// The next one for the car, in the iPhone's form
+    pub fn packet(&mut self) -> Option<Vec<u8>> {
+        let mut packet = self.packets.pop_front()?;
+        // It's shown now, however long it has waited
         screen::set_time(&mut packet, clock::now());
 
         Some(packet)
     }
 
-    /// In a new stream, where nothing of it has been yet
+    /// For a new stream, where nothing of it has been yet
     pub fn start_over(&mut self) {
         self.has_changed = true;
-        self.film = None;
+        self.film = Film::default();
+        self.packets = [first()].into();
+    }
+
+    /// The next step on the way to the page as it is now
+    pub fn work(&mut self, settings: &Settings) {
+        if self.stamps.is_none() {
+            self.stamps = Some(Stamps::new(&fs::read(&settings.stamps).unwrap()));
+        } else if mem::replace(&mut self.has_changed, false) {
+            self.drawn = Some(look::draw(self, settings));
+        } else if let Some(drawn) = &self.drawn {
+            let (picture, is_whole) = self.film.picture(drawn);
+            self.packets.push_back(packet(PICTURE, picture));
+            if is_whole {
+                self.drawn = None;
+            }
+        }
     }
 
     fn go_back(&mut self) -> Option<Order> {
@@ -197,6 +204,15 @@ impl Page {
     }
 }
 
+// What each stream begins with
+fn first() -> Vec<u8> {
+    let mut packet = packet(SETTINGS, h264::settings());
+    let size = [WIDTH, HEIGHT].map(|size| (size as f32).to_le_bytes()).concat();
+    SIZES.iter().for_each(|place| packet[*place..place + size.len()].copy_from_slice(&size));
+
+    packet
+}
+
 fn packet(kind: u8, body: Vec<u8>) -> Vec<u8> {
     let mut packet = vec![0; HEADER];
     packet[..KIND].copy_from_slice(&(body.len() as u32).to_le_bytes());
@@ -224,9 +240,7 @@ mod tests {
     }
 
     fn page() -> Page {
-        Page {
-            has_changed: false, drawn: None, film: None, iphone: String::new(), stamps: Stamps::new(&[]),
-            views: vec![(View::Front, Item::Menu)] }
+        Page { has_changed: false, stamps: Some(Stamps::new(&[])), ..Page::new(String::new()) }
     }
 
     fn with_home() -> Settings {
@@ -254,10 +268,27 @@ mod tests {
         let mut page = Page { has_changed: true, views: vec![question; 2], ..page() };
         let settings = Settings::default();
 
-        let steps: Vec<_> = iter::from_fn(|| page.is_busy().then(|| page.picture(&settings).is_some())).collect();
-        // The settings, the drawing, all black, and the page
-        assert_eq!(steps, [true, false, true, true]);
-        assert_eq!(page.picture(&settings), None);
+        let steps: Vec<_> = iter::from_fn(|| {
+            page.is_busy().then(|| {
+                page.work(&settings);
+                page.packets.len()
+            })
+        }).collect();
+        // The drawing behind the settings, all black, and the page
+        assert_eq!(steps, [1, 2, 3]);
+        let kinds: Vec<_> = iter::from_fn(|| page.packet()).map(|packet| packet[KIND]).collect();
+        assert_eq!(kinds, [SETTINGS, PICTURE, PICTURE]);
+
+        // A car that takes nothing for a while gets the page as it is by then
+        for _ in 0..10 {
+            page.has_changed = true;
+            while page.is_busy() {
+                page.work(&settings);
+            }
+        }
+        assert_eq!(page.packets.len(), ROOM);
+        page.packet();
+        assert!(page.is_busy());
     }
 
     #[test]

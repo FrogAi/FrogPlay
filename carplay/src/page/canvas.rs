@@ -66,7 +66,8 @@ impl<'stamps> Canvas<'stamps> {
                 let [across, down] = [(x, width), (y, height)].map(|(place, size)| {
                     radius as f32 - 0.5 - place.min(size - 1 - place) as f32
                 });
-                let cover = ((radius as f32 + 0.5 - across.hypot(down)).clamp(0.0, 1.0) * 255.0) as u8;
+                let away = (across * across + down * down).sqrt();
+                let cover = ((radius as f32 + 0.5 - away).clamp(0.0, 1.0) * 255.0) as u8;
                 blend(&mut self.pixels[first + x as usize], color, cover);
             }
         }

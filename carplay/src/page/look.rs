@@ -184,7 +184,8 @@ impl Look<'_> {
 }
 
 pub fn draw(page: &Page, settings: &Settings) -> Vec<Pixel> {
-    let mut look = Look { canvas: Canvas::new(&page.stamps), focus: None, iphone: &page.iphone, settings };
+    let canvas = Canvas::new(page.stamps.as_ref().unwrap());
+    let mut look = Look { canvas, focus: None, iphone: &page.iphone, settings };
     look.canvas.fill([0, 0, WIDTH as i32, HEIGHT as i32], 37, PAGE);
 
     let (view, item) = page.views[page.views.len() - 1];
