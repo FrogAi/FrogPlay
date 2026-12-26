@@ -108,7 +108,7 @@ fn main() {
     }
 
     let mut storage = Storage::open(Part::open(&env::args().nth(1).unwrap())).unwrap();
-    // Linux has no random numbers yet, so only the first start waits for some
+    // Only the first start waits for these
     storage.fill("id", || random::uuid().into());
     storage.fill("key", || random::bytes::<32>().into());
     storage.fill("password", || random::digits::<12>().into());
@@ -123,6 +123,7 @@ fn main() {
     networks::use_addresses_at_once();
     // First of all, since a car asks at once. A stand-in may have the same port, so there's no iPhone on it then
     let turns = stand_in.is_none().then(|| cable::run(Port::find(), &serial));
+    random::prepare();
 
     // Bluetooth is only there with its drivers. The car's answers don't wait for them
     let drivers = thread::spawn(|| drivers::load("/files/modules"));

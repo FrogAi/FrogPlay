@@ -35,8 +35,6 @@ const NETWORK_ADDRESS: c_int = 0x8916;
 const NETWORK_MASK: c_int = 0x891c;
 /// Opens a file that nobody ever waits for
 pub const NONBLOCK: c_int = 0o4000;
-/// What Linux says when a Bluetooth device didn't hear a call (EHOSTDOWN)
-pub const NOT_HEARD: i32 = 112;
 
 /// The family that each of Bluetooth's addresses begins with
 pub const BLUETOOTH: u8 = 31;
@@ -83,6 +81,7 @@ unsafe extern "C" {
     fn kill(process: c_int, signal: c_int) -> c_int;
     fn listen(socket: c_int, waiting: c_int) -> c_int;
     fn poll(files: *mut Watched, count: c_ulong, milliseconds: c_int) -> c_int;
+    fn setpriority(kind: c_int, who: c_int, priority: c_int) -> c_int;
     fn setsockopt(socket: c_int, level: c_int, option: c_int, value: *const u8, size: u32) -> c_int;
     fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
 }
@@ -361,4 +360,10 @@ pub fn set_address(network: &str, address: Ipv4Addr) -> io::Result<()> {
 
 pub fn set_mask(network: &str, mask: Ipv4Addr) -> io::Result<()> {
     network_setting(NETWORK_MASK, network, mask)
+}
+
+/// This thread gets what time the others leave
+pub fn step_back() {
+    // Linux has it for each thread alone, and 19 is the furthest back
+    check(unsafe { setpriority(0, 0, 19) });
 }

@@ -36,7 +36,7 @@ const TICKS: u64 = 3;
 const FIRST_TRY: u32 = 1;
 const GOOD: u32 = 3;
 
-// Until the start has to be good. That took 3.5 seconds on the dongle, so with a lot of room (chosen)
+// Until the start has to be good. That takes 2 seconds on the dongle, so with a lot of room (chosen)
 const LIMIT: Duration = Duration::from_secs(20);
 // How long a good start waits for CarPlay before it counts as good without it (chosen)
 const NOBODY: Duration = Duration::from_secs(60);

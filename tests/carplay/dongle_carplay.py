@@ -76,7 +76,7 @@ class DongleCarplayTest(unittest.TestCase):
         # One right behind the other, with half a second between them
         first, second = (
             float(re.search(rf"\[ *([0-9.]+)\] {line}", log)[1])
-            for line in ["calling the iPhone", "calls that the iPhone didn't hear: 2"])
+            for line in ["calling the iPhone", "calls that came to nothing: 2"])
         self.assertAlmostEqual(second - first, 2 * CALL + 0.5, delta=0.5)
 
     def test_pc_sends_it_into_recovery(self):
