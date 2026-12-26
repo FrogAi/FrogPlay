@@ -1,2 +1,9 @@
+/backup/
+/build/
+/for-updater.img
+/install.zip
+/my-software/
+/software/
+/way-in/
 __pycache__/
 target/
