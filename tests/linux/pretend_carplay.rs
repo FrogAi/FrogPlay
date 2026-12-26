@@ -76,6 +76,8 @@ fn main() {
     println!("{}", states::RUNS);
     println!("{SAID}");
     if fs::exists("/files/restarts").unwrap() {
+        // Or `init` hasn't heard yet that the start was good
+        thread::sleep(PAUSE);
         clock_chip::ClockChip::open().plan_restart();
         return;
     }

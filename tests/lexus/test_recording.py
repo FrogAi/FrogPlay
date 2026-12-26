@@ -60,7 +60,10 @@ class Recording(unittest.TestCase):
                 self.assertEqual(len(await guest.files.get()), length)
             else:
                 number, body = await guest.messages.get()
-                self.assertEqual((f"{number:04X}", 6 + len(body)), (what, length))
+                self.assertEqual(f"{number:04X}", what)
+                # The made-up car asks for less about a song, as tests/lexus/accessory.py says
+                if number != 0x5000:
+                    self.assertEqual(6 + len(body), length)
 
         self.assertTrue(guest.files.empty())
         self.assertTrue(guest.messages.empty())
