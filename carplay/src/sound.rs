@@ -36,8 +36,12 @@ const HERE: [u8; 2] = [0x80, 0xd6];
 const AGAIN_PAUSE: Duration = Duration::from_millis(100);
 
 /// How long after its first packet the car needs music, which is how late any other may come. An iPhone's second burst
-/// came 0.36 s late in each of seven songs, and later ones up to 0.43 (measured)
+/// came 0.36 s late in each of seven songs, and later ones up to 0.43. Right after it joined the hotspot, one was up to
+/// 0.52 s late (measured)
 pub const HOLD: Duration = Duration::from_millis(450);
+// How long music that ran dry waits once what's late is there. Within a song, bursts are late by up to 78 ms more or
+// less (measured), so the next one may be that much later still
+const SPREAD: Duration = Duration::from_millis(80);
 /// The same for all else, which has no bursts. With 80 ms, mhi2 had 6 to 33 gaps in each spoken direction
 pub const HOLD_SPEECH: Duration = Duration::from_millis(150);
 // The most packets of a talk that wait, 20 ms each: as long as that
@@ -103,7 +107,7 @@ pub struct Sound {
     made: Instant,
     // When the car's touchpad may have ended what plays
     may_end: Option<Instant>,
-    // Since when something waits, without any of it having been heard
+    // From when on it waits for `hold` until it begins
     since: Option<Instant>,
 
     cipher: Cipher,
@@ -206,7 +210,7 @@ impl Sound {
             self.unpack();
         }
 
-        self.turn.is_some() && self.samples.len() < count
+        self.decoder.is_some() && self.samples.len() < count
     }
 
     /// Whether nothing waits any more
@@ -268,7 +272,9 @@ impl Sound {
 
     pub fn work(&mut self) {
         while let Some((mut packet, from)) = linux::received(&self.control) {
-            if from.ip() == self.iphone && packet.starts_with(&HERE)
+            // Once it ran dry, what was asked for before is too late
+            let is_wanted = self.decoder.is_none() || self.turn.is_some();
+            if from.ip() == self.iphone && is_wanted && packet.starts_with(&HERE)
                 && let Some(packet) = packet.get_mut(AGAIN.len()..) {
                 self.receive(packet);
             }
@@ -365,7 +371,14 @@ impl Sound {
         }
         self.held.insert(number, sound.to_vec());
         self.latest = Some(latest.max(number));
-        self.since.get_or_insert_with(Instant::now);
+        if self.since.is_none() {
+            let mut since = Instant::now();
+            // It ran dry, and goes on soon
+            if self.music.is_some() && self.first - first > self.hold.as_secs_f64() * PACE {
+                since -= self.hold - SPREAD;
+            }
+            self.since = Some(since);
+        }
         while self.held.len() > MOST {
             self.held.pop_first();
             self.turn = None;
@@ -463,9 +476,16 @@ mod tests {
     // And in Opus
     const QUIET: [u8; 3] = [0xf8, 0xff, 0xfe];
 
-    // Whether something is heard a while after it came
+    // The iPhone sends that packet again, and it's read
+    fn again(sound: &mut Sound, iphone: &UdpSocket, number: u16) {
+        let packet = [&HERE, &[0, 0], packet(number).as_slice()].concat();
+        iphone.send_to(&packet, (Ipv4Addr::LOCALHOST, sound.ports()[1])).unwrap();
+        sound.work();
+    }
+
+    // Whether something is heard a while after it came, and not as soon as what ran dry
     fn begins(sound: &mut Sound) -> bool {
-        assert_eq!(sound.take(1, Format::MUSIC, Instant::now()), None);
+        assert_eq!(sound.take(1, Format::MUSIC, Instant::now() + SPREAD), None);
         thread::sleep(HOLD);
 
         sound.take(1, Format::MUSIC, Instant::now()).is_some()
@@ -625,7 +645,7 @@ mod tests {
         }
         assert_eq!(asked(&mut sound).unwrap(), [0x80, 0xd5, 0, 1, 0, 0, 0, 2]);
         assert_eq!(asked(&mut sound), None);
-        sound.receive(&mut packet(1));
+        again(&mut sound, &iphone, 1);
         thread::sleep(AGAIN_PAUSE);
         assert_eq!(asked(&mut sound).unwrap(), [0x80, 0xd5, 0, 1, 0, 0, 0, 1]);
 
@@ -639,22 +659,22 @@ mod tests {
     }
 
     #[test]
-    fn begins_again_after_it_ran_dry_or_was_flushed() {
+    fn begins_again_after_it_stopped_or_was_flushed() {
         let (mut sound, iphone) = pair();
         sound.receive(&mut packet(7));
         assert!(begins(&mut sound));
 
-        // Nothing is behind that one
-        assert_eq!(sound.take(2 * SAMPLES, Format::MUSIC, Instant::now()), Some(vec![0; 2 * SAMPLES * 2]));
-        assert_eq!(sound.dry, 1);
-        sound.receive(&mut packet(8));
-        assert!(begins(&mut sound));
-
         // The next one is here, and nobody has read it
-        iphone.send_to(&packet(9), (Ipv4Addr::LOCALHOST, sound.ports()[0])).unwrap();
+        iphone.send_to(&packet(8), (Ipv4Addr::LOCALHOST, sound.ports()[0])).unwrap();
         sound.flush();
         sound.work();
         assert!(sound.held.is_empty());
+        sound.receive(&mut packet(9));
+        assert!(begins(&mut sound));
+
+        // Nothing is behind that one, and another song comes after a long silence
+        sound.take(2 * SAMPLES, Format::MUSIC, Instant::now());
+        sound.first += 3.0 * BEHIND;
         sound.receive(&mut packet(10));
         assert!(begins(&mut sound));
     }
@@ -675,6 +695,26 @@ mod tests {
         // Its end says nothing about that
         sound.take(4 * SAMPLES, Format::MUSIC, Instant::now());
         assert_eq!((sound.dry, sound.least), (1, 2));
+    }
+
+    #[test]
+    fn goes_on_soon_with_what_is_late() {
+        let (mut sound, iphone) = pair();
+        for number in 0..3 {
+            sound.receive(&mut packet(number));
+        }
+        assert!(begins(&mut sound));
+        sound.take(3 * SAMPLES, Format::MUSIC, Instant::now());
+
+        // What it asked for once comes behind it, and doesn't throw it back
+        thread::sleep(AGAIN_PAUSE);
+        sound.receive(&mut packet(3));
+        again(&mut sound, &iphone, 1);
+
+        assert_eq!(sound.take(1, Format::MUSIC, Instant::now()), None);
+        assert!(sound.is_late(2));
+        assert!(sound.take(1, Format::MUSIC, Instant::now() + SPREAD).is_some());
+        assert_eq!((sound.dry, sound.turn), (1, Some(4)));
     }
 
     #[test]
