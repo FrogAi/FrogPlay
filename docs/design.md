@@ -193,9 +193,10 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 | The car hangs up, goes away, or never comes back after the swap | The dongle goes back to being an iPhone on a cable, so the car can start over |
 | The driver ends CarPlay | The same, and the iPhone isn't called until the car asks to swap (`0x51`) |
 | The car has been gone for 5 minutes and the power is still on | The radio goes off until a car asks, or for an update on. Not built yet |
-| The iPhone drops out | Call it over Bluetooth. Asking it over Wi-Fi first isn't built yet |
-| The iPhone isn't there, or is locked and doesn't hear the call | Call again half a second after the last call is reported over. An iPhone in use hears every call in about a second. One that nobody touches hears them at some times and not at others, and a locked one may hear none for 12 minutes (measured at the desk), so a longer rest only loses time |
-| The iPhone was told where our CarPlay is, and it hasn't signed in there within 10 s (chosen) | Hang up, and call it again after 6 s (chosen) |
+| The iPhone leaves the hotspot, as when its Wi-Fi goes off | CarPlay ends a second later (chosen), and the iPhone is called over Bluetooth. One that only joins anew is back after 0.02 s (measured), and CarPlay goes on |
+| The iPhone falls silent, as when it's out of reach | CarPlay ends after 10 s (chosen), and the iPhone is called over Bluetooth |
+| The iPhone isn't there, refuses the call, or is locked and doesn't hear it | Call again half a second after the last call is reported over. An iPhone in use hears every call in about a second. One that nobody touches hears them at some times and not at others, and a locked one may hear none for 12 minutes (measured at the desk), so a longer rest only loses time |
+| The iPhone was told where our CarPlay is, and it hasn't signed in there within 10 s (chosen) | Hang up, and call it again after half a second |
 | The storage takes no more | CarPlay goes on with the new value until the power goes, and the log says so |
 | The storage has lost what the dongle makes itself, or the pairing | The dongle makes it again, and the iPhone has to pair again |
 | The storage has lost the country | `carplay` ends at every start, since the radio may not send without one, and the dongle ends up in USB recovery. There the PC can write it again |

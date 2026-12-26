@@ -145,6 +145,13 @@ impl Addresses {
         Some(answer)
     }
 
+    /// The address that a `device` has, which is written as hostapd does it
+    pub fn of(&self, device: &str) -> Option<Ipv4Addr> {
+        let written = |owner: &[u8; DEVICE]| owner.map(|byte| format!("{byte:02x}")).join(":");
+
+        self.given.iter().find(|(owner, _)| written(owner) == device).map(|(_, address)| *address)
+    }
+
     // The device's address: the one it wants, or else the one it has, or else the first, of those that nobody else has.
     // So an iPhone gets its old one back after the dongle has started again
     fn address(&mut self, device: [u8; DEVICE], wanted: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
@@ -309,6 +316,9 @@ mod tests {
         assert_eq!(said(&asked(&mut addresses, LAPTOP, DISCOVER, None).unwrap()), (OFFER, 3));
         let answer = asked(&mut addresses, IPHONE, REQUEST, Some(2)).unwrap();
         assert_eq!((said(&answer), answer.settled), ((YES, 2), true));
+
+        assert_eq!(addresses.of("02:03:04:05:06:07"), Some(Ipv4Addr::new(192, 168, 47, 2)));
+        assert_eq!(addresses.of("02:03:04:05:06:08"), None);
     }
 
     #[test]

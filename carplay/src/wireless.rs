@@ -101,6 +101,18 @@ impl Session {
         self.streams.as_ref().is_some_and(Streams::is_signed_in)
     }
 
+    /// The device at an `address` has left the hotspot. Says whether that was the iPhone, and then Bluetooth has to
+    /// start over
+    pub fn leave(&mut self, address: Ipv4Addr) -> bool {
+        let is_iphone = self.iphone.take_if(|iphone| iphone.from == address).is_some();
+        if is_iphone {
+            println!("CarPlay ended: the iPhone left the Wi-Fi");
+            self.close();
+        }
+
+        is_iphone
+    }
+
     /// The iPhone's messages of the accessory protocol
     pub fn messages(&mut self) -> Vec<Message> {
         mem::take(&mut self.messages)
@@ -617,6 +629,20 @@ pub mod tests {
         let asked = request("/pair-setup", &[0, 1, 0, 6, 1, 1]);
         assert_eq!(body(&ask(&mut session, &mut early, &asked)), [6, 1, 2, 7, 1, 6]);
         assert_eq!(body(&ask(&mut session, &mut late, &asked)).len(), 409);
+    }
+
+    #[test]
+    fn the_iphone_leaves_the_wifi() {
+        let mut session = session();
+        let mut iphone = come(&mut session);
+        sign_in(&mut session, &mut iphone);
+
+        assert!(!session.leave(Ipv4Addr::new(192, 168, 47, 3)));
+        assert!(!session.is_idle());
+
+        assert!(session.leave(Ipv4Addr::LOCALHOST));
+        assert!(session.is_idle() && is_closed(&mut iphone));
+        assert!(!session.leave(Ipv4Addr::LOCALHOST));
     }
 
     #[test]

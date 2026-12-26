@@ -6,8 +6,8 @@ use std::io::Write;
 use std::net::{Ipv4Addr, UdpSocket};
 use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::pbkdf2;
 
@@ -20,6 +20,9 @@ use crate::pairing::NAME;
 // Those that are always the same
 const SETTINGS: &str = include_str!("../../radio/hostapd.conf");
 
+// How long a device that left may take to be back. An iPhone that only joined anew took 0.02 s (measured), so with a
+// lot of room (chosen)
+const BACK: Duration = Duration::from_secs(1);
 // The part of a message about a network that has its Wi-Fi's address
 const DEVICE_PART: u16 = 1;
 // How often a password is hashed to a Wi-Fi's key (IEEE 802.11, annex J.4)
@@ -41,6 +44,8 @@ struct Running {
 
     device: String,
 
+    // Those that left and may still come back, each until when
+    left: Vec<(String, Instant)>,
     records: Vec<u8>,
 
     // What hostapd prints, which ends when it does
@@ -73,10 +78,19 @@ impl Hotspot {
         self.running.as_ref().filter(|running| running.open).map(|running| running.device.as_str())
     }
 
-    /// What `work` has something to do for
+    /// The address of a device that left and didn't come back, once
+    pub fn gone(&mut self) -> Option<Ipv4Addr> {
+        let left = &mut self.running.as_mut()?.left;
+        let (device, _) = left.extract_if(.., |(_, until)| *until <= Instant::now()).next()?;
+
+        self.addresses.of(&device)
+    }
+
+    /// What `work` and `gone` have something to do for
     pub fn wait(&self, waits: &mut Waits) {
         waits.readable(&self.networks);
         if let Some(running) = &self.running {
+            running.left.iter().for_each(|(_, until)| waits.until(*until));
             waits.readable(&running.names);
             waits.readable(&running.requests);
             waits.readable(&running.said);
@@ -92,7 +106,7 @@ impl Hotspot {
         if let Some(running) = &mut self.running {
             while let Some(said) = linux::read(&mut running.said)
                 .unwrap_or_else(|_| panic!("hostapd ended with {}", running.hostapd.wait().unwrap())) {
-                print!("{}", String::from_utf8_lossy(&said));
+                hear(&String::from_utf8_lossy(&said), &mut running.left);
             }
             while let Some((request, _)) = linux::received(&running.requests) {
                 if let Some(answer) = self.addresses.answer(&request) {
@@ -143,21 +157,20 @@ impl Hotspot {
         names.set_multicast_ttl_v4(255).unwrap();
         names.set_ttl(255).unwrap();
 
-        // Its settings go in directly, so that the password is in no file
-        let (said, its) = UnixStream::pair().unwrap();
-        said.set_nonblocking(true).unwrap();
+        // Its settings go in directly, so that the password is in no file. Only into a file it prints each line at once
         let mut hostapd = Command::new("/files/hostapd")
-            .args(["-f", "/dev/kmsg", "/proc/self/fd/0"])
+            .args(["-f", "/proc/self/fd/1", "/proc/self/fd/0"])
             .stdin(Stdio::piped())
-            .stdout(OwnedFd::from(its))
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
         hostapd.stdin.take().unwrap().write_all(self.settings.as_bytes()).unwrap();
+        let said = OwnedFd::from(hostapd.stdout.take().unwrap()).into();
 
         let device = device.map(|byte| format!("{byte:02X}")).join(":");
         let records = names::records(&device, &self.id);
 
-        Running { open: false, number, device, records, said: OwnedFd::from(said).into(), hostapd, names, requests }
+        Running { open: false, number, device, left: vec![], records, said, hostapd, names, requests }
     }
 
     // What Linux says about its networks, of which one can hold several messages
@@ -212,6 +225,18 @@ pub fn channel() -> u8 {
     SETTINGS.lines().find_map(|line| line.strip_prefix("channel=")).unwrap().parse().unwrap()
 }
 
+// Who left and who came back, by what hostapd `said`
+fn hear(said: &str, left: &mut Vec<(String, Instant)>) {
+    for line in said.lines() {
+        println!("{line}");
+        match line.split_whitespace().collect::<Vec<_>>()[..] {
+            [_, "AP-STA-CONNECTED", device, ..] => left.retain(|(other, _)| other != device),
+            [_, "AP-STA-DISCONNECTED", device, ..] => left.push((device.into(), Instant::now() + BACK)),
+            _ => {}
+        }
+    }
+}
+
 /// A Wi-Fi's key by its name and password. hostapd takes 0.13 seconds for it, and only when all else is ready
 fn key(name: &str, password: &str) -> String {
     let mut key = [0; 32];
@@ -223,6 +248,19 @@ fn key(name: &str, password: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_iphone_that_joins_anew_never_left() {
+        let mut left = Vec::new();
+
+        hear("wlan0: AP-STA-DISCONNECTED 02:03:04:05:06:07\n", &mut left);
+        hear("wlan0: STA 02:03:04:05:06:07 WPA: authenticated\nwlan0: AP-STA-CONNECTED 02:09:09:09:09:09\n", &mut left);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0, "02:03:04:05:06:07");
+
+        hear("wlan0: AP-STA-CONNECTED 02:03:04:05:06:07\n", &mut left);
+        assert!(left.is_empty());
+    }
 
     #[test]
     fn the_standards_own_example() {

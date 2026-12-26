@@ -157,6 +157,9 @@ fn main() {
     loop {
         if let Some(hotspot) = &mut hotspot {
             hotspot.work();
+            if let Some(address) = hotspot.gone() && session.leave(address) {
+                bluetooth.end();
+            }
         }
         let device = hotspot.as_ref().and_then(Hotspot::device);
         let describe = || {
