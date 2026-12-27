@@ -2,7 +2,7 @@
 
 This is free software for the Ottocast U2-Air, a small USB dongle that lets a car with wired CarPlay use CarPlay without the cable. It replaces the software that comes on the dongle.
 
-It has been tried with one U2-Air, one iPhone 13 Pro Max and one car, a 2019 Lexus ES. With other ones, it may not work. It isn't made or approved by Apple, Lexus or Ottocast.
+**This isn't finished yet.** So far it has only run at a desk, with one U2-Air, one iPhone 13 Pro Max and a PC that plays the part of the car. It hasn't run in a real car, and there's nothing to download yet. The first version comes after a test in a 2019 Lexus ES. It isn't made or approved by Apple, Lexus or Ottocast.
 
 What you get:
 
