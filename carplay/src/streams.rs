@@ -18,6 +18,7 @@ use crate::screen::{self, Screen};
 use crate::secrecy::{KEY, Pieces};
 use crate::sound::{self, Format, Sound};
 use crate::speaker::Wish;
+use crate::timings;
 use crate::wired::Said;
 
 /// The kinds of streams with sound: the main one, music, and one that plays over them. A car has the first two in one
@@ -37,15 +38,9 @@ const OPUS: [(i64, usize); 3] = [(0x1000_0000, 16_000), (0x2000_0000, 24_000), (
 // unless it takes longer than this: half a second is what the Lexus needs to open its own stream (chosen)
 const END: Duration = Duration::from_secs(2);
 
-// How many milliseconds a picture has to be quicker or slower than all before it to go into the log (chosen)
-const STEP: i64 = 20;
-
 pub struct Streams {
     // How many of ours the iPhone was asked
     asked: u32,
-    // How many milliseconds after its time a picture came, at the least and at the most
-    least: i64,
-    most: i64,
 
     iphone: IpAddr,
     /// The iPhone's own
@@ -58,8 +53,8 @@ pub struct Streams {
     secret: [u8; KEY],
     // One of each kind at most, and the newest last
     voices: Vec<Voice>,
-    // For each of ours that has no answer yet, whether the car waits for that
-    waited: VecDeque<bool>,
+    // For each of ours that has no answer yet, whether the car waits for that, and when it went out
+    waited: VecDeque<(bool, Instant)>,
 
     // Only to be there: the iPhone sends something now and then, so that its Wi-Fi stays awake
     _awake: UdpSocket,
@@ -82,8 +77,6 @@ impl Streams {
     pub fn new(asked: &Value, iphone: IpAddr, secret: [u8; KEY]) -> Option<(Self, Value)> {
         let streams = Self {
             asked: 0,
-            least: i64::MAX,
-            most: i64::MIN,
 
             iphone,
             name: asked.get("name").and_then(Value::text).unwrap_or_default().into(),
@@ -162,13 +155,7 @@ impl Streams {
             screen::set_time(&mut packet, time.unwrap_or(now));
 
             if let Some(time) = time {
-                // The upper half has the seconds. Without the lowest bits there's room to count in milliseconds
-                let late = ((now.wrapping_sub(time) as i64 >> 12) * 1000) >> 20;
-                if late <= self.least - STEP || late >= self.most + STEP {
-                    println!("a picture came {late} ms after its time");
-                    self.least = self.least.min(late);
-                    self.most = self.most.max(late);
-                }
+                timings::note("picture late", clock::milliseconds(now.wrapping_sub(time) as i64));
             }
         }
 
@@ -227,7 +214,7 @@ impl Streams {
         };
         line.send(&requests::ask("POST", "/command", self.asked, command));
         self.asked += 1;
-        self.waited.push_back(is_waited);
+        self.waited.push_back((is_waited, Instant::now()));
 
         true
     }
@@ -261,8 +248,11 @@ impl Streams {
                     println!("the iPhone answers {}", answer.path);
                 }
                 // They come in our order
-                if self.waited.pop_front() == Some(true) {
-                    said.push(Said::Answer(answer.body));
+                if let Some((is_waited, asked)) = self.waited.pop_front() {
+                    timings::since("iPhone answers", asked);
+                    if is_waited {
+                        said.push(Said::Answer(answer.body));
+                    }
                 }
             }
         }
@@ -306,7 +296,8 @@ impl Streams {
     fn open(&mut self, asked: &Value, said: &mut Vec<Said>) -> Option<Value> {
         let kind = asked.get("type")?.number()?;
         let name = asked.get("streamConnectionID").cloned().unwrap_or(Value::Nothing);
-        println!("the iPhone opens stream {kind}");
+        let latency = asked.get("audioLatencyMs").or(asked.get("latencyMs"));
+        println!("the iPhone opens stream {kind}, with a latency of {latency:?}");
 
         Some(match kind {
             DATA if asked.get("clientTypeUUID")?.text()? == accessory::KIND => {

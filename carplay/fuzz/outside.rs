@@ -1,6 +1,6 @@
-//! Fuzzes what reads bytes from the car, from an iPhone, from anyone near over Bluetooth, from any device on the hotspot
-//! or at home, and from a web server, with cargo-fuzz: nothing fails on any input, no answer is longer than the other
-//! end takes, a message is the same whatever pieces it came in, and nobody is signed in by chance.
+//! Fuzzes what reads bytes from the car, from an iPhone, from anyone near over Bluetooth, from any device on the
+//! hotspot or at home, and from a web server, with cargo-fuzz: nothing fails on any input, no answer is longer than the
+//! other end takes, a message is the same whatever pieces it came in, and nobody is signed in by chance.
 
 #![no_main]
 // Only a part of each is used here
@@ -46,6 +46,8 @@ mod services;
 mod sign_in;
 #[path = "../src/sound.rs"]
 mod sound;
+#[path = "../src/timings.rs"]
+mod timings;
 
 use std::io::Write;
 use std::net::{Ipv4Addr, TcpStream, UdpSocket};
@@ -159,4 +161,7 @@ fuzz_target!(|data: &[u8]| {
     sign_in::proof(data, &[3; 10], |signed| signed.to_vec());
 
     assert_eq!(messages(data, 1), messages(data, 1 + usize::from(first)));
+
+    // Otherwise they'd grow with every input
+    timings::line();
 });

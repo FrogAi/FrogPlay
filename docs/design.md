@@ -80,6 +80,7 @@ How the software on the dongle is put together. A line says so where something i
 | `states.rs` | The three lines that `init` waits for |
 | `storage.rs` | The settings and the pairing, which outlive a loss of power |
 | `streams.rs` | What a session has beside the connection where the iPhone asks: one where we do, the clock, the streams |
+| `timings.rs` | How long things take while CarPlay runs, for the log |
 | `touchpad.rs` | What the car's touchpad and its buttons mean for our page |
 | `turn.rs` | One turn of the car as our USB device, from the swap to its end |
 | `update.rs` | Checks an update, and writes it into the spare copy |
@@ -264,16 +265,32 @@ A new version that gets five starts without a car goes behind the old one, and o
 
 **The install** writes all of it over USB recovery (`tools/recovery/install.py`). First Ottocast's U-Boot starts the loader 20 times from memory, with a copy that lies where only Ottocast's update mode looks. Then the loader goes in, then everything else, and the record last. At the first install, a loss of power before the loader leaves Ottocast's software, and one after it leads back to USB recovery. On a dongle that has our software already, both lead there. Only the half second while the loader is written has nothing to fall back on, and the one in which going back to Ottocast's software writes the start of that.
 
-**The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. That holds up all other reading from the flash, so it's done once the dongle is ready when less than 8 KB are left. Only a start that writes more than that does it once more, in the middle of CarPlay. Each begins with its number, its first start, and a checksum of both.
+**The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. That holds up all other reading from the flash, so it's done once the dongle is ready when less than 8 KB are left. Only a start that writes more than that does it once more, in the middle of CarPlay, as each drive of more than about half an hour does at times. Each begins with its number, its first start, and a checksum of both.
 
 ## The log of starts
 
-The last starts: at least 260 without a car, or 49 in which a lot goes on in CarPlay (counted from 1.5 KB for one and 8 for the other, both measured). It's what our programs print anyway, and Linux's own errors, so one line in the code serves the tests and the car. Nothing in it says who was called, what was played or where the car was.
+The last starts: at least 260 without a car, or 21 with half an hour of CarPlay in which a lot goes on (counted from 1.5 KB for one and 8 for the other, both measured, and 20 KB more an hour for the line a minute, counted from its length). It's what our programs print anyway, and Linux's own errors, so one line in the code serves the tests and the car. Nothing in it says who was called, what was played or where the car was.
 
 - A line is `<start> <milliseconds since Linux started> <what> <more>`, such as `212 1685 hotspot open`.
 - The first line of a start has our version and which copy that is, how many starts in a row failed before it, how far the chip's clock was when the loader began, and how the last start ended: the power went, a crash, or a planned restart. After a crash, the end of Linux's kept log follows.
 - Then comes a line when each step in "The order of a start" is reached, and one with why each session ended. What the car or the iPhone says and nobody here knows is there by its number and size, never with what was in it.
 - When the dongle is ready, when CarPlay runs and when that ends, `init` adds how busy the processor was and what memory is left. That's for the car visits and goes after them.
+- While a car or an iPhone is there, a line a minute has how long things took, in milliseconds. After each name comes how often it came up, then its middle, what 99 of a hundred stayed within, and the longest:
+
+  | Name | From when to when |
+  | :- | :- |
+  | `Wi-Fi` | One question about the iPhone's clock, there and back |
+  | `car answers`, `car closes`, `car opens screen`, `car opens sound` | A request to the car, until its answer |
+  | `iPhone answers` | What the car says, from when it goes on to the iPhone until the iPhone's answer |
+  | `KB left for car` | No time but kilobytes: how much of the earlier pictures the car hasn't confirmed when the next one goes out |
+  | `music late`, `speech late` | How far a packet is behind the even pace of the earliest ones. From about a second on it counts as a pause, and one shorter than that can stay in all that follows |
+  | `pass` | One pass of the main loop, for which everything else has to wait |
+  | `picture late` | How far a picture is behind the time that the iPhone gave it, when it goes on to the car. Below zero it's ahead |
+  | `picture over Wi-Fi` | From a picture's first byte to its last |
+  | `press` | A press while the screen stands still, until the next picture goes out, unless that takes more than 2 seconds |
+  | `sound to car late` | How far a packet of sound goes out behind the earliest that it could. The car waits 73 ms for each |
+
+- A pass of more than 30 ms gets a line of its own, unless one since the last timings was longer. So does each time that a sound begins, goes on after a button, or runs dry, as speech does at its end too, and each time that the car misses some of it.
 - `init` takes out every hardware address.
 - Lines are written while CarPlay comes up, the last one with the first picture. While it runs, the car may take the power without a session's end, so a line waits in memory for 5 seconds at most, and no more than the newest 16 KB of them do (both chosen).
 - The PC prints it over USB recovery (`tools/recovery/log.py`).

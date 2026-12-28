@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use crate::linux::{self, Waits};
+use crate::timings;
 
 const ANSWER: [u8; 4] = [0x80, 0xd3, 0, 7];
 const QUESTION: [u8; 4] = [0x80, 0xd2, 0, 7];
@@ -92,12 +93,18 @@ impl Clock {
         let there = time(answer, CAME).wrapping_sub(time(answer, ASKED));
         let back = time(answer, SENT).wrapping_sub(came);
         let took = there.wrapping_sub(back) as i64;
+        timings::note("Wi-Fi", milliseconds(took));
 
         self.answers.push_back((took, there.wrapping_sub((took / 2) as u64)));
         if self.answers.len() > KEPT {
             self.answers.pop_front();
         }
     }
+}
+
+/// How long that is
+pub fn milliseconds(parts: i64) -> f64 {
+    parts as f64 * 1000.0 / (1u64 << 32) as f64
 }
 
 /// When it's that time by our clock
@@ -179,6 +186,11 @@ mod tests {
 
             clocks_differ_by(&clock, ahead);
         }
+    }
+
+    #[test]
+    fn half_a_second_is_500_milliseconds() {
+        assert_eq!(milliseconds(-(SECOND as i64) / 2), -500.0);
     }
 
     #[test]

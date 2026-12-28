@@ -4,10 +4,12 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::mem;
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
+use std::time::Instant;
 
 use crate::line;
 use crate::linux::Waits;
 use crate::secrecy::{self, Cipher, TAG};
+use crate::timings;
 
 /// What each packet begins with: the length of the rest, its kind, when the picture is from, and in settings its size
 pub const HEADER: usize = 128;
@@ -30,6 +32,9 @@ pub struct Screen {
     // How much of the packet is there
     filled: usize,
 
+    // When the packet's first bytes came
+    began: Instant,
+
     calls: TcpListener,
     cipher: Cipher,
     // What's coming in, or waits to go on once it's whole
@@ -46,6 +51,8 @@ impl Screen {
             is_whole: false,
 
             filled: 0,
+
+            began: Instant::now(),
 
             calls: line::listener((Ipv4Addr::UNSPECIFIED, 0)).unwrap(),
             cipher,
@@ -103,7 +110,12 @@ impl Screen {
             self.packet.resize(size, 0);
             match stream.read(&mut self.packet[self.filled..]) {
                 Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
-                Ok(count) => self.filled += count,
+                Ok(count) => {
+                    if self.filled == 0 {
+                        self.began = Instant::now();
+                    }
+                    self.filled += count;
+                }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => break,
                 Err(error) => return Err(error),
             }
@@ -121,6 +133,7 @@ impl Screen {
                 header[..KIND].copy_from_slice(&(size as u32).to_le_bytes());
                 self.packet.truncate(self.packet.len() - TAG);
                 self.is_whole = true;
+                timings::since("picture over Wi-Fi", self.began);
             }
             SETTINGS => self.is_whole = true,
             _ => self.filled = 0,
@@ -229,5 +242,27 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
             screen.work(LOCAL).is_err()
         }));
+    }
+
+    #[test]
+    fn it_times_a_picture_from_its_first_byte() {
+        let mut screen = Screen::new(&SECRET, 1);
+        let mut iphone = TcpStream::connect((LOCAL, screen.port())).unwrap();
+        let mut cipher = Cipher::new(secrecy::stream_key(&SECRET, 1), [0; 8]);
+
+        let sent = sealed(&mut cipher, &packet(PICTURE, 0, &[1; 50]));
+        // The one before is long over
+        screen.began -= Duration::from_secs(100);
+        iphone.write_all(&sent[..1]).unwrap();
+        while screen.filled == 0 {
+            screen.work(LOCAL).unwrap();
+        }
+        thread::sleep(Duration::from_millis(20));
+        iphone.write_all(&sent[1..]).unwrap();
+        whole(&mut screen).unwrap();
+
+        let line = timings::line().unwrap();
+        let (_, longest) = line.rsplit_once(" ").unwrap();
+        assert!((20.0..100_000.0).contains(&longest.parse::<f32>().unwrap()), "{line}");
     }
 }

@@ -18,7 +18,7 @@ import wave
 from pathlib import Path
 
 from tests.carplay import carplay, iphone_picture
-from tests.lexus import accessory, iap2, modes, phone
+from tests.lexus import accessory, airplay, iap2, modes, phone
 from tests.lexus import sound as microphone
 
 INFO = Path(phone.__file__).with_name("info.plist")
@@ -484,6 +484,30 @@ class DriveTest(Drive):
         self.assertLess(self.lines[end]["time"], 14)
         said = next(line["body"] for line in self.lines[end:] if line["what"] == "POST /command")
         self.assertEqual((said["type"], said["params"]["resources"][0]["entity"]), ("modesChanged", modes.CAR))
+
+    def test_timings(self):
+        make_song(self.folder / "song.aac", 4)
+        make_speech(self.folder, 16000)
+
+        # During the film nobody can tell which picture answers a press. Then our page comes, and one switches full
+        # access on
+        log = self.drive("0", (
+            "1.4 picture\n2 press\n3.4 touch 10 100\n3.5 touch 80 100\n3.6 touch 200 100\n3.7 lift\n4 press\n"
+            "5 leave\n"), song="0.3 3.3", speech="default 1.2", taps="2.7")
+
+        timings = {}
+        [line] = re.findall("^timings: (.*)", log, re.MULTILINE)
+        for name, count, times in re.findall(r"([^,]+?) (\d+): ([^,]+)", line):
+            timings[name.strip()] = int(count), [float(time) for time in times.split()]
+
+        self.assertEqual(timings.keys(), {
+            "KB left for car", "Wi-Fi", "car answers", "car closes", "car opens screen", "car opens sound",
+            "iPhone answers", "music late", "picture late", "picture over Wi-Fi", "press", "sound to car late",
+            "speech late"})
+        self.assertAlmostEqual(timings["car opens sound"][1][0], 1000 * airplay.SOUND_AFTER, delta=50)
+        self.assertGreater(timings["music late"][1][2], 1000 * BURST * PACKED / 2 / RATE - 50)
+        self.assertEqual(timings["picture over Wi-Fi"][0], 60)
+        self.assertEqual(timings["press"][0], 1)
 
     def test_what_else_the_car_says(self):
         # All of its buttons and the touchpad, Siri, and that it's night

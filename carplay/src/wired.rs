@@ -16,10 +16,12 @@ use crate::page::{Order, Page};
 use crate::plist::{self, Value, map};
 use crate::random;
 use crate::requests::{self, PLIST, Request};
+use crate::screen;
 use crate::settings::Settings;
 use crate::sign_in::{Asking, SESSION_KEY};
 use crate::speaker::{Speaker, Stream, Wish};
 use crate::streams::{MAIN, OVER};
+use crate::timings;
 use crate::touchpad::{self, Hand, Touchpad};
 use crate::wireless;
 
@@ -39,6 +41,12 @@ const SCREEN_LIMIT: Duration = Duration::from_secs(1);
 // What the original software asked the Lexus for, in milliseconds
 const LATENCY: i64 = 25;
 const PICTURES: i64 = 110;
+
+// How old the newest picture has to be, by its own time, for the next one to be the answer to a press, and within how
+// long that has to come: 100 ms and 2 s, in parts of 2^32 of a second (chosen). A real iPhone's pictures are up to
+// 81 ms ahead of their time
+const STILL: u64 = (1 << 32) / 10;
+const ANSWERED: u64 = 2 << 32;
 
 const OK: &str = "RTSP/1.0 200 OK";
 
@@ -106,7 +114,7 @@ pub struct Session {
     // Of the latest request
     number: u32,
 
-    // The request that's under way, and until when it has to be answered
+    // The request that's under way, and since when
     asked: Option<(Task, Instant)>,
     car: SocketAddrV6,
     clock: UdpSocket,
@@ -122,6 +130,8 @@ pub struct Session {
     line: Line,
     modes: Modes,
     page: Option<Shown>,
+    // When a button was pressed while the screen stood still, until the next picture
+    pressed: Option<u64>,
     // The car's streams for sound, the main one and the one that plays over it, and until when each stays without any
     rests: [Option<Instant>; 2],
     // The name of the buttons for songs in this session
@@ -159,6 +169,7 @@ impl Session {
             line: line::call(car)?,
             modes: Modes::new(&Value::Nothing),
             page: None,
+            pressed: None,
             rests: [None, None],
             song: None,
             speakers: [None, None],
@@ -196,8 +207,8 @@ impl Session {
     pub fn wait(&self, waits: &mut Waits) {
         waits.readable(&self.clock);
         self.line.wait(waits);
-        if let Some((_, limit)) = &self.asked {
-            waits.until(*limit);
+        if let Some((_, asked)) = &self.asked {
+            waits.until(*asked + LIMIT);
         }
         if let Some(display) = &self.display {
             display.wait(waits);
@@ -251,7 +262,7 @@ impl Session {
                 break;
             }
         }
-        if self.asked.as_ref().is_some_and(|(_, limit)| *limit <= now) {
+        if self.asked.as_ref().is_some_and(|(_, asked)| *asked + LIMIT <= now) {
             return Err(io::Error::other("the car didn't answer in time"));
         }
         if let Some(due) = self.feedback && due <= now {
@@ -285,9 +296,16 @@ impl Session {
     }
 
     fn answered(&mut self, answer: &Request) -> io::Result<()> {
-        let Some((task, _)) = self.asked.take() else {
+        let Some((task, asked)) = self.asked.take() else {
             return Err(io::Error::other("the car answered what nobody asked"));
         };
+        let what = match task {
+            Task::CloseScreen | Task::CloseSound(_) => "car closes",
+            Task::OpenScreen(_) => "car opens screen",
+            Task::OpenSound(..) => "car opens sound",
+            _ => "car answers",
+        };
+        timings::since(what, asked);
         if answer.path != "200" {
             println!("the car answers {}", answer.path);
             // Without these the session goes on. An iPhone can say things that a car doesn't know
@@ -429,7 +447,7 @@ impl Session {
             let said = [("CSeq", number.as_str()), ("Content-Type", kind), ("User-Agent", &agent)];
             self.line.send(&requests::write(&format!("{what} RTSP/1.0"), &said, &body));
             self.number += 1;
-            self.asked = Some((task, Instant::now() + LIMIT));
+            self.asked = Some((task, Instant::now()));
         }
     }
 
@@ -472,7 +490,9 @@ impl Session {
                 if let Some(control) = command.get("uuid").and_then(Value::text)
                     && let Some(Value::Data(report)) = command.get("hidReport") {
                     let is_pressed = report.first() != Some(&0);
+                    let mut is_button = false;
                     if self.song.as_deref() == Some(control) {
+                        is_button = is_pressed;
                         // Only the car shows whether its wheel's buttons are these, and say it again while they're held
                         println!("the car's buttons for songs: {report:?}");
                         if is_pressed && report != &[touchpad::PLAY] {
@@ -481,12 +501,17 @@ impl Session {
                     }
                     if let Some(touchpad) = &mut self.touchpad {
                         let hand = touchpad.hear(control, report);
+                        is_button |= matches!(hand, Some(Hand::Back | Hand::Press));
                         if let Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) = &mut self.page {
                             is_for_page = touchpad.is(control) && is_pressed;
                             order = hand.and_then(|hand| page.hear(hand, settings));
                         } else if hand == Some(Hand::Press) {
                             iphone.may_end_song();
                         }
+                    }
+                    let now = clock::now();
+                    if is_button && self.display.as_ref().is_some_and(|display| display.time + STILL < now) {
+                        self.pressed = self.pressed.or(Some(now));
                     }
                 }
             }
@@ -496,7 +521,7 @@ impl Session {
             }
             // An iPhone that comes later gets it with the description
             "setLimitedUI" | "setNightMode" => {
-                println!("the car says {kind}");
+                println!("the car says {kind}: {:?}", command.get("params"));
                 if let Some(Value::Map(said)) = &mut self.description
                     && let Some(Value::Map(new)) = command.get("params") {
                     said.extend(new.clone());
@@ -544,6 +569,7 @@ impl Session {
                 let limit = self.description.as_ref().and_then(|said| said.get("limitedUI"));
                 let is_limited = !settings.has_full_access && limit == Some(&true.into());
                 let params = map([("limitedUI", is_limited.into())]);
+                println!("the iPhone hears that the car limits it: {is_limited}");
                 iphone.tell(&plist::write(&map([("params", params), ("type", "setLimitedUI".into())])), false);
             }
             Order::Menu => {
@@ -611,6 +637,12 @@ impl Session {
                 break;
             }
             display.work()?;
+            if screen::time(&packet).is_some() && let Some(pressed) = self.pressed.take() {
+                let took = clock::now() - pressed;
+                if took < ANSWERED {
+                    timings::note("press", clock::milliseconds(took as i64));
+                }
+            }
         }
         self.display = Some(display);
 

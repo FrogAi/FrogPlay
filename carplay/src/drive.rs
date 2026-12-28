@@ -33,6 +33,7 @@ use crate::secrecy::{self, Cipher, KEY, Pieces};
 use crate::settings::Settings;
 use crate::sign_in::tests::check;
 use crate::streams::{MAIN, MUSIC};
+use crate::timings;
 use crate::turn::Turn;
 use crate::wireless::tests::{key, session};
 use inside::Inside;
@@ -567,6 +568,7 @@ fn a_drive() {
         waits.wait();
     }
 
+    println!("{}", timings::line().unwrap());
     drop(session);
     // No iPhone came to a car that refused before it told about itself
     if let Some(visits) = visits {

@@ -7,6 +7,7 @@ use crate::clock;
 use crate::linux::{self, Waits};
 use crate::plist::{Value, map};
 use crate::sound::Format;
+use crate::timings;
 use crate::wireless::Session;
 
 // How many samples of each channel a packet has, as CatPlay sends them to cars
@@ -147,6 +148,9 @@ impl Speaker {
 
         // After a halt, what the car should have played by now is left out. All that follows would come as late as that
         let late = clock::now().saturating_sub(self.due).saturating_sub(AHEAD) / self.length;
+        if late > 0 {
+            println!("the car missed {late} packets of its sound");
+        }
         self.due += late * self.length;
         self.time = self.time.wrapping_add(late as u32 * SAMPLES as u32);
 
@@ -164,6 +168,7 @@ impl Speaker {
             let sound: Vec<_> = samples.into_iter().flat_map(i16::to_be_bytes).collect();
             let head = [&[0x80, kind as u8], &self.number.to_be_bytes()[..], &self.time.to_be_bytes(), &[0; 4]];
             linux::send(&self.socket, &[&head.concat(), sound.as_slice()].concat(), self.car);
+            timings::note("sound to car late", clock::milliseconds((clock::now() - self.due) as i64));
             self.number = self.number.wrapping_add(1);
             self.time = self.time.wrapping_add(SAMPLES as u32);
             self.due += self.length;

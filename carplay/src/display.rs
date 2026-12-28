@@ -13,6 +13,7 @@ use crate::plist::{self, Value, map};
 use crate::screen::{self, HEADER, KIND, PICTURE, SETTINGS};
 use crate::sign_in::SESSION_KEY;
 use crate::states;
+use crate::timings;
 
 // How often the car hears that we're still there, as a real iPhone says it
 const SIGN_PAUSE: Duration = Duration::from_secs(1);
@@ -96,6 +97,7 @@ impl Display {
                 self.line.send(&[&header, body].concat());
             }
             PICTURE => {
+                timings::note("KB left for car", self.line.unconfirmed() as f64 / 1024.0);
                 header.resize(packet.len() + SPARE, 0);
                 let size = self.cipher.update(body, &mut header[HEADER..]).unwrap().written().len();
                 self.line.send(&header[..HEADER + size]);
@@ -213,6 +215,21 @@ mod tests {
             assert_eq!(sent[..9], [picture.len() as u8, 0, 0, 0, 0, 0, 0, 0, 3]);
             assert_eq!(sent[HEADER..], hex(sealed));
         }
+    }
+
+    #[test]
+    fn counts_what_the_car_has_not_taken() {
+        let (mut display, _receive) = open(false);
+
+        // The first is more than Linux holds for both ends
+        for size in [20 << 20, 1] {
+            display.send(&packet(PICTURE, &vec![1; size]));
+            display.work().unwrap();
+        }
+
+        let line = timings::line().unwrap();
+        let (_, longest) = line.rsplit_once(" ").unwrap();
+        assert!(longest.parse::<f32>().unwrap() > 10.0 * 1024.0, "{line}");
     }
 
     #[test]

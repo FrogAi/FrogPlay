@@ -113,6 +113,11 @@ impl Line {
         }
     }
 
+    /// How many bytes the other end hasn't confirmed, of a TCP stream
+    pub fn unconfirmed(&self) -> usize {
+        self.outgoing.len() + linux::unconfirmed(&self.file)
+    }
+
     pub fn wait(&self, waits: &mut Waits) {
         waits.readable(&self.file);
         if !self.is_free() {

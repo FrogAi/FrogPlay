@@ -49,6 +49,7 @@ pub fn tell(
     if has_full_access {
         said.insert("limitedUI".into(), false.into());
     }
+    println!("the iPhone hears that the car limits it: {:?}", said.get("limitedUI"));
 
     // It's in the place of the car's own, so a car where nobody could move the page keeps that
     if Touchpad::of(car).is_some() {

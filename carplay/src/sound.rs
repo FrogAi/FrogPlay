@@ -14,6 +14,7 @@ use symphonia_core::units::{self, Timestamp};
 use crate::linux::{self, Waits};
 use crate::opus::Unpacker;
 use crate::secrecy::{self, Cipher};
+use crate::timings;
 
 // How AAC's decoder hears of the music's format: AAC-LC, the fourth rate of its list, and two channels (ISO 14496-3,
 // 1.6.2.1)
@@ -21,6 +22,8 @@ const SETTINGS: [u8; 2] = [0x11, 0x90];
 // How many samples of each channel are in one of its packets, and how many packets an iPhone plays in a second
 const SAMPLES: usize = 1024;
 const PACE: f64 = 48_000.0 / SAMPLES as f64;
+// The same for all else, whose packets have 20 ms each (measured)
+const PACE_SPEECH: f64 = 50.0;
 
 // In front of a packet's sound, with its number behind the kind. What the encryption vouches for begins at the time
 const HEADER: usize = 12;
@@ -100,6 +103,8 @@ pub struct Sound {
 
     // Which packet the iPhone played when `made` was, by the earliest one that came
     first: f64,
+    // How many the iPhone plays in a second
+    pace: f64,
 
     // The next time to ask for what's missing
     again: Option<Instant>,
@@ -145,6 +150,13 @@ impl Sound {
             socket
         });
 
+        let pace;
+        if music.is_some() {
+            pace = PACE;
+        } else {
+            pace = PACE_SPEECH;
+        }
+
         Self {
             is_live,
             is_unwanted: false,
@@ -159,6 +171,7 @@ impl Sound {
             quietest: 0,
 
             first: f64::NEG_INFINITY,
+            pace,
 
             again: None,
             hold,
@@ -243,6 +256,7 @@ impl Sound {
             }
 
             self.turn = Some(*self.held.first_key_value()?.0);
+            println!("a sound begins");
             self.least = self.least.min(self.held.len());
             if self.music.is_some() {
                 self.decoder = Some(Decoder::Aac(Box::new(aac())));
@@ -290,9 +304,9 @@ impl Sound {
         }
     }
 
-    // In packets of music
+    // In packets
     fn age(&self) -> f64 {
-        self.made.elapsed().as_secs_f64() * PACE
+        self.made.elapsed().as_secs_f64() * self.pace
     }
 
     // Says whether something was missing
@@ -331,6 +345,7 @@ impl Sound {
         }
         let loudest = samples.iter().map(|sample| sample.unsigned_abs()).max().unwrap_or(0);
         if after >= CHANGE || loudest / RISE > self.quietest {
+            println!("a sound goes on after a button");
             self.ended = None;
             return false;
         }
@@ -356,6 +371,12 @@ impl Sound {
             self.first = first;
         }
         self.first = self.first.max(first);
+        let late = (self.first - first) / self.pace * 1000.0;
+        if self.music.is_some() {
+            timings::note("music late", late);
+        } else {
+            timings::note("speech late", late);
+        }
         // Its turn is over
         if self.turn.is_some_and(|turn| number < turn) {
             return None;
@@ -394,6 +415,7 @@ impl Sound {
             return false;
         };
         if self.held.is_empty() {
+            println!("a sound ran dry");
             self.dry += 1;
             self.again = None;
             self.since = None;
@@ -766,6 +788,19 @@ mod tests {
         sound.take(1, format, Instant::now());
         sound.receive(&mut packed(4, &QUIET));
         assert_eq!(sound.take(1, format, Instant::now() + SPREAD), None);
+    }
+
+    #[test]
+    fn speech_has_its_own_pace() {
+        let mut sound = Sound::new(&[1; KEY], 5, Ipv4Addr::LOCALHOST.into(), None, HOLD_SPEECH, false);
+        sound.receive(&mut packed(0, &QUIET));
+        // A second later the iPhone is at packet 50, so this one is 200 ms late
+        sound.made -= Duration::from_secs(1);
+        sound.receive(&mut packed(40, &QUIET));
+
+        let line = timings::line().unwrap();
+        let (_, longest) = line.rsplit_once(" ").unwrap();
+        assert!(longest.parse::<f32>().unwrap() >= 200.0, "{line}");
     }
 
     #[test]

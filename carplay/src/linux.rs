@@ -35,6 +35,8 @@ const NETWORK_ADDRESS: c_int = 0x8916;
 const NETWORK_MASK: c_int = 0x891c;
 /// Opens a file that nobody ever waits for
 pub const NONBLOCK: c_int = 0o4000;
+// SIOCOUTQ
+const UNCONFIRMED: c_int = 0x5411;
 
 /// The family that each of Bluetooth's addresses begins with
 pub const BLUETOOTH: u8 = 31;
@@ -366,4 +368,43 @@ pub fn set_mask(network: &str, mask: Ipv4Addr) -> io::Result<()> {
 pub fn step_back() {
     // Linux has it for each thread alone, and 19 is the furthest back
     check(unsafe { setpriority(0, 0, 19) });
+}
+
+/// How many bytes the other end of a TCP `stream` hasn't confirmed, of those that Linux took
+pub fn unconfirmed(stream: &impl AsRawFd) -> usize {
+    let mut count: c_int = 0;
+    // Linux fills it in
+    check(unsafe { ioctl(stream.as_raw_fd(), UNCONFIRMED, &mut count) });
+
+    count as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+
+    use super::*;
+
+    #[test]
+    fn what_the_other_end_has_not_confirmed() {
+        let calls = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut near = TcpStream::connect(calls.local_addr().unwrap()).unwrap();
+        near.set_nonblocking(true).unwrap();
+        let far = calls.accept().unwrap().0;
+
+        // Until neither end holds more
+        let mut sent = 0;
+        while let Ok(count) = near.write(&[1; 1 << 16]) {
+            sent += count;
+        }
+
+        let mut there = vec![0; sent];
+        assert!((0..100).any(|_| {
+            thread::sleep(Duration::from_millis(1));
+            let count = far.peek(&mut there).unwrap();
+            count < sent && unconfirmed(&near) == sent - count
+        }));
+    }
 }

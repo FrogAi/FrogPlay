@@ -85,6 +85,10 @@ impl Car {
             }
             IDENTIFICATION => {
                 self.identification = Some(message.clone());
+                if let Some(places) = self.places() {
+                    let there: Vec<_> = (0..32).filter(|id| places.parameter(*id).is_some()).collect();
+                    println!("the car says where it is in the parts {there:?}");
+                }
 
                 return vec![iap2::message(IDENTIFICATION_TAKEN, &[]), iap2::message(CERTIFICATE_WANTED, &[])];
             }
@@ -119,8 +123,7 @@ impl Car {
     }
 
     pub fn offer(&self) -> Offer {
-        let places = self.identification.as_ref().and_then(|car| car.parameter(PLACES)).map(|places| {
-            let places = Message { id: 0, parameters: places.into() };
+        let places = self.places().map(|places| {
             PLACE_PARTS.iter().filter_map(|id| Some(parameter(*id, places.parameter(*id)?))).flatten().collect()
         });
 
@@ -157,6 +160,12 @@ impl Car {
         let listed = self.identification.as_ref().and_then(|car| car.parameter(part)).unwrap_or_default();
 
         listed.as_chunks().0.contains(&id.to_be_bytes())
+    }
+
+    fn places(&self) -> Option<Message> {
+        let parameters = self.identification.as_ref()?.parameter(PLACES)?.into();
+
+        Some(Message { id: PLACES, parameters })
     }
 }
 

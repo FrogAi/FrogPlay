@@ -60,6 +60,7 @@ mod speaker;
 mod states;
 mod storage;
 mod streams;
+mod timings;
 mod touchpad;
 mod turn;
 mod update;
@@ -97,6 +98,10 @@ const ALONE: Duration = Duration::from_secs(60);
 const FEED: Duration = Duration::from_secs(5);
 // The icon's sizes, which are the Lexus's own
 const ICONS: [i64; 3] = [120, 180, 256];
+// From how long on a pass of the main loop gets a line in the log, if none since the last timings took longer, and how
+// often those come (chosen)
+const LONG: Duration = Duration::from_millis(30);
+const MINUTE: Duration = Duration::from_secs(60);
 
 fn main() {
     if env::args().nth(1).as_deref() == Some("update") {
@@ -148,6 +153,9 @@ fn main() {
     let mut feed = Instant::now();
     // When it looks for an update, once after each start and after each car
     let mut look = Some(Instant::now() + ALONE);
+    // The longest pass since the log's last timings
+    let mut longest = LONG;
+    let mut say = Instant::now() + MINUTE;
     // While it's there the hotspot isn't
     let mut updater: Option<Updater> = None;
     // What the iPhone gets once the hotspot is open
@@ -155,6 +163,7 @@ fn main() {
     let mut watchdog = File::options().write(true).open("/dev/watchdog").unwrap();
 
     loop {
+        let begin = Instant::now();
         if let Some(hotspot) = &mut hotspot {
             hotspot.work();
             if let Some(address) = hotspot.gone() && session.leave(address) {
@@ -172,6 +181,7 @@ fn main() {
         if session.work(|data| chip.sign(&sign_in::hashed(data, old)), describe) {
             bluetooth.end();
         }
+        let with_iphone = begin.elapsed();
 
         if turn.is_none() && let Some((cable, _)) = turns.as_ref().and_then(linux::accepted) {
             turn = Some(Turn::new(cable, &id, with_proof));
@@ -185,7 +195,9 @@ fn main() {
             session.end();
             bluetooth.end();
             look = Some(Instant::now() + ALONE);
+            say = Instant::now();
         }
+        let with_car = begin.elapsed() - with_iphone;
 
         // Without a car there's nothing to come for
         bluetooth.may_call = turn.is_some() && device.is_some() && session.is_idle();
@@ -283,6 +295,23 @@ fn main() {
         if feed <= Instant::now() {
             watchdog.write_all(&[0]).unwrap();
             feed = Instant::now() + FEED;
+        }
+
+        let took = begin.elapsed();
+        if !session.is_idle() {
+            timings::since("pass", begin);
+            if took > longest {
+                let [all, iphone, car] = [took, with_iphone, with_car].map(|time| time.as_millis());
+                println!("a pass took {all} ms, {iphone} of them with the iPhone and {car} with the car");
+                longest = took;
+            }
+        }
+        if say <= Instant::now() {
+            if let Some(line) = timings::line() {
+                println!("{line}");
+            }
+            longest = LONG;
+            say = Instant::now() + MINUTE;
         }
 
         let mut waits = Waits::default();
