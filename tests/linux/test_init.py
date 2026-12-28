@@ -87,7 +87,8 @@ class InitTest(unittest.TestCase):
             "crash, with 1 in START. The last words:\n"), log)
         self.assertRegex(log, r"""(?s)^1 \d+ Bluetooth is there
 .*1 \d+ carplay is started with \["settings"\], for version 2
-.*1 \d+ while CarPlay runs: the log has both lines: \[true, false\], and the lights are 1+
+.*1 \d+ as CarPlay begins: the log has both lines: \[false, false\], and the lights are 1+
+.*1 \d+ while CarPlay runs: the log has both lines: \[true, false\], and the lights are 0+
 .*1 \d+ after it: the log has both lines: \[true, true\], and the lights are 0+
 .*1 \d+ carplay ended with exit status: 0\n""".replace("^1", "\n1"))
         # When it's ready, when CarPlay runs, and after that

@@ -68,7 +68,8 @@ impl<F: Flash> Log<F> {
         Ok(())
     }
 
-    /// Emptying a block holds up all that's read from the flash, so it's done when nobody waits for that
+    /// Emptying a block holds up all that's read from the flash, so it's done here, when nobody waits for that. Only a
+    /// start that writes a lot does it once more, in the middle of CarPlay
     pub fn make_room(&mut self) -> io::Result<()> {
         if BLOCK - self.end < ROOM {
             self.next_block()?;

@@ -203,7 +203,7 @@ Nothing of ours shows. The car's own menu, radio and maps stay until the iPhone'
 | The storage has lost what the dongle makes itself, or the pairing | The dongle makes it again, and the iPhone has to pair again |
 | The storage has lost the country | `carplay` ends at every start, since the radio may not send without one, and the dongle ends up in USB recovery. There the PC can write it again |
 
-The light is on while lines of the log still have to be saved, and off once they are. So it's on while CarPlay runs, and goes off within a second of its end.
+The light is on while lines of the log still have to be saved, and off once they are. So while CarPlay runs it comes on for 5 seconds when something is said.
 
 Every wait for the car, the iPhone, a driver or a program has a limit, but for a few. A car that's there and never asks for CarPlay may be asking its driver first. An iPhone that has signed in, over Bluetooth or to our CarPlay, gets as long as it likes to ask for the next thing, and to say who has the screen. And `hostapd` and `wpa_supplicant` get as long as they take to end, with only the watchdog behind that. The limits are all in one list at the top of the file they belong to, each with where its number comes from.
 
@@ -264,7 +264,7 @@ A new version that gets five starts without a car goes behind the old one, and o
 
 **The install** writes all of it over USB recovery (`tools/recovery/install.py`). First Ottocast's U-Boot starts the loader 20 times from memory, with a copy that lies where only Ottocast's update mode looks. Then the loader goes in, then everything else, and the record last. At the first install, a loss of power before the loader leaves Ottocast's software, and one after it leads back to USB recovery. On a dongle that has our software already, both lead there. Only the half second while the loader is written has nothing to fall back on, and the one in which going back to Ottocast's software writes the start of that.
 
-**The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. That holds up all other reading from the flash, so it's done once the dongle is ready when less than 8 KB are left. Each begins with its number, its first start, and a checksum of both.
+**The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. That holds up all other reading from the flash, so it's done once the dongle is ready when less than 8 KB are left. Only a start that writes more than that does it once more, in the middle of CarPlay. Each begins with its number, its first start, and a checksum of both.
 
 ## The log of starts
 
@@ -275,7 +275,7 @@ The last starts: at least 260 without a car, or 49 in which a lot goes on in Car
 - Then comes a line when each step in "The order of a start" is reached, and one with why each session ended. What the car or the iPhone says and nobody here knows is there by its number and size, never with what was in it.
 - When the dongle is ready, when CarPlay runs and when that ends, `init` adds how busy the processor was and what memory is left. That's for the car visits and goes after them.
 - `init` takes out every hardware address.
-- Lines are written while CarPlay comes up, the last one with the first picture, since the car may take the power without a session's end. While CarPlay runs they wait in memory, the newest 16 KB (chosen), and are written when it ends.
+- Lines are written while CarPlay comes up, the last one with the first picture. While it runs, the car may take the power without a session's end, so a line waits in memory for 5 seconds at most, and no more than the newest 16 KB of them do (both chosen).
 - The PC prints it over USB recovery (`tools/recovery/log.py`).
 
 ## Limits

@@ -26,13 +26,15 @@ use linux::Kind;
 
 // How long `init` gets for what it does each time, a hundred times what it takes (chosen)
 const PAUSE: Duration = Duration::from_millis(500);
+// While CarPlay runs, a line waits 5 seconds
+const UNSAVED: Duration = Duration::from_millis(5500);
 const SAID: &str = "the phone with 02:00:00:00:00:01 is here";
 const WORD: &str = "the phone with <address> is here";
 
-fn look(when: &str) {
-    thread::sleep(PAUSE);
+fn look(when: &str, pause: Duration) {
+    thread::sleep(pause);
     let log = fs::read(format!("/dev/mtd{}", flash::number("log"))).unwrap();
-    let has = [states::RUNS, WORD].map(|word| log.windows(word.len()).any(|part| part == word.as_bytes()));
+    let has = [WORD, states::TURN_ENDS].map(|word| log.windows(word.len()).any(|part| part == word.as_bytes()));
     let lights: String = fs::read_dir("/sys/class/leds").unwrap().map(|light| {
         fs::read_to_string(light.unwrap().path().join("brightness")).unwrap().trim().to_string()
     }).collect();
@@ -83,7 +85,8 @@ fn main() {
     }
     // The car's screen is opened a second time
     println!("{}", states::RUNS);
-    look("while CarPlay runs");
+    look("as CarPlay begins", PAUSE);
+    look("while CarPlay runs", UNSAVED);
     println!("{}: the test says so", states::TURN_ENDS);
-    look("after it");
+    look("after it", PAUSE);
 }

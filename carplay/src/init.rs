@@ -40,6 +40,8 @@ const GOOD: u32 = 3;
 const LIMIT: Duration = Duration::from_secs(20);
 // How long a good start waits for CarPlay before it counts as good without it (chosen)
 const NOBODY: Duration = Duration::from_secs(60);
+// How long a line waits at most while CarPlay runs (chosen). Then the car may take the power at any time
+const UNSAVED: Duration = Duration::from_secs(5);
 // How many lines of a crash are worth keeping (chosen)
 const CRASH: usize = 40;
 // As much as waits for the log at most, about 200 lines (chosen). Something that goes on and on would fill the memory,
@@ -213,7 +215,7 @@ fn main() {
     let listener = tell.clone();
     thread::spawn(move || listen(listener));
 
-    // CarPlay runs, and nothing gets written
+    // CarPlay runs, and what's written waits a bit, so that many lines go together
     let mut busy = false;
     // `carplay` has ended since the last time that CarPlay ran
     let mut ended = false;
@@ -239,6 +241,10 @@ fn main() {
         };
 
         match news {
+            Err(_) if busy => {
+                write_down(&mut log, &mut waiting);
+                until = None;
+            }
             Err(_) if ready => {
                 noted(change(start, Copies::ready));
                 until = None;
@@ -259,6 +265,9 @@ fn main() {
             Ok(News::Said(time, text)) => {
                 if log.is_some() {
                     keep(&mut waiting, &format!("{number} {time} {text}\n"));
+                }
+                if busy {
+                    until.get_or_insert_with(|| Instant::now() + UNSAVED);
                 }
                 if text == states::READY {
                     // It's something else once this start was good, or when the PC has just asked for USB recovery
