@@ -82,6 +82,18 @@
 			#dma-cells = <1>;
 		};
 
+		efuse@3006000 {
+			compatible = "allwinner,sun50i-h6-sid";
+			reg = <0x03006000 0x400>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* What the factory measured, in the H6's place and form */
+			ths_calibration: thermal-sensor-calibration@14 {
+				reg = <0x14 0x8>;
+			};
+		};
+
 		watchdog@30090a0 {
 			compatible = "allwinner,sun6i-a31-wdt";
 			reg = <0x030090a0 0x20>;
@@ -177,6 +189,23 @@
 		};
 
 		/*
+		 * The first of its four sensors is in the processor, and the
+		 * D1's driver has only that one. Its formula is within a degree
+		 * of the one in chapter 3.10.3.4 of the datasheet.
+		 */
+		ths: thermal-sensor@5070400 {
+			compatible = "allwinner,sun20i-d1-ths";
+			reg = <0x05070400 0x400>;
+			interrupts = <GIC_SPI 1 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&ccu CLK_BUS_THS>;
+			clock-names = "bus";
+			nvmem-cells = <&ths_calibration>;
+			nvmem-cell-names = "calibration";
+			resets = <&ccu RST_BUS_THS>;
+			#thermal-sensor-cells = <0>;
+		};
+
+		/*
 		 * The H3's settings, because both have 4 KB of memory for the
 		 * endpoints: chapter 11.4.1 of the datasheet says 4 KB and 64
 		 * bytes.
@@ -240,6 +269,12 @@
 			interrupts = <GIC_SPI 105 IRQ_TYPE_LEVEL_HIGH>;
 			clock-output-names = "osc32k", "osc32k-out", "iosc", "dcxo-out";
 			#clock-cells = <1>;
+		};
+	};
+
+	thermal-zones {
+		cpu-thermal {
+			thermal-sensors = <&ths>;
 		};
 	};
 };

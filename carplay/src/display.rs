@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use aws_lc_rs::cipher::{AES_128, EncryptionContext, StreamingEncryptingKey, UnboundCipherKey};
 use aws_lc_rs::digest::{Context, SHA512};
 
+use crate::clock;
 use crate::line::{self, Line};
 use crate::linux::Waits;
 use crate::plist::{self, Value, map};
@@ -20,6 +21,10 @@ const SIGN_PAUSE: Duration = Duration::from_secs(1);
 // The kinds of that: alone, or with how it goes, which a car that asks for it needs (CatPlay's d708fba3723f)
 const SIGN: u8 = 2;
 const SIGN_WITH_STATE: u8 = 5;
+
+// From how long after the time of its newest picture on the screen stands still: 100 ms, in parts of 2^32 of a second
+// (chosen). A real iPhone's pictures are up to 81 ms ahead of their time
+const STILL: u64 = (1 << 32) / 10;
 
 // Says in a packet with settings that the pictures behind it are encrypted
 const ENCRYPTED: u8 = 4;
@@ -78,6 +83,11 @@ impl Display {
     /// Whether the car has taken all there was
     pub fn is_free(&self) -> bool {
         self.line.is_free()
+    }
+
+    /// Whether the next picture is the answer to what's done now, which nobody can tell while the screen moves
+    pub fn is_still(&self) -> bool {
+        self.is_free() && self.time + STILL < clock::now()
     }
 
     /// One of the iPhone's `packet`s, with a picture's time by our clock. It says whether that could go out: new

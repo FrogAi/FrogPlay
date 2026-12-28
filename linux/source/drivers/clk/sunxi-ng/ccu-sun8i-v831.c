@@ -133,6 +133,7 @@ static const struct clk_hw *psi_ahb1_ahb2_hws[] = {
 	&psi_ahb1_ahb2_clk.common.hw
 };
 static const struct clk_hw *ahb3_hws[] = { &ahb3_clk.common.hw };
+static const struct clk_hw *apb1_hws[] = { &apb1_clk.common.hw };
 static const struct clk_hw *apb2_hws[] = { &apb2_clk.common.hw };
 
 static SUNXI_CCU_GATE_HWS(bus_dma_clk, "bus-dma", psi_ahb1_ahb2_hws,
@@ -192,6 +193,9 @@ static SUNXI_CCU_MP_DATA_WITH_MUX_GATE(spi0_clk, "spi0", spi0_parents, 0x940,
 static SUNXI_CCU_GATE_HWS(bus_spi0_clk, "bus-spi0", ahb3_hws,
 			  0x96c, BIT(0), 0);
 
+static SUNXI_CCU_GATE_HWS(bus_ths_clk, "bus-ths", apb1_hws,
+			  0x9fc, BIT(0), 0);
+
 /* 12 MHz, half of the 24 */
 static SUNXI_CCU_GATE_DATA_WITH_PREDIV(usb_ohci0_clk, "usb-ohci0", osc24M,
 				       USB0_CLK_REG, BIT(31), 2, 0);
@@ -221,6 +225,7 @@ static struct ccu_common *sun8i_v831_ccu_clks[] = {
 	&bus_i2c2_clk.common,
 	&spi0_clk.common,
 	&bus_spi0_clk.common,
+	&bus_ths_clk.common,
 	&usb_ohci0_clk.common,
 	&usb_phy0_clk.common,
 	&bus_ohci0_clk.common,
@@ -241,6 +246,7 @@ static struct clk_hw_onecell_data sun8i_v831_hw_clks = {
 		[CLK_BUS_I2C2]		= &bus_i2c2_clk.common.hw,
 		[CLK_SPI0]		= &spi0_clk.common.hw,
 		[CLK_BUS_SPI0]		= &bus_spi0_clk.common.hw,
+		[CLK_BUS_THS]		= &bus_ths_clk.common.hw,
 		[CLK_USB_OHCI0]		= &usb_ohci0_clk.common.hw,
 		[CLK_USB_PHY0]		= &usb_phy0_clk.common.hw,
 		[CLK_BUS_OHCI0]		= &bus_ohci0_clk.common.hw,
@@ -263,6 +269,7 @@ static const struct ccu_reset_map sun8i_v831_ccu_resets[] = {
 	[RST_BUS_UART3]		= { 0x90c, BIT(19) },
 	[RST_BUS_I2C2]		= { 0x91c, BIT(18) },
 	[RST_BUS_SPI0]		= { 0x96c, BIT(16) },
+	[RST_BUS_THS]		= { 0x9fc, BIT(16) },
 	[RST_USB_PHY0]		= { USB0_CLK_REG, BIT(30) },
 	[RST_BUS_OHCI0]		= { 0xa8c, BIT(16) },
 	[RST_BUS_EHCI0]		= { 0xa8c, BIT(20) },

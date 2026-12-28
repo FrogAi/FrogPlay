@@ -389,6 +389,7 @@ impl Sound {
             self.again = Some(Instant::now());
         }
         if sound.len() == SILENT && self.may_end.take_if(|pressed| pressed.elapsed() < PAUSE).is_some() {
+            println!("a sound ends after a press");
             self.silent = Some(number);
         }
         self.held.insert(number, sound.to_vec());

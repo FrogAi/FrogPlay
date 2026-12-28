@@ -125,11 +125,13 @@ fn listen(tell: Sender<News>) {
     }
 }
 
-/// How busy the processor was until now, and what memory is left. Only the car visits need it, so it goes after them
+/// How busy the processor was until now, what memory is left, and how hot the processor is, in 0.001 °C, once its
+/// sensor says so
 fn load() -> String {
     let [processor, memory] = ["/proc/stat", "/proc/meminfo"].map(|file| fs::read_to_string(file).unwrap());
     let left = memory.lines().find(|line| line.starts_with("MemAvailable")).unwrap();
-    format!("{}, {left}", processor.lines().next().unwrap())
+    let heat = fs::read_to_string("/sys/class/thermal/thermal_zone0/temp").unwrap_or_default();
+    format!("{}, {left}, heat: {}", processor.lines().next().unwrap(), heat.trim())
 }
 
 /// CarPlay goes on without the record
@@ -290,6 +292,8 @@ fn main() {
                     busy = true;
                     ended = false;
                     until = None;
+                } else if text.starts_with(states::TIMINGS) {
+                    waiting += &format!("{number} {time} {}\n", load());
                 } else if text.starts_with(states::TURN_ENDS) {
                     busy = false;
                     waiting += &format!("{number} {time} {}\n", load());

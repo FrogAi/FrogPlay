@@ -42,11 +42,8 @@ const SCREEN_LIMIT: Duration = Duration::from_secs(1);
 const LATENCY: i64 = 25;
 const PICTURES: i64 = 110;
 
-// How old the newest picture has to be, by its own time, for the next one to be the answer to a press, and within how
-// long that has to come: 100 ms and 2 s, in parts of 2^32 of a second (chosen). A real iPhone's pictures are up to
-// 81 ms ahead of their time
-const STILL: u64 = (1 << 32) / 10;
-const ANSWERED: u64 = 2 << 32;
+// From how many milliseconds on what comes may not be the answer to a press or a step anymore (chosen)
+const ANSWERED: f64 = 2000.0;
 
 const OK: &str = "RTSP/1.0 200 OK";
 
@@ -130,8 +127,8 @@ pub struct Session {
     line: Line,
     modes: Modes,
     page: Option<Shown>,
-    // When a button was pressed while the screen stood still, until the next picture
-    pressed: Option<u64>,
+    // What the next picture answers, and from when that is: something that was done while the screen stood still
+    pressed: Option<(&'static str, u64)>,
     // The car's streams for sound, the main one and the one that plays over it, and until when each stays without any
     rests: [Option<Instant>; 2],
     // The name of the buttons for songs in this session
@@ -501,17 +498,25 @@ impl Session {
                     }
                     if let Some(touchpad) = &mut self.touchpad {
                         let hand = touchpad.hear(control, report);
-                        is_button |= matches!(hand, Some(Hand::Back | Hand::Press));
+                        if let Some(hand) = &hand {
+                            println!("touchpad: {hand:?}");
+                        }
+                        if matches!(hand, Some(Hand::Back | Hand::Press)) {
+                            is_button = true;
+                            // One that still waits has changed nothing
+                            self.pressed = None;
+                        }
                         if let Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) = &mut self.page {
                             is_for_page = touchpad.is(control) && is_pressed;
                             order = hand.and_then(|hand| page.hear(hand, settings));
+                            // The page has answered it
+                            touchpad.stepped = None;
                         } else if hand == Some(Hand::Press) {
                             iphone.may_end_song();
                         }
                     }
-                    let now = clock::now();
-                    if is_button && self.display.as_ref().is_some_and(|display| display.time + STILL < now) {
-                        self.pressed = self.pressed.or(Some(now));
+                    if is_button && self.display.as_ref().is_some_and(Display::is_still) {
+                        self.pressed = self.pressed.or(Some(("press", clock::now())));
                     }
                 }
             }
@@ -637,11 +642,8 @@ impl Session {
                 break;
             }
             display.work()?;
-            if screen::time(&packet).is_some() && let Some(pressed) = self.pressed.take() {
-                let took = clock::now() - pressed;
-                if took < ANSWERED {
-                    timings::note("press", clock::milliseconds(took as i64));
-                }
+            if screen::time(&packet).is_some() && let Some((what, since)) = self.pressed.take() {
+                answered(what, since);
             }
         }
         self.display = Some(display);
@@ -678,8 +680,19 @@ impl Session {
             }
             Said::Command(body) => {
                 let command = plist::read(&body).unwrap_or(Value::Nothing);
-                let is_icon = command.get("type").and_then(Value::text) == Some("requestUI");
-                if is_icon && self.touchpad.is_some() {
+                let kind = command.get("type").and_then(Value::text);
+                // It does this for each step that leads somewhere
+                if kind == Some("performHapticFeedback") {
+                    println!("the iPhone vibrates");
+                    if let Some(stepped) = self.touchpad.as_mut().and_then(|touchpad| touchpad.stepped.take()) {
+                        answered("vibration", stepped);
+                        if self.display.as_ref().is_some_and(Display::is_still) {
+                            // The same as for a button
+                            self.pressed = Some(("swipe", stepped));
+                        }
+                    }
+                }
+                if kind == Some("requestUI") && self.touchpad.is_some() {
                     println!("our icon was pressed");
                     iphone.tell(&modes::ask_for_screen(true), false);
                     let page = Page::new(iphone.name());
@@ -798,6 +811,16 @@ impl Shown {
     // Our page gets ready while the iPhone still gives up its screen, and rests while something is over it
     fn is_busy(&self) -> bool {
         self.stage != Stage::Covered && self.page.is_busy()
+    }
+}
+
+// Notes how long an answer took. One that comes late may be the answer to something else, so only its line tells
+fn answered(what: &'static str, since: u64) {
+    let took = clock::milliseconds((clock::now() - since) as i64);
+    if took < ANSWERED {
+        timings::watch(what, took);
+    } else {
+        println!("late or something else: {what} {took:.0}");
     }
 }
 

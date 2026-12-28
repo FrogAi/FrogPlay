@@ -3,7 +3,7 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::num::NonZeroU32;
 use std::os::fd::OwnedFd;
 use std::process::{Child, Command, Stdio};
@@ -16,6 +16,7 @@ use crate::linux::{self, Kind, Waits};
 use crate::names::{self, EVERYONE};
 use crate::networks::{self, HOTSPOT, IPV4, NETWORK_HEAD};
 use crate::pairing::NAME;
+use crate::signal;
 
 // Those that are always the same
 const SETTINGS: &str = include_str!("../../radio/hostapd.conf");
@@ -84,6 +85,11 @@ impl Hotspot {
         let (device, _) = left.extract_if(.., |(_, until)| *until <= Instant::now()).next()?;
 
         self.addresses.of(&device)
+    }
+
+    /// How strong the signal of the device at an `address` is, and how fast packets go both ways
+    pub fn signal(&self, address: IpAddr) -> Option<String> {
+        signal::ask(self.running.as_ref()?.number, self.addresses.device(address)?)
     }
 
     /// What `work` and `gone` have something to do for

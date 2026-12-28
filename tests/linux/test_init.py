@@ -91,8 +91,8 @@ class InitTest(unittest.TestCase):
 .*1 \d+ while CarPlay runs: the log has both lines: \[true, false\], and the lights are 0+
 .*1 \d+ after it: the log has both lines: \[true, true\], and the lights are 0+
 .*1 \d+ carplay ended with exit status: 0\n""".replace("^1", "\n1"))
-        # When it's ready, when CarPlay runs, and after that
-        self.assertEqual(len(re.findall(r"\n1 \d+ cpu +[\d ]+, MemAvailable: +\d+ kB", log)), 3)
+        # When it's ready, when CarPlay runs, behind the timings, and after CarPlay. The emulator has no sensor
+        self.assertEqual(len(re.findall(r"\n1 \d+ cpu +[\d ]+, MemAvailable: +\d+ kB, heat: \n", log)), 4)
         # The drivers are there already when it's started again. The second end in a row restarts the dongle, not into
         # recovery. What was said last is only sure to be in Linux's kept log, where the next start finds it
         self.assertRegex(emulator.log(start), "(?s)" + ".*".join([

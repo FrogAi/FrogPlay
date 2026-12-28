@@ -12,9 +12,10 @@
 #define RST_BUS_UART3		3
 #define RST_BUS_I2C2		4
 #define RST_BUS_SPI0		5
-#define RST_USB_PHY0		6
-#define RST_BUS_OHCI0		7
-#define RST_BUS_EHCI0		8
-#define RST_BUS_OTG		9
+#define RST_BUS_THS		6
+#define RST_USB_PHY0		7
+#define RST_BUS_OHCI0		8
+#define RST_BUS_EHCI0		9
+#define RST_BUS_OTG		10
 
 #endif /* _DT_BINDINGS_RST_SUN8I_V831_CCU_H_ */

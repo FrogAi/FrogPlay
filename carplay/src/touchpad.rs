@@ -2,6 +2,7 @@
 
 use std::mem;
 
+use crate::clock;
 use crate::plist::Value;
 
 // The Lexus's names for them
@@ -36,6 +37,10 @@ pub struct Touchpad {
     // Those that are down
     pressed: u8,
 
+    /// When the finger made its newest step, until the iPhone answers that. It doesn't where a step leads nowhere, so
+    /// each step begins again
+    pub stepped: Option<u64>,
+
     buttons: String,
     // Where the next step begins, and how far that one is
     finger: Option<([i32; 2], i32)>,
@@ -44,7 +49,8 @@ pub struct Touchpad {
 impl Touchpad {
     /// The one that the `car` says it has
     pub fn of(car: &Value) -> Option<Self> {
-        Some(Self { name: name(car, TOUCHPAD)?, pressed: 0, buttons: name(car, BUTTONS)?, finger: None })
+        Some(Self {
+            name: name(car, TOUCHPAD)?, pressed: 0, stepped: None, buttons: name(car, BUTTONS)?, finger: None })
     }
 
     /// What a `report` of the car's `control` comes to
@@ -52,6 +58,7 @@ impl Touchpad {
         match report {
             [down] if control == self.buttons => {
                 let new = down & !mem::replace(&mut self.pressed, *down);
+                self.stepped = None;
                 if new & BACK != 0 {
                     return Some(Hand::Back);
                 }
@@ -71,6 +78,7 @@ impl Touchpad {
                     return None;
                 }
                 self.finger = Some((place, MORE));
+                self.stepped = Some(clock::now());
                 if x.abs() > y.abs() {
                     return Some(Hand::Step([x.signum(), 0]));
                 }
@@ -135,5 +143,25 @@ mod tests {
         assert_eq!(touch(0, 150, 20), None);
         assert_eq!(touch(1, 10, 250), None);
         assert_eq!(touch(1, 80, 250), Some(Hand::Step([1, 0])));
+    }
+
+    #[test]
+    fn the_newest_step_waits_for_its_answer() {
+        let mut touchpad = touchpad();
+        let mut after = |control, report: &[u8]| {
+            touchpad.hear(control, report);
+            touchpad.stepped
+        };
+
+        assert_eq!(after("pad", &[1, 10, 0, 100, 0]), None);
+        let first = after("pad", &[1, 80, 0, 100, 0]);
+        assert!(first.is_some());
+        let second = after("pad", &[1, 200, 0, 100, 0]);
+        assert!(second > first);
+
+        // An answer may come late, but not behind a button
+        after("pad", &[0, 200, 0, 100, 0]);
+        assert_eq!(after("pad", &[1, 10, 0, 100, 0]), second);
+        assert_eq!(after("keys", &[1]), None);
     }
 }

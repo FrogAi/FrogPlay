@@ -109,6 +109,11 @@ fn main() {
     if fs::exists("/dev/mtd0ro").unwrap() {
         println!("mtd0's checksum is {:08x}", checksum(&fs::read("/dev/mtd0ro").unwrap()));
     }
+    // The sensor begins a quarter of a second after its driver, and the emulator's never does
+    thread::sleep(Duration::from_secs(1));
+    if let Ok(heat) = fs::read_to_string("/sys/class/thermal/thermal_zone0/temp") {
+        print!("heat: {heat}");
+    }
 
     let arguments: Vec<_> = env::args().skip(1).collect();
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {

@@ -5,12 +5,9 @@ use std::io;
 
 use crate::flash::{self, BLOCK, Flash};
 
-const BLOCKS: usize = 8;
+const BLOCKS: usize = 23;
 // What the flash writes at once. Behind something that was cut off, only the next page is sure to be blank
 const PAGE: usize = 256;
-// When a block has less than this left, the next one is emptied ahead of time. That's about what a start with CarPlay
-// takes, measured in two of them
-const ROOM: usize = 8 << 10;
 // The number of the block, which goes up, the number of the start that began it, and the checksum of both, since a cut
 // in the middle of an erase can leave anything there
 const HEAD: usize = 12;
@@ -69,10 +66,16 @@ impl<F: Flash> Log<F> {
     }
 
     /// Emptying a block holds up all that's read from the flash, so it's done here, when nobody waits for that. Only a
-    /// start that writes a lot does it once more, in the middle of CarPlay
+    /// start that fills all of that one too does it once more, in the middle of CarPlay
     pub fn make_room(&mut self) -> io::Result<()> {
-        if BLOCK - self.end < ROOM {
-            self.next_block()?;
+        self.empty((self.block + 1) % BLOCKS)
+    }
+
+    fn empty(&mut self, block: usize) -> io::Result<()> {
+        let mut data = vec![0; BLOCK];
+        self.flash.read(block * BLOCK, &mut data)?;
+        if data.iter().any(|&byte| byte != 0xff) {
+            self.flash.erase(block)?;
         }
 
         Ok(())
@@ -82,7 +85,7 @@ impl<F: Flash> Log<F> {
         self.block = (self.block + 1) % BLOCKS;
         self.number += 1;
         self.end = HEAD;
-        self.flash.erase(self.block)?;
+        self.empty(self.block)?;
 
         let mut head = [self.number.to_le_bytes(), self.start.to_le_bytes()].concat();
         head.extend(flash::checksum(&head).to_le_bytes());
@@ -131,17 +134,21 @@ mod tests {
 
     #[test]
     fn makes_room_ahead_of_time() {
+        let lines = "1 300 a line\n".repeat(BLOCK / 13);
         let mut log = Log::open(Pretend::new(BLOCKS)).unwrap();
+        log.flash.data[BLOCK..3 * BLOCK].fill(0);
         log.make_room().unwrap();
-        assert_eq!(log.number, 1);
 
-        log.add(&"1 300 a line\n".repeat((BLOCK - ROOM) / 13)).unwrap();
-        log.make_room().unwrap();
+        // That's too little power for another erase
+        log.flash.left = BLOCK + PAGE;
+        log.add(&lines).unwrap();
         assert_eq!(log.number, 2);
-        log.add("1 400 the last line\n").unwrap();
 
-        assert!(text(&log.flash).ends_with("1 300 a line\n1 400 the last line\n"));
-        assert_eq!(Log::open(log.flash).unwrap().start, 2);
+        // Without that, a block is emptied once it's needed
+        log.flash.left = usize::MAX;
+        log.add(&lines).unwrap();
+        assert_eq!(log.number, 3);
+        assert_eq!(text(&log.flash), lines.repeat(2));
     }
 
     #[test]
@@ -151,7 +158,7 @@ mod tests {
         for start in 1..=400 {
             let mut log = Log::open(flash).unwrap();
             assert_eq!(log.start, start);
-            for time in 0..60 {
+            for time in 0..180 {
                 log.add(&format!("{start} {time} {line}\n")).unwrap();
             }
             flash = log.flash;
@@ -159,7 +166,7 @@ mod tests {
 
         let text = text(&flash);
         for start in 300..=400 {
-            assert_eq!(text.matches(&format!("\n{start} ")).count(), 60, "{start}");
+            assert_eq!(text.matches(&format!("\n{start} ")).count(), 180, "{start}");
         }
     }
 }

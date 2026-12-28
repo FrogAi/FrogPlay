@@ -13,6 +13,7 @@ from tools.recovery import flash
 BOUND = {
     "3001000.clock": "sun8i-v831-ccu",
     "3002000.dma-controller": "sun6i-dma",
+    "3006000.efuse": "eeprom-sunxi-sid",
     "300b000.pinctrl": "sun8i-v831-pinctrl",
     "30090a0.watchdog": "sunxi-wdt",
     "4021000.mmc": "sunxi-mmc",
@@ -20,6 +21,7 @@ BOUND = {
     "5000c00.serial": "dw-apb-uart",
     "5002800.i2c": "mv64xxx_i2c",
     "5010000.spi": "sun6i-spi",
+    "5070400.thermal-sensor": "sun8i-thermal",
     "5100000.usb": "musb-sunxi",
     "5100400.phy": "sun4i-usb-phy",
     "5101000.usb": "ehci-platform",
@@ -45,6 +47,12 @@ class DongleStartTest(unittest.TestCase):
 
     def test_flash_reads_as_in_recovery(self):
         self.assertIn(f"mtd0's checksum is {self.uboot:08x}", self.log)
+
+    def test_heat(self):
+        heat = int(re.search(r"^heat: (\d+)$", self.log, re.MULTILINE)[1]) / 1000
+
+        # Warmer than the room, and no more than after ten minutes at full load (measured)
+        self.assertTrue(25 < heat < 64, heat)
 
     def test_radio_answers(self):
         self.assertRegex(self.log, r"(?m)^mmc0: new .*SDIO card")

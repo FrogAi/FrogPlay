@@ -155,7 +155,7 @@ impl Streams {
             screen::set_time(&mut packet, time.unwrap_or(now));
 
             if let Some(time) = time {
-                timings::note("picture late", clock::milliseconds(now.wrapping_sub(time) as i64));
+                timings::watch("picture late", clock::milliseconds(now.wrapping_sub(time) as i64));
             }
         }
 

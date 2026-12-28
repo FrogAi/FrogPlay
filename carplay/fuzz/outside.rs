@@ -46,6 +46,8 @@ mod services;
 mod sign_in;
 #[path = "../src/sound.rs"]
 mod sound;
+#[path = "../src/states.rs"]
+mod states;
 #[path = "../src/timings.rs"]
 mod timings;
 

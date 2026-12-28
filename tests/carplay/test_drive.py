@@ -489,11 +489,12 @@ class DriveTest(Drive):
         make_song(self.folder / "song.aac", 4)
         make_speech(self.folder, 16000)
 
-        # During the film nobody can tell which picture answers a press. Then our page comes, and one switches full
-        # access on
+        # During the film nobody can tell which picture answers a press or a swipe. Behind it a press changes nothing,
+        # and our page answers a swipe. There a button for songs changes nothing, and a press switches full access on
         log = self.drive("0", (
-            "1.4 picture\n2 press\n3.4 touch 10 100\n3.5 touch 80 100\n3.6 touch 200 100\n3.7 lift\n4 press\n"
-            "5 leave\n"), song="0.3 3.3", speech="default 1.2", taps="2.7")
+            "1.4 picture\n2 press\n2.2 touch 10 100\n2.3 touch 80 100\n2.4 lift\n2.65 press\n2.8 touch 10 100\n"
+            "2.9 touch 80 100\n3 lift\n3.8 touch 10 100\n3.9 touch 80 100\n4 touch 200 100\n4.1 lift\n4.2 next\n"
+            "4.8 press\n5.6 leave\n"), song="0.3 3.3", speech="default 1.2", taps="3.1")
 
         timings = {}
         [line] = re.findall("^timings: (.*)", log, re.MULTILINE)
@@ -503,11 +504,15 @@ class DriveTest(Drive):
         self.assertEqual(timings.keys(), {
             "KB left for car", "Wi-Fi", "car answers", "car closes", "car opens screen", "car opens sound",
             "iPhone answers", "music late", "picture late", "picture over Wi-Fi", "press", "sound to car late",
-            "speech late"})
+            "speech late", "swipe", "vibration"})
         self.assertAlmostEqual(timings["car opens sound"][1][0], 1000 * airplay.SOUND_AFTER, delta=50)
         self.assertGreater(timings["music late"][1][2], 1000 * BURST * PACKED / 2 / RATE - 50)
         self.assertEqual(timings["picture over Wi-Fi"][0], 60)
-        self.assertEqual(timings["press"][0], 1)
+        self.assertEqual([timings[name][0] for name in ["press", "swipe", "vibration"]], [1, 1, 2])
+        self.assertLess(timings["press"][1][0], 500)
+        [slow] = re.findall(r"^slow: swipe (\d+)$", log, re.MULTILINE)
+        self.assertAlmostEqual(float(slow), timings["swipe"][1][0], delta=1)
+        self.assertEqual(log.count("touchpad: Press"), 3)
 
     def test_what_else_the_car_says(self):
         # All of its buttons and the touchpad, Siri, and that it's night

@@ -56,6 +56,7 @@ pub enum Kind {
     Devices,
     Management,
     Networks,
+    Radio,
     Serial,
     Services,
 }
@@ -245,6 +246,7 @@ fn open(kind: Kind) -> File {
         Kind::Devices => (NEWS[0], 3, 15),
         Kind::Management => (BLUETOOTH, 3, 1),
         Kind::Networks => (NEWS[0], 3, 0),
+        Kind::Radio => (NEWS[0], 3, 16),
         Kind::Serial => (BLUETOOTH, 1, 3),
         Kind::Services => (BLUETOOTH, 5, 0),
     };

@@ -237,12 +237,12 @@
 
 			partition@e70000 {
 				label = "log";
-				reg = <0xe70000 0x80000>;
+				reg = <0xe70000 0x170000>;
 			};
 
-			partition@ef0000 {
+			partition@fe0000 {
 				label = "settings";
-				reg = <0xef0000 0x20000>;
+				reg = <0xfe0000 0x20000>;
 			};
 		};
 	};

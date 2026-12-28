@@ -55,6 +55,7 @@ mod secrecy;
 mod services;
 mod settings;
 mod sign_in;
+mod signal;
 mod sound;
 mod speaker;
 mod states;
@@ -211,6 +212,8 @@ fn main() {
         messages.extend(session.messages().into_iter().map(|message| (true, message)));
         for (inside, message) in messages {
             if let Some(time) = phone::time(&message) {
+                // So that the log tells which drive this is
+                println!("the iPhone's time: {time:?}");
                 settings.now = Some((time, Instant::now()));
             }
             if inside {
@@ -299,7 +302,7 @@ fn main() {
 
         let took = begin.elapsed();
         if !session.is_idle() {
-            timings::since("pass", begin);
+            timings::note("pass", took.as_secs_f64() * 1000.0);
             if took > longest {
                 let [all, iphone, car] = [took, with_iphone, with_car].map(|time| time.as_millis());
                 println!("a pass took {all} ms, {iphone} of them with the iPhone and {car} with the car");
@@ -309,6 +312,9 @@ fn main() {
         if say <= Instant::now() {
             if let Some(line) = timings::line() {
                 println!("{line}");
+                if let Some(signal) = hotspot.as_ref().and_then(|hotspot| hotspot.signal(session.address()?)) {
+                    println!("the iPhone on the hotspot: {signal}");
+                }
             }
             longest = LONG;
             say = Instant::now() + MINUTE;

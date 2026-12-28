@@ -93,7 +93,7 @@ impl Clock {
         let there = time(answer, CAME).wrapping_sub(time(answer, ASKED));
         let back = time(answer, SENT).wrapping_sub(came);
         let took = there.wrapping_sub(back) as i64;
-        timings::note("Wi-Fi", milliseconds(took));
+        timings::watch("Wi-Fi", milliseconds(took));
 
         self.answers.push_back((took, there.wrapping_sub((took / 2) as u64)));
         if self.answers.len() > KEPT {

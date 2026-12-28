@@ -13,7 +13,7 @@ How the software on the dongle is put together. A line says so where something i
 | `wpa_supplicant` | Joins the home Wi-Fi for that | The update gets no address there, and ends |
 
 - `init` is a small program of its own inside Linux's file, since `carplay` lies in the packed files that it has to open first. Both copies hold the same Linux, so it reads in the loader's word START which one it belongs to. When that's neither, it ends without a write. So Linux started from memory on a dongle that still has Ottocast's software never touches the flash.
-- `init` owns all that only an installed dongle has: the count of starts in the clock chip, the record of both copies, the log of starts and the light. It learns what to do from three lines that `carplay` prints (`states.rs`). So `carplay` is the same program in a test from memory, and nothing in it asks whether it's installed.
+- `init` owns all that only an installed dongle has: the count of starts in the clock chip, the record of both copies, the log of starts and the light. It learns what to do from four lines that `carplay` prints (`states.rs`). So `carplay` is the same program in a test from memory, and nothing in it asks whether it's installed.
 - `carplay` starts `hostapd` with the settings from the storage. For an update it stops it and starts the last two in its place, since the radio can't do both at once. They're programs of their own because an ended program is no worse than a loss of power, which an update has to stand anyway. So a car never waits for one.
 - What ends by itself is started again once. If it ends again before CarPlay has run, or the radio isn't there within its limit, the dongle restarts. That's one more failed start, so a version that can't run loses its turn.
 - No other program runs. Linux does the Bluetooth connections, the hotspot's radio, and the network. `carplay` does the rest itself, giving out addresses and finding names on the network included.
@@ -75,9 +75,10 @@ How the software on the dongle is put together. A line says so where something i
 | `set_up.rs` | What every first program needs from Linux |
 | `settings.rs` | What the settings page shows and changes |
 | `sign_in.rs` | Signs the iPhone in on its CarPlay connection: the pairing, the short check, and the chip's proof. Asks the car for its chip's proof |
+| `signal.rs` | How well the dongle hears its iPhone over Wi-Fi, for the log |
 | `sound.rs` | A sound of the iPhone's: holds it packed, asks for what's missing of music, and unpacks it when its turn comes |
 | `speaker.rs` | One of the car's streams for sound: which format it gets, packet by packet by our own clock, and what its microphone sends back |
-| `states.rs` | The three lines that `init` waits for |
+| `states.rs` | The four lines that `init` waits for |
 | `storage.rs` | The settings and the pairing, which outlive a loss of power |
 | `streams.rs` | What a session has beside the connection where the iPhone asks: one where we do, the clock, the streams |
 | `timings.rs` | How long things take while CarPlay runs, for the log |
@@ -249,9 +250,8 @@ When a car asks, the update ends where it is and the hotspot comes back. One tha
 | 13,760 | 128 | Which copy goes first |
 | 13,888 | 832 | Spare |
 | 14,720 | 64 | Ottocast's `private`. Never written |
-| 14,784 | 512 | The log of starts |
-| 15,296 | 128 | The settings and the pairing |
-| 15,424 | 960 | Spare |
+| 14,784 | 1,472 | The log of starts |
+| 16,256 | 128 | The settings and the pairing |
 
 **Which copy goes first** is a list of 64-byte records in two blocks. `loader/main.rs` says what the loader reads from them. The eight numbers it leaves to us hold, for each copy, its version, how often it was started in a row without reaching CarPlay, and whether CarPlay ever ran on it, and for the dongle the highest version it has tried.
 
@@ -265,16 +265,17 @@ A new version that gets five starts without a car goes behind the old one, and o
 
 **The install** writes all of it over USB recovery (`tools/recovery/install.py`). First Ottocast's U-Boot starts the loader 20 times from memory, with a copy that lies where only Ottocast's update mode looks. Then the loader goes in, then everything else, and the record last. At the first install, a loss of power before the loader leaves Ottocast's software, and one after it leads back to USB recovery. On a dongle that has our software already, both lead there. Only the half second while the loader is written has nothing to fall back on, and the one in which going back to Ottocast's software writes the start of that.
 
-**The log of starts** has eight blocks, written one behind the other in a ring, and the oldest is erased when the next one is needed. That holds up all other reading from the flash, so it's done once the dongle is ready when less than 8 KB are left. Only a start that writes more than that does it once more, in the middle of CarPlay, as each drive of more than about half an hour does at times. Each begins with its number, its first start, and a checksum of both.
+**The log of starts** has 23 blocks, written one behind the other in a ring, and the oldest is erased for the next one. That holds up all other reading from the flash, so it's done ahead of time, once the dongle is ready. Only a start that fills all of that block too does it once more, in the middle of CarPlay, as one with more than about an hour of that can. Each begins with its number, its first start, and a checksum of both.
 
 ## The log of starts
 
-The last starts: at least 260 without a car, or 21 with half an hour of CarPlay in which a lot goes on (counted from 1.5 KB for one and 8 for the other, both measured, and 20 KB more an hour for the line a minute, counted from its length). It's what our programs print anyway, and Linux's own errors, so one line in the code serves the tests and the car. Nothing in it says who was called, what was played or where the car was.
+The last starts: at least 890 without a car, or 43 with half an hour of CarPlay in which a lot goes on (counted from 1.5 KB for one and 8 for the other, both measured, and 46 KB more an hour for what comes once a minute, slow moments and two steps a minute on the touchpad, counted from the lines' length). It's what our programs print anyway, and Linux's own errors, so one line in the code serves the tests and the car. Nothing in it says who was called, what was played or where the car was.
 
 - A line is `<start> <milliseconds since Linux started> <what> <more>`, such as `212 1685 hotspot open`.
 - The first line of a start has our version and which copy that is, how many starts in a row failed before it, how far the chip's clock was when the loader began, and how the last start ended: the power went, a crash, or a planned restart. After a crash, the end of Linux's kept log follows.
 - Then comes a line when each step in "The order of a start" is reached, and one with why each session ended. What the car or the iPhone says and nobody here knows is there by its number and size, never with what was in it.
-- When the dongle is ready, when CarPlay runs and when that ends, `init` adds how busy the processor was and what memory is left. That's for the car visits and goes after them.
+- The iPhone tells its time when it connects. The log has that each time, in seconds since 1970 and how many its clock is ahead there, so that a drive can be found by its day and hour.
+- When the dongle is ready, when CarPlay runs, once a minute behind the next line, and when CarPlay ends, `init` adds how busy the processor was until then, what memory is left, and how hot the processor is, in 0.001 °C.
 - While a car or an iPhone is there, a line a minute has how long things took, in milliseconds. After each name comes how often it came up, then its middle, what 99 of a hundred stayed within, and the longest:
 
   | Name | From when to when |
@@ -289,8 +290,12 @@ The last starts: at least 260 without a car, or 21 with half an hour of CarPlay 
   | `picture over Wi-Fi` | From a picture's first byte to its last |
   | `press` | A press while the screen stands still, until the next picture goes out, unless that takes more than 2 seconds |
   | `sound to car late` | How far a packet of sound goes out behind the earliest that it could. The car waits 73 ms for each |
+  | `swipe` | A step of the finger on the touchpad, until the next picture goes out behind the vibration that answers it, unless that takes more than 2 seconds. Only one with a vibration counts, since the others lead nowhere, and only while the screen stands still at that vibration |
+  | `vibration` | The newest step until the next vibration, unless that takes more than 2 seconds, also while the screen moves |
 
-- A pass of more than 30 ms gets a line of its own, unless one since the last timings was longer. So does each time that a sound begins, goes on after a button, or runs dry, as speech does at its end too, and each time that the car misses some of it.
+- What can be felt and took 100 ms or more, so all of these but `KB left for car`, `music late`, `pass`, `sound to car late` and `speech late`, gets a line of its own at once, such as `slow: swipe 212`, unless one since the last timings was as slow. So the lines around it show what held it up.
+- Behind the timings is how well the iPhone is heard, and how fast packets go each way.
+- A pass of more than 30 ms gets a line of its own, unless one since the last timings was longer. So does each step or press on the touchpad, each vibration, each button for songs, an answer to one of these that comes more than 2 seconds later, such as `late or something else: swipe 2310`, each time that a sound begins, ends right after a press, goes on after a button, or runs dry, as speech does at its end too, and each time that the car misses some of it.
 - `init` takes out every hardware address.
 - Lines are written while CarPlay comes up, the last one with the first picture. While it runs, the car may take the power without a session's end, so a line waits in memory for 5 seconds at most, and no more than the newest 16 KB of them do (both chosen).
 - The PC prints it over USB recovery (`tools/recovery/log.py`).
@@ -303,12 +308,12 @@ The tests fail when Linux, or the one file with everything else, doesn't fit its
 
 | What | KB at most | Now |
 | :- | -: | :- |
-| Linux with `init`, on its own 2,432 | 2,432 | 2,099, measured. Its place was 2,176, so an update could have added 77 at most, and it got 256 from the rest, which has more to spare. Packed so that it unpacks 0.4 s sooner, it would take 3,000 |
+| Linux with `init`, on its own 2,432 | 2,432 | 2,109, measured. Its place was 2,176, so an update could have added 77 at most, and it got 256 from the rest, which has more to spare. Packed so that it unpacks 0.4 s sooner, it would take 3,000 |
 | Drivers, firmware, country rules, `hostapd` | 1,600 | 1,444, measured, packed |
 | `wpa_supplicant` | 500 | 452, measured, packed |
-| `carplay` | 1,600 | 1,424, measured, packed as the flash has it. The secure download takes more than was estimated, so 200 of the limit are from the drivers, which don't need them |
+| `carplay` | 1,600 | 1,436, measured, packed as the flash has it. The secure download takes more than was estimated, so 200 of the limit are from the drivers, which don't need them |
 | Letters and pictures of the settings page | 200 | 72, measured, packed |
-| **All but Linux, on 4,096** | **3,900** | 3,388, measured, packed into one file |
+| **All but Linux, on 4,096** | **3,900** | 3,396, measured, packed into one file |
 
 ### Memory
 

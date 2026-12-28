@@ -26,8 +26,8 @@ LAYOUT = {
     "files-b": (0x970000, 0x400000),
     "records": (0xD70000, 0x020000),
     "private": (0xE60000, 0x010000),
-    "log": (0xE70000, 0x080000),
-    "settings": (0xEF0000, 0x020000),
+    "log": (0xE70000, 0x170000),
+    "settings": (0xFE0000, 0x020000),
 }
 # Where each slot of Ottocast's starts and its size, from the dongle's /sys/class/mtd
 SLOTS = {

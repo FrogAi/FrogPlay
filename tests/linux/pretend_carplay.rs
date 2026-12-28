@@ -85,6 +85,7 @@ fn main() {
     }
     // The car's screen is opened a second time
     println!("{}", states::RUNS);
+    println!("{}", states::TIMINGS);
     look("as CarPlay begins", PAUSE);
     look("while CarPlay runs", UNSAVED);
     println!("{}: the test says so", states::TURN_ENDS);

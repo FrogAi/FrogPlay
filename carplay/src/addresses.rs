@@ -1,7 +1,7 @@
 //! Gives each device on the hotspot an address, by RFC 2131. It names no router and no name server, so the iPhone keeps
 //! its own way to the internet. And how the dongle asks for an address of its own on another network.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 /// The dongle's own address there. Nobody's home is likely to use the same ones (chosen)
 pub const DONGLE: Ipv4Addr = Ipv4Addr::new(192, 168, 47, 1);
@@ -143,6 +143,11 @@ impl Addresses {
         answer.message.resize(answer.message.len().max(SHORTEST), PAD);
 
         Some(answer)
+    }
+
+    /// The device that has an `address`
+    pub fn device(&self, address: IpAddr) -> Option<&[u8; DEVICE]> {
+        self.given.iter().find(|(_, given)| *given == address).map(|(device, _)| device)
     }
 
     /// The address that a `device` has, which is written as hostapd does it
@@ -319,6 +324,7 @@ mod tests {
 
         assert_eq!(addresses.of("02:03:04:05:06:07"), Some(Ipv4Addr::new(192, 168, 47, 2)));
         assert_eq!(addresses.of("02:03:04:05:06:08"), None);
+        assert_eq!(addresses.device(Ipv4Addr::new(192, 168, 47, 3).into()), Some(&LAPTOP));
     }
 
     #[test]

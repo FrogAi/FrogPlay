@@ -94,6 +94,11 @@ impl Session {
         self.expected = Some(Instant::now() + LIMIT);
     }
 
+    /// The iPhone's address on the hotspot, while it's there
+    pub fn address(&self) -> Option<IpAddr> {
+        Some(self.iphone.as_ref()?.from)
+    }
+
     /// The iPhone's messages of the accessory protocol that are for the car
     pub fn for_car(&mut self) -> Vec<Message> {
         self.messages.extract_if(.., |message| car::FOR_CAR.contains(&message.id)).collect()

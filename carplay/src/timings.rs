@@ -4,6 +4,12 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use crate::states;
+
+// From how many milliseconds on something gets a line of its own. Up to about there it feels instant (Jakob Nielsen's
+// Usability Engineering, chapter 5)
+const SLOW: f64 = 100.0;
+
 thread_local! {
     static NOTED: RefCell<BTreeMap<&'static str, Vec<f32>>> = const { RefCell::new(BTreeMap::new()) };
 }
@@ -20,7 +26,7 @@ pub fn line() -> Option<String> {
         format!("{what} {count}: {middle:.1} {most:.1} {longest:.1}")
     }).collect();
 
-    (!noted.is_empty()).then(|| format!("timings: {}", noted.join(", ")))
+    (!noted.is_empty()).then(|| format!("{}: {}", states::TIMINGS, noted.join(", ")))
 }
 
 /// It took so long or was so late, in milliseconds, unless its name says something else
@@ -28,9 +34,25 @@ pub fn note(what: &'static str, value: f64) {
     NOTED.with_borrow_mut(|noted| noted.entry(what).or_default().push(value as f32));
 }
 
-/// It took from `begin` until now
+/// It took from `begin` until now, and gets a line of its own like in `watch`
 pub fn since(what: &'static str, begin: Instant) {
-    note(what, begin.elapsed().as_secs_f64() * 1000.0);
+    watch(what, begin.elapsed().as_secs_f64() * 1000.0);
+}
+
+/// Notes something that can be felt. When it's slow the log says so at once, unless one since the last timings was as
+/// slow, so that the lines around it show what held it up
+pub fn watch(what: &'static str, value: f64) {
+    if is_slowest(what, value) {
+        println!("slow: {what} {value:.0}");
+    }
+
+    note(what, value);
+}
+
+fn is_slowest(what: &str, value: f64) -> bool {
+    value >= SLOW && NOTED.with_borrow(|noted| {
+        noted.get(what).is_none_or(|others| others.iter().all(|other| f64::from(*other) < value))
+    })
 }
 
 #[cfg(test)]
@@ -44,5 +66,16 @@ mod tests {
 
         assert_eq!(line().unwrap(), "timings: early 1: -40.0 -40.0 -40.0, wait 200: 100.0 198.0 199.0");
         assert_eq!(line(), None);
+    }
+
+    #[test]
+    fn a_slow_one_is_said_once() {
+        note("wait", 150.0);
+
+        assert_eq!([99.0, 149.0, 150.0, 151.0].map(|value| is_slowest("wait", value)), [false, false, false, true]);
+        assert_eq!([99.0, 100.0].map(|value| is_slowest("press", value)), [false, true]);
+
+        line();
+        assert!(is_slowest("wait", 149.0));
     }
 }
