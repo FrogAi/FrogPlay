@@ -444,8 +444,8 @@ pub mod tests {
     }
 
     fn is_closed(device: &mut TcpStream) -> bool {
-        // The news takes a moment on a busy PC (chosen)
-        device.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        // The news takes a moment on a busy PC, at times more than a tenth of a second (chosen)
+        device.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
 
         matches!(device.read(&mut [0]), Ok(0))
     }
