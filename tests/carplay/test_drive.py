@@ -328,7 +328,7 @@ class DriveTest(Drive):
         _, commands, _ = self.iphone()
 
         self.check_films((10, 45), PAGE, (60, 60))
-        # Black, and then the page in two parts, and the step
+        # An empty one, and then the page in two parts, and the step
         self.assertEqual(len(set(pictures(self.folder / "kept" / "picture-2.h264"))), 4)
         self.check_screen_stays()
         # Of all the reports the iPhone only hears what's let go
@@ -365,6 +365,19 @@ class DriveTest(Drive):
         # Our own hold on the screen ends before the car's night
         self.assertEqual(
             [command["type"] for command in commands][-3:], ["changeModes", "setNightMode", "changeModes"])
+
+    def test_our_page_in_the_iphones_stream(self):
+        # The car would show its own menu between one stream and the next. In between comes Siri, over our page
+        self.drive("0", "1.4 picture\n3.6 back\n5 leave\n", LOAN="2.4 3", OUR_SETTINGS="", taps="1.9")
+
+        [end] = self.ends("picture")
+        kept = pictures(self.folder / "kept" / "picture-1.h264")
+        self.assertEqual(iphone_picture.damage(self.folder / "kept" / "picture-1.h264"), [])
+        self.assertEqual(len(kept), self.lines[end]["pictures"])
+        # The film has ten pictures, and our page three
+        film, page = kept[:10], kept[10:13]
+        self.assertEqual(len({*film, *page}), 13)
+        self.assertEqual(kept, [*film, *page, *film, *page, *film])
 
     def test_our_page_leads_to_the_cars_own(self):
         self.drive("0", "1.4 picture\n2.4 press\n3 picture\n4.2 leave\n", taps="1.9")

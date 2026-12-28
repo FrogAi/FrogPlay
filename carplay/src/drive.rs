@@ -20,6 +20,7 @@ use std::{env, thread};
 use crate::accessory;
 use crate::clock::{self, TO_1970};
 use crate::description;
+use crate::h264::{self, HEIGHT, WIDTH};
 use crate::line::Line;
 use crate::linux::{self, Waits};
 use crate::modes::{self, Modes, SCREEN};
@@ -454,7 +455,8 @@ fn times(all: &str) -> Vec<Duration> {
 // seconds after it came the iPhone speaks each time. TAPS says how many after that our icon is pressed, and with
 // STUBBORN the iPhone keeps its screen then. LOAN says from when to when it borrows the screen, or from when on it
 // takes it, and with KEEPS_LOAN it keeps a borrowed one for good. With FULL_ACCESS that's switched on, and DONGLE_PAGE
-// is the folder with what page/ has drawn. With WIFI the iPhone's connections are cut for that many seconds when it
+// is the folder with what page/ has drawn. With OUR_SETTINGS the iPhone's film has the settings that our page has, as a
+// real one's do. With WIFI the iPhone's connections are cut for that many seconds when it
 // leaves, and nobody says goodbye
 #[test]
 #[ignore = "tests/carplay/test_drive.py runs it"]
@@ -468,7 +470,7 @@ fn a_drive() {
         let packet = rest.drain(..2 + usize::from(u16::from_be_bytes(*length))).skip(2).collect();
         spoken.push(packet);
     }
-    let media = Media {
+    let mut media = Media {
         is_stubborn: env::var("STUBBORN").is_ok(),
         keeps_loan: env::var("KEEPS_LOAN").is_ok(),
 
@@ -482,6 +484,12 @@ fn a_drive() {
         taps: times(&env::var("TAPS").unwrap_or_default()).into(),
         times: times(&env::var("SONG").unwrap()).chunks(2).map(|part| [part[0], part[1]]).collect(),
     };
+    if env::var("OUR_SETTINGS").is_ok() {
+        // Ten shades of gray
+        let mut film = h264::Film::default();
+        let pictures = (0..10).map(|shade| (PICTURE, film.picture(&vec![[20 * shade, 128, 128]; WIDTH * HEIGHT]).0));
+        media.film = [(SETTINGS, h264::settings())].into_iter().chain(pictures).collect();
+    }
     let cut = env::var("WIFI").ok().map(|seconds| times(&seconds)[0]);
     let times = times(&env::var("IPHONE").unwrap());
     let mut settings = Settings {

@@ -28,7 +28,7 @@ pub enum Order {
     Vibrate,
 }
 
-// How many packets may wait for the car: a whole page's, with the settings and the black picture (counted)
+// How many packets may wait for the car: a whole page's, with the settings and the empty picture (counted)
 const ROOM: usize = 4;
 
 // What can be highlighted and pressed
@@ -91,16 +91,22 @@ impl Page {
         (self.has_changed || self.drawn.is_some()) && self.packets.len() < ROOM
     }
 
-    /// The next one for the car, in the iPhone's form
-    pub fn packet(&mut self) -> Option<Vec<u8>> {
+    /// The next one for the car, in the iPhone's form, once the page is there as a whole. `after` is when the picture
+    /// before it was from
+    pub fn packet(&mut self, after: u64) -> Option<Vec<u8>> {
+        if self.is_busy() {
+            return None;
+        }
+
         let mut packet = self.packets.pop_front()?;
-        // It's shown now, however long it has waited
-        screen::set_time(&mut packet, clock::now());
+        // It's shown now, however long it has waited. An iPhone's pictures are from up to 0.08 s ahead, measured in the
+        // car
+        screen::set_time(&mut packet, clock::now().max(after + 1));
 
         Some(packet)
     }
 
-    /// For a new stream, where nothing of it has been yet
+    /// For when it comes on the screen, where something else was until now
     pub fn start_over(&mut self) {
         self.has_changed = true;
         self.film = Film::default();
@@ -204,7 +210,7 @@ impl Page {
     }
 }
 
-// What each stream begins with
+// What comes before its first picture
 fn first() -> Vec<u8> {
     let mut packet = packet(SETTINGS, h264::settings());
     let size = [WIDTH, HEIGHT].map(|size| (size as f32).to_le_bytes()).concat();
@@ -270,14 +276,17 @@ mod tests {
 
         let steps: Vec<_> = iter::from_fn(|| {
             page.is_busy().then(|| {
+                assert_eq!(page.packet(0), None);
                 page.work(&settings);
                 page.packets.len()
             })
         }).collect();
-        // The drawing behind the settings, all black, and the page
+        // The drawing behind the settings, an empty one, and the page
         assert_eq!(steps, [1, 2, 3]);
-        let kinds: Vec<_> = iter::from_fn(|| page.packet()).map(|packet| packet[KIND]).collect();
-        assert_eq!(kinds, [SETTINGS, PICTURE, PICTURE]);
+        let after = clock::now() * 2;
+        let packets: Vec<_> = iter::from_fn(|| page.packet(after)).collect();
+        assert_eq!(packets.iter().map(|packet| packet[KIND]).collect::<Vec<_>>(), [SETTINGS, PICTURE, PICTURE]);
+        assert!(packets[1..].iter().all(|packet| screen::time(packet) == Some(after + 1)));
 
         // A car that takes nothing for a while gets the page as it is by then
         for _ in 0..10 {
@@ -287,7 +296,7 @@ mod tests {
             }
         }
         assert_eq!(page.packets.len(), ROOM);
-        page.packet();
+        page.packet(0);
         assert!(page.is_busy());
     }
 

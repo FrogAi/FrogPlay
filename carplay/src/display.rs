@@ -28,6 +28,9 @@ const FLAGS: usize = 6;
 const SPARE: usize = 15;
 
 pub struct Display {
+    /// When the newest picture is from
+    pub time: u64,
+
     is_shown: bool,
     wants_state: bool,
 
@@ -56,6 +59,8 @@ impl Display {
             UnboundCipherKey::new(&AES_128, &key).unwrap(), EncryptionContext::Iv128(start.into())).unwrap();
 
         Ok(Self {
+            time: 0,
+
             is_shown: false,
             wants_state,
 
@@ -80,6 +85,7 @@ impl Display {
         let (header, body) = packet.split_at(HEADER);
         let mut header = header.to_vec();
         header[KIND + 1..KIND + 4].fill(0);
+        self.time = screen::time(packet).unwrap_or(self.time);
 
         match header[KIND] {
             SETTINGS if !self.settings.is_empty() => return self.settings == body,
@@ -202,6 +208,7 @@ mod tests {
             ((0..21).collect::<Vec<_>>(), "118bcce535ec1b7105c0431752aa27214e8a84f2d2"),
             ((0x80..0x93).collect(), "6342942b32bd14f5ac3aab0bb1e9f3e84e7a36")] {
             display.send(&packet(PICTURE, &picture));
+            assert_eq!(display.time, u64::from_le_bytes([3; 8]));
             let sent = receive(&mut display);
             assert_eq!(sent[..9], [picture.len() as u8, 0, 0, 0, 0, 0, 0, 0, 3]);
             assert_eq!(sent[HEADER..], hex(sealed));

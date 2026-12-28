@@ -116,7 +116,7 @@ pub struct Session {
     display: Option<Display>,
     events: Option<Line>,
     feedback: Option<Instant>,
-    // New settings of the iPhone's, which wait for a new stream to the car
+    // New settings for the pictures, which wait for a new stream to the car
     held: Option<Vec<u8>>,
     key: [u8; SESSION_KEY],
     line: Line,
@@ -600,12 +600,13 @@ impl Session {
 
         display.work()?;
         while display.is_free() && let Some(packet) = self.held.take().or_else(|| match &mut self.page {
-            Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) => page.packet(),
+            Some(Shown { page, stage: Stage::Left | Stage::Open, .. }) => page.packet(display.time),
             _ => iphone.picture(),
         }) {
             settings.started.get_or_insert_with(linux::seconds);
             if !display.send(&packet) {
                 self.held = Some(packet);
+                self.turn_screen(false);
                 self.turn_screen(true);
                 break;
             }
@@ -729,12 +730,15 @@ impl Session {
         modes::hide_page(&said).unwrap_or(said)
     }
 
+    // A stream stays when something else comes in it: until the next one is open, the Lexus shows its own menu
     fn turn_screen(&mut self, is_on: bool) {
-        if self.is_shown {
-            self.tasks.push_back(Task::CloseScreen);
+        if is_on == self.is_shown {
+            return;
         }
         if is_on {
             self.tasks.push_back(Task::OpenScreen(i64::from_ne_bytes(random::bytes())));
+        } else {
+            self.tasks.push_back(Task::CloseScreen);
         }
         self.is_shown = is_on;
     }
