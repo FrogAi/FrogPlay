@@ -93,6 +93,15 @@ class MemoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "didn't start up"):
             memory.set_up(self.source)
 
+    def test_only_a_slow_device_of_allwinners_is_in_recovery(self):
+        maker = self.source.with_name("idVendor")
+
+        for vendor, speed, expected in [("05ac", "12", False), ("1f3a", "12", True), ("1f3a", "480", False)]:
+            maker.write_text(f"{vendor}\n")
+            maker.with_name("speed").write_text(f"{speed}\n")
+
+            self.assertEqual(memory.is_recovery(maker), expected, (vendor, speed))
+
 
 def kept(start, log):
     return struct.pack("<4sII", b"DBGC", start, len(log)) + log
