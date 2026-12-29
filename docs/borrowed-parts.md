@@ -1,5 +1,7 @@
 # Borrowed parts
 
+FrogPlay's own code is under the MIT license, apart from `linux/` and `tools/first_access/recovery_mark.c`. Those are under the GPL-2.0, like Linux itself, because they're made for Linux.
+
 Everything in our builds that we didn't write, at the newest stable version on the day it was added, or, for what Rust brings with it, the version in the newest stable Rust. Each license lets us share it, as long as its text and copyright lines come with what we share. The MPL-2.0 also has us say where its parts' source is: crates.io has it, unchanged. Linux asks for more: a build we share also needs its complete source, which is the Linux below with our changes, options and build script. `tools/notices.py` collects the texts and copyright lines out of the parts themselves, into one file that goes beside what we share.
 
 ## Built in
